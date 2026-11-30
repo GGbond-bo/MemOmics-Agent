@@ -87,6 +87,41 @@ from agent.skill_utils import (
 
 logger = logging.getLogger(__name__)
 
+
+# ── MemOmics: 技能经验侧车（2026-11-22）─────────────────────
+# 机器维护的沉淀写在技能目录下的 EVOLVED.md 里，而不是覆盖 SKILL.md：
+#   · SKILL.md 是人写的教材，且 memomics_home/skills/** 在更新包里同名覆盖
+#   · EVOLVED.md 是包里不存在的新文件名 → 永不被覆盖
+# 触发对应技能时把它一并交给模型，经验才会「跟着 skill 走」，不会沉在日志里消失。
+_EVOLVED_FILENAME = "EVOLVED.md"
+_EVOLVED_BANNER = (
+    "\n\n---\n\n## 【经验侧车 EVOLVED.md】"
+    "（机器维护，勿手改；教材仍以 SKILL.md 为准）\n\n"
+)
+
+
+def _evolved_sidecar_text(skill_dir) -> str:
+    """读技能目录下的 EVOLVED.md；没有就返回空串。"""
+    try:
+        if not skill_dir:
+            return ""
+        p = Path(skill_dir) / _EVOLVED_FILENAME
+        if not p.is_file():
+            return ""
+        text = p.read_text(encoding="utf-8", errors="replace").strip()
+        # 只注入机器块；文件头的说明留给直接打开 EVOLVED.md 的人，避免注入后两层标题
+        _marker = "<!-- mm-evolved:begin"
+        if _marker in text:
+            text = text[text.index(_marker):]
+    except Exception:
+        return ""
+    return (_EVOLVED_BANNER + text + "\n") if text else ""
+
+
+def _with_evolved(content: str, skill_dir) -> str:
+    """把侧车附加到技能正文后面（无侧车时原样返回）。"""
+    return (content or "") + _evolved_sidecar_text(skill_dir)
+
 # Per-session skill discovery cache.  _find_all_skills() re-reads every
 # SKILL.md on every call; with hundreds of skills this is wasteful.
 # Cache validation (mirrors hermes_cli/profiles.py::_count_skills, d5eee133e):
@@ -949,7 +984,7 @@ def _serve_plugin_skill(
         {
             "success": True,
             "name": f"{namespace}:{bare}",
-            "content": f"{banner}{rendered_content}" if banner else rendered_content,
+            "content": _with_evolved(f"{banner}{rendered_content}" if banner else rendered_content, skill_md.parent),
             "description": description,
             "linked_files": None,
             "readiness_status": SkillReadinessStatus.AVAILABLE.value,
@@ -1567,7 +1602,7 @@ def skill_view(
             "description": frontmatter.get("description", ""),
             "tags": tags,
             "related_skills": related_skills,
-            "content": rendered_content,
+            "content": _with_evolved(rendered_content, skill_dir),
             "path": rel_path,
             "skill_dir": str(skill_dir) if skill_dir else None,
             "linked_files": linked_files if linked_files else None,

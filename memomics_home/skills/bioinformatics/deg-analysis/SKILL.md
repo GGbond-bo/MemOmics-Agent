@@ -266,6 +266,9 @@ Pseudobulk DESeq2+Wilcoxon+MAST多方法, 含多重检验校正
 | - | - | aging+exercise | 2026-11-03 | - | - | - |  |
 | - | - | aging+exercise | 2026-11-03 | - | - | - |  |
 | - | - | aging+exercise | 2026-11-03 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | evidence_ledger_driver_genes.py | - | - |  |
+| - | - | - | 2026-11-18 | read_m3_19_order_check.py | - | - |  |
+| - | - | - | 2026-11-18 | verify_v3_colorder_and_detrended_peaks.py | - | - |  |
 ## 🚨 Critical Pitfalls
 
 ### P1: Pseudobulk per subcluster×condition breaks DESeq2

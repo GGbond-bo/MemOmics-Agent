@@ -410,6 +410,12 @@ def get_nous_subscription_features(
     direct_firecrawl = bool(get_env_value("FIRECRAWL_API_KEY") or get_env_value("FIRECRAWL_API_URL"))
     direct_parallel = bool(get_env_value("PARALLEL_API_KEY"))
     direct_tavily = bool(get_env_value("TAVILY_API_KEY"))
+    direct_jina = bool(get_env_value("JINA_API_KEY"))
+    direct_keenable = bool(get_env_value("KEENABLE_API_KEY"))
+    direct_patsnap = bool(get_env_value("PATSNAP_API_KEY"))
+    explicit_jina_reader = web_backend == "jina" or web_extract_backend == "jina"
+    explicit_keenable = any(name == "keenable" for name in (web_backend, web_search_backend, web_extract_backend))
+    direct_keenable = direct_keenable or explicit_keenable
     direct_searxng = bool(get_env_value("SEARXNG_URL"))
     direct_fal = fal_key_is_configured()
     direct_fal_video = direct_fal  # same FAL_KEY; separate var so use_gateway is independent
@@ -442,6 +448,10 @@ def get_nous_subscription_features(
         direct_exa = False
         direct_parallel = False
         direct_tavily = False
+        direct_jina = False
+        direct_keenable = False
+        direct_patsnap = False
+        explicit_jina_reader = False
     if image_use_gateway:
         direct_fal = False
     if video_use_gateway:
@@ -517,6 +527,9 @@ def get_nous_subscription_features(
             or (web_backend == "firecrawl" and direct_firecrawl)
             or (web_backend == "parallel" and direct_parallel)
             or (web_backend == "tavily" and direct_tavily)
+            or (web_backend == "jina" and (direct_jina or explicit_jina_reader))
+            or (web_backend == "keenable" and direct_keenable)
+            or (web_backend == "patsnap" and direct_patsnap)
             or (web_backend == "searxng" and direct_searxng)
             # Per-capability overrides: search_backend or extract_backend may be set
             # without web.backend (using the new split config from #20061)
@@ -525,10 +538,17 @@ def get_nous_subscription_features(
             or (web_search_backend == "firecrawl" and direct_firecrawl)
             or (web_search_backend == "parallel" and direct_parallel)
             or (web_search_backend == "tavily" and direct_tavily)
+            or (web_search_backend == "jina" and direct_jina)
+            or (web_search_backend == "keenable" and direct_keenable)
+            or (web_search_backend == "patsnap" and direct_patsnap)
+            or (web_extract_backend == "jina")
+            or (web_extract_backend == "keenable")
         )
     )
     web_available = bool(
-        managed_web_available or direct_exa or direct_firecrawl or direct_parallel or direct_tavily or direct_searxng
+        managed_web_available
+        or direct_exa or direct_firecrawl or direct_parallel or direct_tavily or direct_searxng
+        or direct_jina or direct_keenable or direct_patsnap or explicit_jina_reader
     )
 
     image_managed = image_tool_enabled and managed_image_available and not direct_fal

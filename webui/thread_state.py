@@ -69,7 +69,8 @@ GROUPS = {
 _KEYS = {
     "identity": (
         "id title title_source created last_active started_at restored source "
-        "session_id ws_sender_id wx_sender_id _lineage_root_id"
+        "session_id ws_sender_id wx_sender_id _lineage_root_id parent_session_id forked_from_message_id "
+        "session_kind wx_day _wx_retired"
     ),
     "persist": (
         "messages todos todos_revision _todos_blob goal changes _changes_pending "
@@ -94,7 +95,8 @@ _KEYS = {
         "_intent_confirmed _code_edit_asked _dir_created _form_ans_marker "
         "_title_summary_at_msg _red_hits _task_count _partial_text "
         "_self_check_total _artifact_sig_last _artifact_stall _final_nudge_used "
-        "_self_check_future _todo_wake_sig _todo_wake_stall"
+        "_self_check_future _todo_wake_sig _todo_wake_stall _stop_epoch _agent_refs "
+        "_wx_active_turn _wx_latest_message_id"
     ),
     "transport": "ws_ref ws_attached loop_ref",
     "domain": (

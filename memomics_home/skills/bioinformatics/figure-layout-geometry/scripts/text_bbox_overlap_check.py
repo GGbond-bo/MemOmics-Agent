@@ -114,20 +114,30 @@ def main():
     _orig_close = plt.close
     plt.close = lambda f=None: captured.append(f if f is not None else plt.gcf())
 
-    if a.quiet:
-        import contextlib
-        import io
-        buf = io.StringIO()
-        try:
+    # 2026-11-22 修复：原实现把 finally 挂在 if/else 之后（没有对应 try），
+    # 整个脚本 SyntaxError 无法执行——几何硬门形同不存在。这里改为单一 try/finally，
+    # 并把「目标脚本跑不起来」与「真的存在重叠」分成两个退出码：
+    #   1 = FAIL（有重叠对）  2 = 无法评测（脚本执行失败/找不到）
+    # 进化闸门据此区分「复现有效」与「评测无效」，不能混为一谈。
+    try:
+        if a.quiet:
+            import contextlib
+            import io
+            buf = io.StringIO()
             with contextlib.redirect_stdout(buf):
+                try:
+                    runpy.run_path(a.script, run_name="__main__")
+                except SystemExit:
+                    pass
+        else:
+            try:
                 runpy.run_path(a.script, run_name="__main__")
-        except SystemExit:
-            pass
-    else:
-        try:
-            runpy.run_path(a.script, run_name="__main__")
-        except SystemExit:
-            pass
+            except SystemExit:
+                pass
+    except Exception as exc:
+        print(f"[ERR] 目标脚本执行失败，无法评测: {type(exc).__name__}: {exc}",
+              file=sys.stderr)
+        return 2
     finally:
         plt.close = _orig_close
 
@@ -138,7 +148,15 @@ def main():
 
     items = collect_texts(figs, a.dpi)
     print(f"[info] texts collected: {len(items)}")
-    bad = find_overlaps(items, a.eps)
+    # 2026-11-22 修复：逐图求交。不同 figure 是不同输出文件，永远不会画在同一块
+    # 画布上，跨图比较包围盒只会制造假阳性（实测 fig_split_v10.py 6 张图
+    # 产生 2138 对，其中 1750 对是跨图比对 —— 同名图例在两张图里“重叠”）。
+    bad = []
+    _by_fig = {}
+    for _name, _bbox in items:
+        _by_fig.setdefault(_name.split("|", 1)[0], []).append((_name, _bbox))
+    for _fig_key in _by_fig:
+        bad.extend(find_overlaps(_by_fig[_fig_key], a.eps))
 
     csv_path = a.csv or os.path.join(os.path.dirname(os.path.abspath(a.script)),
                                      "_text_overlap_check.csv")

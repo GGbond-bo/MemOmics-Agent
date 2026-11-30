@@ -278,7 +278,7 @@ def _claim_public(c: dict, rel_path: str, idx: int) -> dict:
     val = c.get("validation") if isinstance(c.get("validation"), dict) else {}
     return {
         "claim_id": c.get("id") or f"{rel_path}#C{idx:02d}",
-        "evidence_level": str(c.get("evidence_level") or "L1"),
+        "evidence_level": str(c.get("evidence_level") or "L0"),
         "domain": str(c.get("domain") or "").strip(),
         "subcategory": str(c.get("subcategory") or "").strip(),
         "text": str(c.get("text") or "").strip(),
@@ -304,9 +304,57 @@ def _claim_public(c: dict, rel_path: str, idx: int) -> dict:
         "evaluation": str(c.get("evaluation") or "").strip(),
         "grading_reason": str(c.get("grading_reason") or "").strip(),
         "source_verified": c.get("source_verified"),
+        "verification": c.get("verification"),
+        "evidence_status": c.get("evidence_status"),
+        "kb_eligible": c.get("kb_eligible"),
+        "level_cap_reason": c.get("level_cap_reason"),
+        "status_reason": c.get("status_reason"),
+        "source_class": c.get("source_class") or c.get("publication_type"),
         "review_required": bool(c.get("review_required")),
         "source_file": rel_path.replace("\\", "/"),
     }
+
+
+def _legacy_claims(doc: dict, rel_path: str, limit: int) -> list:
+    """Read kb-evidence-v1 summary claims without promoting them to v3 verification."""
+    text = str(doc.get("content") or "")
+    if not text:
+        return []
+    evidence = str(doc.get("evidence") or "")
+    doi_match = re.search(r"\b10\.\d{4,9}/[^\s|]+", evidence)
+    doi = doi_match.group(0).rstrip(".,;") if doi_match else ""
+    markers = list(re.finditer(r"(?m)^\s*-\s+\*\*\[(L[0-3])\]\*\*\s+", text))
+    out = []
+    for index, marker in enumerate(markers):
+        end = markers[index + 1].start() if index + 1 < len(markers) else len(text)
+        block = text[marker.end():end]
+        # Stop before the next v1 section/list item, but keep wrapped claim lines.
+        block = re.split(r"(?m)(?:^\s*##\s+|^\s*-\s+(?!\*\*))", block, maxsplit=1)[0]
+        block = re.sub(r"\s+", " ", block).strip()
+        if not block:
+            continue
+        claim_text = re.split(r"（验证：|｜\s*位置：", block, maxsplit=1)[0].strip(" 　")
+        locator_match = re.search(r"｜\s*位置：([^）]+)", block)
+        validation_match = re.search(r"（验证：([^）]+)", block)
+        locator = str(locator_match.group(1) if locator_match else "").strip()
+        validation = str(validation_match.group(1) if validation_match else "").strip()
+        if not locator:
+            figure = re.search(r"(?:\b(?:Figs?|Supplementary figs?|Supplementary Table|Supplementary Dataset)\.?\s*[0-9]+[A-Za-z0-9.\-–, ]*|Results(?:\s+第\d+段)?)", block, re.IGNORECASE)
+            locator = str(figure.group(0)).strip(" ,;；") if figure else ""
+        out.append({
+            "claim_id": f"{rel_path}#{marker.group(1)}-{index + 1:02d}",
+            "evidence_level": marker.group(1),
+            "text": claim_text,
+            "source": {"doi": doi, "locator": locator, "quote": block, "type": "primary"},
+            "validation": {"method": validation, "locator": locator, "claim_specific": bool(validation)},
+            "verification": "unverified",
+            "legacy": True,
+            "source_verified": False,
+            "source_file": rel_path.replace("\\", "/"),
+        })
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _extract_claims(content: str, rel_path: str, limit: int = 4) -> list:
@@ -322,6 +370,8 @@ def _extract_claims(content: str, rel_path: str, limit: int = 4) -> list:
         out.append(pub)
         if len(out) >= limit:
             break
+    if not out:
+        out = _legacy_claims(doc, rel_path, limit)
     return out
 
 
@@ -479,7 +529,9 @@ def _enrich_hits(results: list, max_claims_per_hit: int = 3,
                 content_text = doc["content"]
             claims = _extract_claims(content, rel, max_claims_per_hit)
             if claims:
-                hit["claims"] = claims
+                from memomics.bio_tools.evidence_credibility import enrich_evidence_items
+
+                hit["claims"] = enrich_evidence_items(claims)
                 hit["claim_count"] = len(claims)
         params = _extract_parameters(content_text, rel, max_params_per_hit)
         if params:
@@ -506,8 +558,11 @@ def format_claims_for_prompt(claims: list, max_claims: int = 8) -> str:
     picked = sorted(claims or [], key=lambda c: order.get(str(c.get("evidence_level")), 1),
                     reverse=True)[:max_claims]
     lines = ["【知识库 claim 证据（可引用；冲突并列，不要合并）】"]
+    lines.append("引用格式：论据句末保留 [L1·文献·55] / [L2·实验·80] / [数据·85] 这类轻量标记，并附 DOI 或数据定位；该分数不是结论正确率。")
     for c in picked:
         src = c.get("source") or {}
+        badge = (c.get("credibility") or {}).get("short_label") or str(c.get("evidence_level") or "L1")
+        lines.append(f"  证据标记：[{badge}]")
         lines.append(
             f"- [{c.get('evidence_level', 'L1')}] {c.get('text', '')}\n"
             f"  来源：DOI {src.get('doi') or '未报告'} ｜ {src.get('locator') or '未报告'}\n"
@@ -1153,6 +1208,13 @@ def search_knowledge(query: str, species: str = "", tissue: str = "", direction:
         _seen_o.add(key)
         _uniq_o.append(o)
     result["claims"] = claims
+    from memomics.bio_tools.evidence_credibility import enrich_evidence_items
+
+    result["claims"] = enrich_evidence_items(claims)
+    result["credibility_policy"] = (
+        "标记为证据可核查性/直接性分，不是结论正确率；L0-L3 沿用 kb-evidence-v3，"
+        "数据证据另按 manifest、日志/环境和复核信息评分；推理与无来源不包装成高分证据。"
+    )
     result["parameters"] = params
     result["markers"] = _uniq_m[:20] if kind in ("all", "markers") else []
     result["wet_lab"] = _uniq_w[:8] if kind in ("all", "wet_lab") else []

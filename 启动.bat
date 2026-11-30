@@ -1,6 +1,8 @@
 @echo off
 set PYTHONUTF8=1
 setlocal enabledelayedexpansion
+REM 禁止用户级 site-packages 掩盖随包/venv 缺包，确保依赖探针看到真实运行环境。
+set "PYTHONNOUSERSITE=1"
 cd /d "%~dp0"
 
 set "PORT=%~1"
@@ -173,6 +175,27 @@ echo [OK] .venv 创建完成
 :check_deps
 echo [CHECK] Python: "%PYTHON%"
 
+REM 2026-11-27 P1：uv venv 重建的 .venv 默认没有 pip。
+REM 在一切依赖检查/安装之前自愈；pip 仍不可用时明确中止，不再假报“依赖就绪”。
+if not defined PIP_INDEX_URL (
+    set "PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple"
+    set "PIP_TRUSTED_HOST=pypi.tuna.tsinghua.edu.cn"
+)
+"%PYTHON%" -m pip --version >nul 2>&1
+if not errorlevel 1 goto :pip_ready
+echo [WARN] 当前 Python 缺少 pip，正在用 ensurepip 自愈...
+"%PYTHON%" -m ensurepip --upgrade
+"%PYTHON%" -m pip --version >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] pip 自愈失败，已停止启动。
+    echo         请手动执行："%PYTHON%" -m ensurepip --upgrade
+    echo         然后重跑本启动器；详细错误已显示在上方。
+    pause
+    exit /b 1
+)
+echo [OK] pip 已恢复
+:pip_ready
+
 REM --- 环境校准 + R 检测 ---
 "%PYTHON%" "%~dp0scripts\validate_env.py" >nul 2>&1
 REM 旧安装自愈：文件级修复迁移（幂等，失败不影响启动）
@@ -214,29 +237,63 @@ REM ============================================================
 set "DEPS_MARK=%~dp0.venv_deps_ok.txt"
 set "VISION_MARK=%~dp0.venv_vision_ok.txt"
 
-if exist "!DEPS_MARK!" goto :vision_install
-echo [INSTALL] 首次安装核心依赖（3-8 分钟，仅此一次）...
+REM 标记文件只代表上次安装完成；每次仍须真实导入核心包，防止环境被重建后跳过安装。
+if exist "!DEPS_MARK!" (
+    "%PYTHON%" -c "import fastapi, starlette, uvicorn, websockets, pydantic, httpx" >nul 2>&1
+    if not errorlevel 1 goto :vision_install
+    echo [WARN] 依赖标记存在，但核心包无法导入；忽略标记并重新安装...
+    del "!DEPS_MARK!" >nul 2>&1
+)
+echo [INSTALL] 安装/修复核心依赖（3-8 分钟）...
 "%PYTHON%" -m pip install --upgrade pip --quiet 2>nul
 "%PYTHON%" -m pip install -r "%~dp0requirements.txt"
 if errorlevel 1 (
-    echo [WARN] 部分核心包安装失败（下次启动会自动重试）
-) else (
-    echo installed > "!DEPS_MARK!"
-    echo [OK] 核心依赖安装完成
+    echo [ERROR] 核心依赖安装失败，已停止启动，不会误报“依赖就绪”。
+    echo         请检查上方 pip 错误与网络后重跑，或手动执行：
+    echo           "%PYTHON%" -m pip install -r "%~dp0requirements.txt"
+    pause
+    exit /b 1
 )
+"%PYTHON%" -c "import fastapi, starlette, uvicorn, websockets, pydantic, httpx" >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] 安装命令已结束，但核心依赖仍无法导入，已停止启动。
+    echo         请把上方错误信息反馈给技术支持，不要继续启动残缺环境。
+    pause
+    exit /b 1
+)
+echo installed > "!DEPS_MARK!"
+echo [OK] 核心依赖安装完成
 
 :vision_install
-if exist "!VISION_MARK!" goto :deps_done
+if exist "!VISION_MARK!" (
+    "%PYTHON%" -c "import rapidocr_onnxruntime, cv2" >nul 2>&1
+    if not errorlevel 1 goto :deps_done
+    echo [INFO] 读图标记存在，但组件无法导入；重新安装可选读图组件...
+    del "!VISION_MARK!" >nul 2>&1
+)
 echo [INSTALL] 安装读图组件（OCR 看图，约 200MB，仅此一次）...
 "%PYTHON%" -m pip install -r "%~dp0requirements-vision.txt"
 if errorlevel 1 (
     echo [INFO] 读图组件未安装成功（可选，不影响其他功能；下次自动重试）
-) else (
-    echo installed > "!VISION_MARK!"
-    echo [OK] 读图组件安装完成
+    goto :deps_done
 )
+"%PYTHON%" -c "import rapidocr_onnxruntime, cv2" >nul 2>&1
+if errorlevel 1 (
+    echo [INFO] 读图组件导入校验未通过（可选，不影响核心功能；下次自动重试）
+    goto :deps_done
+)
+echo installed > "!VISION_MARK!"
+echo [OK] 读图组件安装完成
 
 :deps_done
+REM 所有分支共用最终闸门：只有真实导入成功才允许打印“依赖就绪”并启动服务。
+"%PYTHON%" -c "import fastapi, starlette, uvicorn, websockets, pydantic, httpx" >nul 2>&1
+if errorlevel 1 (
+    echo [ERROR] 核心依赖终检失败，已阻止启动。
+    echo         请运行："%PYTHON%" -m pip install -r "%~dp0requirements.txt"
+    pause
+    exit /b 1
+)
 echo [OK] 依赖就绪
 
 REM ============================================================

@@ -394,6 +394,16 @@ body { font-family:'Segoe UI','Microsoft YaHei',sans-serif; background:var(--bg)
 .chat-nav-chip { display:inline-flex; align-items:center; gap:5px; margin-left:10px; padding:3px 11px; border:1px solid var(--border); border-radius:14px; background:transparent; cursor:pointer; font-size:12px; color:var(--text); user-select:none; white-space:nowrap; flex:none; }
 .chat-nav-chip:hover { background:var(--border); }
 .chat-nav-chip.active { border-color:var(--primary); color:var(--primary); }
+.chat-nav-chip.fork-current { border-color:color-mix(in srgb,var(--primary) 48%,var(--border)); color:var(--primary); background:color-mix(in srgb,var(--primary) 8%,transparent); font-weight:600; }
+.chat-nav-chip.fork-current:hover { background:var(--primary-light); }
+.chat-nav-chip.fork-current:disabled { opacity:.45; cursor:not-allowed; }
+.chat-input .fork-current { flex:none; margin:0 0 7px; padding:6px 10px; }
+.lineage-badge, .session-lineage-badge { display:inline-flex; align-items:center; flex:none; border-radius:9px; padding:1px 6px; font-size:9px; line-height:1.5; white-space:nowrap; }
+.lineage-badge { margin-left:8px; border:1px solid var(--border); background:transparent; cursor:pointer; }
+.lineage-badge.is-root, .session-lineage-badge.is-root { color:var(--text-light); border-color:color-mix(in srgb,var(--border) 75%,transparent); background:color-mix(in srgb,var(--border) 20%,transparent); }
+.lineage-badge.is-fork, .session-lineage-badge.is-fork { color:var(--primary); border-color:color-mix(in srgb,var(--primary) 45%,var(--border)); background:color-mix(in srgb,var(--primary) 9%,transparent); }
+.lineage-badge:disabled { cursor:default; }
+.session-lineage-badge { margin-right:5px; vertical-align:1px; }
 .chat-nav-badge { font-size:11px; color:var(--text-light); }
 .chat-nav-badge.live { color:#2f9e44; font-weight:600; }
 #task-dock { position:fixed; top:0; right:0; bottom:0; width:430px; max-width:94vw; background:var(--panel); border-left:1px solid var(--border); box-shadow:-10px 0 28px rgba(0,0,0,.28); z-index:80; display:flex; flex-direction:column; transform:translateX(102%); transition:transform .18s ease; }
@@ -528,6 +538,17 @@ body { font-family:'Segoe UI','Microsoft YaHei',sans-serif; background:var(--bg)
 #goal-bar .gb-btn:hover { background:var(--primary-light); color:var(--primary); }
 #goal-bar .gb-todos { padding:4px 12px 8px 12px; max-height:180px; overflow-y:auto; border-top:1px solid var(--border); }
 #goal-bar.collapsed .gb-todos { display:none; }
+/* 对话分析栏 · 待办（2026-11-27 替换“改动复核”） */
+#analysis-todo-section h3 { display:flex; align-items:center; gap:6px; }
+.todo-analysis-count { font-size:11px; font-weight:400; color:var(--text-light); }
+.todo-analysis-clear { margin-left:auto; border:1px solid var(--border); background:transparent; color:var(--text-light); border-radius:5px; padding:1px 7px; font-size:10px; cursor:pointer; }
+.todo-analysis-clear:hover { color:var(--danger); border-color:var(--danger); }
+.todo-analysis-progress { height:4px; margin:7px 0 6px; border-radius:3px; overflow:hidden; background:var(--border); }
+.todo-analysis-progress > div { height:100%; width:0%; background:var(--success,#2d8659); transition:width .25s; }
+#analysis-todo-section .gb-todos { max-height:min(44vh,380px); overflow-y:auto; overscroll-behavior:contain; padding:2px 0; }
+#analysis-todo-section .todo-item { padding:6px 7px; font-size:12px; line-height:1.45; align-items:flex-start; }
+#analysis-todo-section .todo-icon { line-height:1.35; }
+.todo-analysis-hint { margin-top:5px; font-size:10px; color:var(--text-light); }
 /* P1-2 改动复核 */
 .chg-summary { font-size:11px; font-weight:400; color:var(--text-light); margin-left:6px; }
 .chg-item { display:flex; align-items:center; gap:6px; padding:4px 6px; border-radius:6px; cursor:pointer; }
@@ -703,6 +724,10 @@ body { font-family:'Segoe UI','Microsoft YaHei',sans-serif; background:var(--bg)
 .dcb-ev-claim { font-weight:600; line-height:1.6; }
 .dcb-ev-src, .dcb-ev-lim { font-size:11px; line-height:1.55; color:var(--text-light); }
 .dcb-ev-lim { margin-top:5px; }
+.dcb-cred { display:inline-flex; margin-top:5px; padding:1px 5px; border:1px solid color-mix(in srgb,var(--border) 72%,transparent); border-radius:4px; color:var(--text-light); background:color-mix(in srgb,var(--panel) 82%,transparent); font:10px/1.45 Consolas,monospace; font-weight:500; white-space:nowrap; }
+.dcb-cred[data-score="low"] { color:var(--warning); }
+.dcb-cred-src { margin-top:3px; font-size:10px; color:var(--text-light); }
+.evidence-score { display:inline-flex; align-items:baseline; margin:0 2px; padding:0 4px; border:1px solid color-mix(in srgb,var(--border) 68%,transparent); border-radius:4px; color:var(--text-light); background:color-mix(in srgb,var(--panel) 82%,transparent); font:0.88em/1.45 Consolas,monospace; white-space:nowrap; }
 .dcb-missing { margin-top:10px; padding-top:8px; border-top:1px dashed var(--border); }
 .chip.warn { color:var(--warning); border-color:rgba(224,135,42,.35); background:rgba(224,135,42,.10); }
 .dcb-sec-h { display:flex; align-items:center; gap:7px; flex-wrap:wrap; font-size:11.5px; font-weight:700; color:var(--text); margin-bottom:8px; }
@@ -1789,6 +1814,46 @@ html[data-theme="dark"] .ev-chain .ev-t, #kb-node-modal .ev-chain .ev-t { color:
 .ctx-refresh.spinning .ctx-refresh-icon { animation:spin 0.6s linear infinite; }
 .ctx-empty { text-align:center; padding:40px 20px; color:var(--text-light); font-size:13px; }
 .ctx-empty .ctx-empty-icon { font-size:40px; margin-bottom:10px; opacity:0.6; }
+.ctx-view-switch { display:inline-flex; gap:2px; padding:2px; border:1px solid var(--border); border-radius:7px; background:var(--bg); }
+.ctx-view-btn { border:0; border-radius:5px; padding:3px 9px; background:transparent; color:var(--text-light); cursor:pointer; font-size:11px; white-space:nowrap; }
+.ctx-view-btn:hover { color:var(--text); background:var(--primary-light); }
+.ctx-view-btn.active { background:var(--primary); color:#fff; }
+.ctx-insights { padding:14px 16px; }
+.ctx-insight-head { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; margin-bottom:12px; }
+.ctx-insight-title { font-size:13px; font-weight:700; color:var(--text); }
+.ctx-insight-subtitle { font-size:10px; color:var(--text-light); margin-top:2px; }
+.ctx-range-switch { display:inline-flex; gap:3px; padding:2px; border:1px solid var(--border); border-radius:7px; background:var(--bg); }
+.ctx-range-btn { border:0; border-radius:5px; padding:4px 10px; background:transparent; color:var(--text-light); cursor:pointer; font-size:11px; }
+.ctx-range-btn.active { color:var(--primary); background:var(--primary-light); font-weight:700; }
+.ctx-insight-kpis { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin-bottom:14px; }
+.ctx-insight-kpi { min-width:0; padding:11px 12px; border:1px solid var(--border); border-radius:9px; background:var(--bg); }
+.ctx-insight-kpi .kpi-value { font-size:17px; line-height:1.2; font-weight:800; color:var(--text); white-space:normal; overflow-wrap:anywhere; }
+.ctx-insight-kpi.primary .kpi-value { color:var(--primary); font-size:19px; letter-spacing:-.3px; }
+.ctx-insight-kpi .kpi-label { font-size:10px; color:var(--text-light); margin-top:4px; }
+.ctx-insight-kpi .kpi-sub { font-size:9px; color:var(--text-light); margin-top:3px; min-height:12px; }
+.ctx-insight-section { border:1px solid var(--border); border-radius:9px; background:var(--bg); padding:11px 12px; margin-top:10px; }
+.ctx-insight-section-head { display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px; font-size:11px; font-weight:700; color:var(--text); }
+.ctx-insight-section-head span:last-child { font-size:9px; font-weight:400; color:var(--text-light); }
+.ctx-daily-chart { display:flex; align-items:flex-end; gap:2px; height:150px; padding:7px 2px 0; overflow:hidden; }
+.ctx-day-col { position:relative; flex:1 1 0; min-width:0; max-width:42px; height:100%; display:flex; flex-direction:column; justify-content:flex-end; align-items:center; gap:4px; }
+.ctx-day-value { position:absolute; top:-3px; left:50%; transform:translateX(-50%); z-index:1; font-size:8px; color:var(--text); background:var(--bg); padding:0 2px; border-radius:2px; white-space:nowrap; opacity:0; transition:opacity .15s; pointer-events:none; }
+.ctx-day-col:hover .ctx-day-value { opacity:1; }
+.ctx-day-track { width:100%; height:108px; display:flex; align-items:flex-end; justify-content:center; border-bottom:1px solid var(--border); background:linear-gradient(to top,transparent 24%,var(--border) 25%,transparent 26%,transparent 49%,var(--border) 50%,transparent 51%,transparent 74%,var(--border) 75%,transparent 76%); background-size:100% 100%; }
+.ctx-day-bar { width:min(100%,28px); min-height:0; border-radius:4px 4px 1px 1px; background:var(--primary); transition:height .35s ease; }
+.ctx-day-bar.estimated { background:repeating-linear-gradient(135deg,var(--primary),var(--primary) 5px,var(--warning) 5px,var(--warning) 8px); }
+.ctx-day-label { height:14px; font-size:8px; color:var(--text-light); white-space:nowrap; }
+.ctx-model-list { display:flex; flex-direction:column; gap:8px; }
+.ctx-model-row { font-size:10px; }
+.ctx-model-meta { display:flex; justify-content:space-between; gap:10px; margin-bottom:3px; }
+.ctx-model-name { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text); }
+.ctx-model-value { flex:none; color:var(--text-light); font-family:Consolas,monospace; }
+.ctx-model-track { height:5px; border-radius:3px; overflow:hidden; background:var(--panel); }
+.ctx-model-fill { height:100%; border-radius:3px; background:var(--primary); }
+.ctx-model-row.estimated .ctx-model-fill { background:var(--warning); }
+.ctx-insight-note { margin-top:10px; color:var(--text-light); font-size:10px; line-height:1.65; }
+.ctx-insight-status { padding:22px 12px; text-align:center; color:var(--text-light); font-size:12px; }
+.ctx-insight-status.error { color:var(--danger); }
+@media (max-width:520px) { .ctx-view-btn { padding:3px 6px; } .ctx-insights { padding:12px 10px; } .ctx-insight-kpi .kpi-value { font-size:17px; } .ctx-insight-kpi.primary .kpi-value { font-size:20px; } }
   /* WeChat messages */
   .wx-msg { margin:4px 0; padding:6px 10px; border-radius:8px; font-size:13px; max-width:90%; }
   .wx-msg-in { background:var(--panel); border:1px solid var(--border); margin-right:auto; }
@@ -1991,13 +2056,13 @@ var I18N = {
     'enter_hint':'Enter发送 · Shift+Enter换行','info_title':'分析信息','cur_session':'当前会话',
     'todo':'待办列表','todo_empty':'暂无待办','outline':'会话大纲','outline_empty':'本会话还没有问答','outline_hidden':'前面还有 {n} 轮','tool_status':'工具状态','ready':'就绪',
     'kb':'知识库','yaml_tpl':'YAML 模板','runtime_health':'运行健康','runtime_load':'点击 🔄 加载',
-    'subtitle':'自进化多组学生信分析平台','new_session':'+ 新建会话','new_session_title':'新会话','search_session':'🔍 搜索会话...',
+    'subtitle':'自进化多组学生信分析平台','new_session':'+ 新建会话','new_session_title':'新会话','fork_session':'分叉','search_session':'🔍 搜索会话...',
     'project_new':'＋ 新建项目','project_current_new':'＋ 当前项目会话','project_current_new_title':'在当前项目中新建会话',
     'session_server_label':'🖧 服务器','session_server_unbound':'未绑定','session_server_binding_title':'此选择只绑定当前会话，不会改其他会话或全局默认服务器',
     'server_library_title':'🖧 服务器配置档案','server_library_loading':'加载服务器配置中…','server_enable_view':'查看总开关','server_new':'＋ 新增服务器',
     'batch_mgmt':'☑ 批量管理','batch_delete':'🗑 删除选中','batch_cancel':'✕ 取消',
     'nav_chat':'💬 对话分析','nav_results':'📊 分析结果','nav_files':'📁 文件浏览','nav_kb':'📚 知识库',
-    'nav_skills':'🧩 Skill库','nav_settings':'⚙️ 设置','nav_memory':'🧠 记忆','nav_context':'📐 上下文窗口','nav_weixin':'💬 微信消息','nav_tasks':'后台任务','nav_notebook':'总端','nav_cluster':'🖧 远端集群','nav_dcs':'☁️ DCS 云','nav_env_mgr':'🧩 环境管理',
+    'nav_skills':'🧩 Skill库','nav_settings':'⚙️ 设置','nav_memory':'🧠 记忆','nav_context':'📐 上下文窗口','nav_weixin':'💬 微信消息','nav_tasks':'后台任务','nav_notebook':'总端','nav_cluster':'🖧 远端集群','nav_env_mgr':'🧩 环境管理',
     'settings_title':'设置','connected_models':'已连接的模型 (交互框可切换)','global_model':'全局','session_model':'当前会话',
     'results_title':'分析结果','files_title':'文件浏览','refresh':'🔄 刷新','tab_figures':'🖼️ 图片','tab_files':'📁 文件','back':'← 返回',
     'view':'查看','download':'下载','download_file':'⬇ 下载文件','download_trans':'⬇ 下载译文','open_preview':'打开完整预览','binary_no_preview':'二进制文件，无法文本预览',
@@ -2094,13 +2159,13 @@ var I18N = {
     'enter_hint':'Enter to send · Shift+Enter for newline','info_title':'Analysis Info','cur_session':'Current Session',
     'todo':'To-do List','todo_empty':'No to-dos yet','outline':'Chat Outline','outline_empty':'No turns in this session yet','outline_hidden':'{n} earlier turns','tool_status':'Tool Status','ready':'Ready',
     'kb':'Knowledge Base','yaml_tpl':'YAML Templates','runtime_health':'Runtime Health','runtime_load':'Click 🔄 to load',
-    'subtitle':'Self-evolving multi-omics bioinformatics platform','new_session':'+ New Session','new_session_title':'New Session','search_session':'🔍 Search sessions...',
+    'subtitle':'Self-evolving multi-omics bioinformatics platform','new_session':'+ New Session','new_session_title':'New Session','fork_session':'Fork','search_session':'🔍 Search sessions...',
     'project_new':'＋ New Project','project_current_new':'＋ New Session Here','project_current_new_title':'Create a session in the current project',
     'session_server_label':'🖧 Server','session_server_unbound':'Unbound','session_server_binding_title':'This binds only the current session; it never changes another session or the global default server',
     'server_library_title':'🖧 Server Profiles','server_library_loading':'Loading server profiles…','server_enable_view':'View main switch','server_new':'＋ Add Server',
     'batch_mgmt':'☑ Batch','batch_delete':'🗑 Delete selected','batch_cancel':'✕ Cancel',
     'nav_chat':'💬 Chat','nav_results':'📊 Results','nav_files':'📁 Files','nav_kb':'📚 Knowledge',
-    'nav_skills':'🧩 Skills','nav_settings':'⚙️ Settings','nav_memory':'🧠 Memory','nav_context':'📐 Context Window','nav_weixin':'💬 WeChat','nav_tasks':'Background Tasks','nav_notebook':'Notebook','nav_cluster':'🖧 Cluster','nav_dcs':'☁️ DCS Cloud','nav_env_mgr':'🧩 Environments',
+    'nav_skills':'🧩 Skills','nav_settings':'⚙️ Settings','nav_memory':'🧠 Memory','nav_context':'📐 Context Window','nav_weixin':'💬 WeChat','nav_tasks':'Background Tasks','nav_notebook':'Notebook','nav_cluster':'🖧 Cluster','nav_env_mgr':'🧩 Environments',
     'settings_title':'Settings','connected_models':'Connected models (switchable in chat)','global_model':'Global','session_model':'Current session',
     'results_title':'Analysis Results','files_title':'Files','refresh':'🔄 Refresh','tab_figures':'🖼️ Images','tab_files':'📁 Files','back':'← Back',
     'view':'View','download':'Download','download_file':'⬇ Download file','download_trans':'⬇ Download translation','open_preview':'Open full preview','binary_no_preview':'Binary file, text preview not available',
@@ -3660,7 +3725,6 @@ document.addEventListener('DOMContentLoaded', applyUILang);
       <div class="nav-item" onclick="switchView('weixin')" id="nav-weixin" data-i18n="nav_weixin">💬 微信消息</div>
       <!-- T13: 「后台任务」入口已搬到顶部横栏（#nav-tasks 那个胶囊），左侧导航不再重复 -->
       <div class="nav-item" onclick="openClusterConsole()" id="nav-cluster" data-i18n="nav_cluster">🖧 远端集群</div>
-      <div class="nav-item" onclick="openDcsConsole()" id="nav-dcs" data-i18n="nav_dcs">☁️ DCS 云</div>
       <div class="nav-item" onclick="openEnvManager()" id="nav-env-mgr" data-i18n="nav_env_mgr">🧩 环境管理</div>
       <!-- 2026-09-28：原「🎨 背景」（cycleTheme 快捷切换）改为片头设置入口；
            配色主题仍在「设置 → 配色主题」里，功能未动。cycleTheme() 函数保留未删。
@@ -3678,6 +3742,7 @@ document.addEventListener('DOMContentLoaded', applyUILang);
     <div class="chat-header">
       <div style="display:flex; align-items:center; min-width:0; flex:1;">
         <div class="title" id="chat-title">生信分析对话</div>
+        <button type="button" class="lineage-badge is-root" id="chat-lineage" onclick="openParentSession()" title="这是原始会话">原始会话</button>
         <div class="chat-nav-chip" id="nav-tasks" onclick="toggleTaskDock()" title="正在跑 / 在排队的后台任务（跨会话，点开看详情）">⏱ <span data-i18n="nav_tasks">后台任务</span><span class="chat-nav-badge" id="task-nav-badge"></span></div>
         <!-- 2026-10-09: 📓 Notebook 总端 —— 顶部横栏入口（后台任务旁边）。点开像接了个 Jupyter：
              看集群常驻 R 会话里跑过的 cell、代码、输出与图，还有正在跑的活。 -->
@@ -3708,21 +3773,14 @@ document.addEventListener('DOMContentLoaded', applyUILang);
     <div class="chat-float-bar" id="chat-float-bar" style="display:none;">
       <button class="float-goto-bottom" id="float-goto-bottom" onclick="resumeAutoScroll()" style="display:none;" title="回到最新输出" data-i18n="goto_bottom">▼ 回到底部</button>
     </div>
-    <!-- P1-1(2026-09-23): 会话目标条（goal + 待办常驻）
-         2026-09-24: 从聊天区上方移到输入框上方（贴近输入区、常驻可见）；右侧「待办列表」面板同日下线，
-         待办只在这一处渲染，不再同源两视图重复。 -->
+    <!-- 会话目标条：这里只保留目标；待办唯一显示区已移到右侧「对话分析」栏。 -->
     <div id="goal-bar">
-      <div class="gb-progress"><div id="gb-progress-fill"></div></div>
       <div class="gb-row">
         <span>🎯</span>
         <span class="gb-goal-text empty" id="gb-goal-text" onclick="editGoal()" title="点击设置/修改目标">未设置目标 · 点击填写</span>
         <span class="gb-status" id="gb-status" style="display:none;">进行中</span>
-        <span class="gb-count" id="gb-count"></span>
-        <button class="gb-btn" id="gb-toggle" onclick="toggleGoalBar()" title="展开/收起待办">▾</button>
-        <button class="gb-btn gb-btn-text" id="gb-clear-todos" onclick="clearTodos()" title="清空待办及执行清单（不杀已启动的外部进程）" style="display:none;">清空</button>
         <button class="gb-btn" id="gb-clear" onclick="clearGoal()" title="清空目标" style="display:none;">✕</button>
       </div>
-      <div class="gb-todos" id="gb-todos"></div>
     </div>
     <div class="chat-input" id="chat-input">
       <div class="input-grip" id="input-grip" title="↑ 向上拖动拉大输入框（双击还原 100px）" data-i18n-title="drag_grip"></div>
@@ -3745,6 +3803,7 @@ document.addEventListener('DOMContentLoaded', applyUILang);
           </div>
           <input type="file" id="image-file-input" accept="image/*" multiple onchange="handleFileSelect(event)" style="display:none;">
         </div>
+        <button type="button" class="chat-nav-chip fork-current" id="fork-current-btn" onclick="forkCurrentSession()" title="从当前会话的最近完整上下文创建分叉，原任务继续">⑂ <span data-i18n="fork_session">分叉</span></button>
         <textarea id="input" data-i18n-ph="input_ph" placeholder="输入您的分析需求... (Enter发送, Shift+Enter换行)&#10;支持粘贴截图、拖拽图片到输入框" rows="3"></textarea>
         <button id="send" onclick="send(false)" data-i18n="send">发送</button>
         <button id="stop" class="stop-btn" onclick="stopAgent()" title="强制停止当前运行" data-i18n="stop">⏹ 停止</button>
@@ -3916,10 +3975,11 @@ document.addEventListener('DOMContentLoaded', applyUILang);
           <h3 data-i18n="cur_session">当前会话</h3>
           <div class="item"><span class="name" id="cur-session">无</span></div>
         </div>
-        <div class="info-section">
-          <h3>改动复核 <span id="changes-summary" class="chg-summary"></span></h3>
-          <div id="changes-list">本会话还没有文件改动</div>
-          <div id="changes-skipped" class="chg-skip"></div>
+        <div class="info-section" id="analysis-todo-section" style="display:none;">
+          <h3>待办 <span id="gb-count" class="todo-analysis-count"></span><button class="todo-analysis-clear" id="gb-clear-todos" onclick="clearTodos()" title="清空待办及执行清单（不杀已启动的外部进程）" style="display:none;">清空</button></h3>
+          <div class="todo-analysis-progress"><div id="gb-progress-fill"></div></div>
+          <div class="gb-todos" id="gb-todos"></div>
+          <div class="todo-analysis-hint">完成一项划掉一项 · 全部完成后自动隐藏</div>
         </div>
         <div class="info-section">
           <h3 data-i18n="tool_status">工具状态</h3>
@@ -4104,9 +4164,17 @@ document.addEventListener('DOMContentLoaded', applyUILang);
         <button onclick="governMemory()" title="记忆体检（只读）：占用/余量、条目分层、可归档候选；确认后才归档（先整档备份，内容一字不删）" style="float:right;font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🧹 治理</button>
       </div>
       <div style="padding:10px 14px;">
-        <div style="font-size:11px;color:var(--text-light);margin-bottom:8px;">Agent 的记忆会跨会话保留。可查看/编辑/追加。</div>
+        <div style="font-size:11px;color:var(--text-light);margin-bottom:8px;">Agent 的记忆会跨会话保留。可分别查看、编辑、追加和删除 Agent 记忆与用户偏好。</div>
         <div id="memory-usage" style="margin-bottom:10px;"></div>
         <div id="memory-entries" style="margin-bottom:10px;"></div>
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+          <div id="memory-entry-tabs" role="tablist" aria-label="记忆类别" style="display:flex;gap:4px;padding:3px;background:var(--bg);border:1px solid var(--border);border-radius:7px;">
+            <button id="memory-tab-MEMORY" type="button" role="tab" onclick="setMemoryEntryTarget('MEMORY.md')" style="border:none;border-radius:5px;padding:4px 10px;cursor:pointer;">MEMORY <span id="memory-count-MEMORY">0</span></button>
+            <button id="memory-tab-USER" type="button" role="tab" onclick="setMemoryEntryTarget('USER.md')" style="border:none;border-radius:5px;padding:4px 10px;cursor:pointer;">USER <span id="memory-count-USER">0</span></button>
+          </div>
+          <button type="button" onclick="setMemoryEntryTarget(memoryEntryTarget);writeMemoryTarget(memoryEntryTarget)" title="把下方编辑框切换到当前正在查看的记忆文件" style="font-size:11px;padding:4px 8px;border:1px solid var(--border);border-radius:5px;background:var(--panel);color:var(--text);cursor:pointer;">编辑此类</button>
+        </div>
+        <div style="font-size:11px;color:var(--text-light);margin-bottom:5px;">上方切换只影响查看与逐条删除；下方写入目标可独立选择。</div>
         <div id="memory-entry-list" style="margin-bottom:10px;"></div>
         <div class="settings-group">
           <label>选择记忆文件</label>
@@ -4331,55 +4399,93 @@ document.addEventListener('DOMContentLoaded', applyUILang);
 
     <!-- 上下文窗口面板 -->
     <div id="panel-context" style="display:none;">
-      <div class="info-header" style="display:flex;justify-content:space-between;align-items:center;">
+      <div class="info-header" style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
         <span>📐 上下文窗口</span>
-        <button class="ctx-refresh" id="ctx-refresh-btn" onclick="refreshContextUsage()" title="刷新">
-          <span class="ctx-refresh-icon">🔄</span> 刷新
-        </button>
+        <div style="display:flex;align-items:center;gap:6px;">
+          <div class="ctx-view-switch" role="tablist" aria-label="上下文面板视图">
+            <button class="ctx-view-btn active" id="ctx-view-btn-current" onclick="switchContextView('current')" role="tab" aria-selected="true">当前消耗</button>
+            <button class="ctx-view-btn" id="ctx-view-btn-insights" onclick="switchContextView('insights')" role="tab" aria-selected="false">上下文洞察</button>
+          </div>
+          <button class="ctx-refresh" id="ctx-refresh-btn" onclick="refreshContextPanel()" title="刷新">
+            <span class="ctx-refresh-icon">🔄</span> 刷新
+          </button>
+        </div>
       </div>
       <div class="ctx-panel" id="ctx-panel">
-        <div class="ctx-empty" id="ctx-empty">
-          <div class="ctx-empty-icon">📐</div>
-          <div>点击刷新获取上下文使用情况</div>
-          <div style="font-size:11px;margin-top:4px;">需要已创建 Agent 会话</div>
-        </div>
-        <div id="ctx-content" style="display:none;">
-          <div class="ctx-gauge-wrap">
-            <div class="ctx-gauge">
-              <svg viewBox="0 0 140 140">
-                <circle class="bg-circle" cx="70" cy="70" r="60"/>
-                <circle class="fg-circle" id="ctx-gauge-fg" cx="70" cy="70" r="60"
-                  stroke-dasharray="377" stroke-dashoffset="377"/>
-              </svg>
-              <div class="gauge-center">
-                <div class="gauge-pct" id="ctx-gauge-pct">--</div>
-                <div class="gauge-label">已使用</div>
+        <div id="ctx-view-current">
+          <div class="ctx-empty" id="ctx-empty">
+            <div class="ctx-empty-icon">📐</div>
+            <div>点击刷新获取上下文使用情况</div>
+            <div style="font-size:11px;margin-top:4px;">需要已创建 Agent 会话</div>
+          </div>
+          <div id="ctx-content" style="display:none;">
+            <div class="ctx-gauge-wrap">
+              <div class="ctx-gauge">
+                <svg viewBox="0 0 140 140">
+                  <circle class="bg-circle" cx="70" cy="70" r="60"/>
+                  <circle class="fg-circle" id="ctx-gauge-fg" cx="70" cy="70" r="60"
+                    stroke-dasharray="377" stroke-dashoffset="377"/>
+                </svg>
+                <div class="gauge-center">
+                  <div class="gauge-pct" id="ctx-gauge-pct">--</div>
+                  <div class="gauge-label">已使用</div>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="ctx-stats" id="ctx-stats"></div>
-          <div class="ctx-breakdown" id="ctx-breakdown"></div>
-          <div class="ctx-model-info" id="ctx-model-info"></div>
-          <!-- 2026-10-17 新增：窗口上限（config.yaml 的 context_length 覆盖）——此前只能看不能调，
-               而同一模型在不同通道的窗口可能差很多（DCS Cloud 1M / OpenCode Go 128k / 兜底 128k） -->
-          <div id="ctx-window-editor" style="margin-top:8px;font-size:11px;">
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <span style="font-weight:600;">🔧 窗口上限</span>
-              <input id="ctx-window-input" type="number" min="16384" step="1024" placeholder="留空=自动"
-                     style="width:118px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);font-size:11px;">
-              <button onclick="saveCtxWindow(false)" title="写入 config.yaml 并立即生效"
-                      style="font-size:10px;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);cursor:pointer;">保存</button>
-              <button onclick="saveCtxWindow(true)" title="清除覆盖，回到自动探测"
-                      style="font-size:10px;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);cursor:pointer;">恢复自动</button>
+            <div class="ctx-stats" id="ctx-stats"></div>
+            <div class="ctx-breakdown" id="ctx-breakdown"></div>
+            <div class="ctx-model-info" id="ctx-model-info"></div>
+            <!-- 窗口上限：config.yaml 的 context_length 覆盖。 -->
+            <div id="ctx-window-editor" style="margin-top:8px;font-size:11px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span style="font-weight:600;">🔧 窗口上限</span>
+                <input id="ctx-window-input" type="number" min="16384" step="1024" placeholder="留空=自动"
+                       style="width:118px;padding:2px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);font-size:11px;">
+                <button onclick="saveCtxWindow(false)" title="写入 config.yaml 并立即生效"
+                        style="font-size:10px;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);cursor:pointer;">保存</button>
+                <button onclick="saveCtxWindow(true)" title="清除覆盖，回到自动探测"
+                        style="font-size:10px;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);cursor:pointer;">恢复自动</button>
+              </div>
+              <div id="ctx-window-hint" style="color:var(--text-light);margin-top:3px;"></div>
             </div>
-            <div id="ctx-window-hint" style="color:var(--text-light);margin-top:3px;"></div>
-          </div>
-          <div id="ctx-quota" style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:11px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-              <span style="font-weight:600;">💠 用量与套餐</span>
-              <button id="ctx-quota-refresh" onclick="loadCtxUsage(true)" title="刷新用量与额度" style="font-size:10px;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);cursor:pointer;">🔄</button>
+            <div id="ctx-quota" style="margin-top:10px;padding-top:8px;border-top:1px dashed var(--border);font-size:11px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <span style="font-weight:600;">💠 用量与套餐</span>
+                <button id="ctx-quota-refresh" onclick="loadCtxUsage(true)" title="刷新用量与额度" style="font-size:10px;padding:1px 6px;border:1px solid var(--border);border-radius:4px;background:transparent;color:var(--text);cursor:pointer;">🔄</button>
+              </div>
+              <div id="ctx-quota-body" style="color:var(--text-light);">打开面板后自动查询…</div>
             </div>
-            <div id="ctx-quota-body" style="color:var(--text-light);">打开面板后自动查询…</div>
+          </div>
+        </div>
+        <div id="ctx-view-insights" class="ctx-insights" style="display:none;">
+          <div class="ctx-insight-head">
+            <div>
+              <div class="ctx-insight-title">📊 上下文洞察</div>
+              <div class="ctx-insight-subtitle">全部会话 · 按本机自然日统计</div>
+            </div>
+            <div class="ctx-range-switch" role="tablist" aria-label="Token 消耗统计范围">
+              <button class="ctx-range-btn" id="ctx-range-today" onclick="setContextInsightRange('today')" role="tab" aria-selected="false">今天</button>
+              <button class="ctx-range-btn" id="ctx-range-7d" onclick="setContextInsightRange('7d')" role="tab" aria-selected="false">近 7 天</button>
+              <button class="ctx-range-btn active" id="ctx-range-30d" onclick="setContextInsightRange('30d')" role="tab" aria-selected="true">近 30 天</button>
+            </div>
+          </div>
+          <div id="ctx-insights-status" class="ctx-insight-status">点击「上下文洞察」加载全部会话的 Token 消耗</div>
+          <div id="ctx-insights-body" style="display:none;">
+            <div class="ctx-insight-kpis">
+              <div class="ctx-insight-kpi primary"><div class="kpi-value" id="ctx-insight-total">0</div><div class="kpi-label">累计消耗 Token</div><div class="kpi-sub" id="ctx-insight-total-sub">未缓存输入 + 缓存读 + 缓存写 + 输出</div></div>
+              <div class="ctx-insight-kpi"><div class="kpi-value" id="ctx-insight-output">0</div><div class="kpi-label">输出 Token</div><div class="kpi-sub" id="ctx-insight-calls">模型调用 0 次</div></div>
+              <div class="ctx-insight-kpi"><div class="kpi-value" id="ctx-insight-cache">0</div><div class="kpi-label">缓存读 Token</div><div class="kpi-sub" id="ctx-insight-cache-sub">缓存命中率 —</div></div>
+              <div class="ctx-insight-kpi"><div class="kpi-value" id="ctx-insight-sessions">0</div><div class="kpi-label">活跃会话</div><div class="kpi-sub" id="ctx-insight-days">活跃 0 天</div></div>
+            </div>
+            <div class="ctx-insight-section">
+              <div class="ctx-insight-section-head"><span>每日 Token 消耗</span><span id="ctx-insight-range-caption"></span></div>
+              <div class="ctx-daily-chart" id="ctx-insight-chart"></div>
+            </div>
+            <div class="ctx-insight-section">
+              <div class="ctx-insight-section-head"><span>通道与模型</span><span>按总 Token 排序</span></div>
+              <div class="ctx-model-list" id="ctx-insight-models"></div>
+            </div>
+            <div class="ctx-insight-note" id="ctx-insight-note"></div>
           </div>
         </div>
       </div>
@@ -4507,6 +4613,18 @@ function _acceptIncomingSessionTitle(sid, source, title) {
   if (normalizedSource === 'manual' && title) _manualSessionTitleIds[id] = title;
   return true;
 }
+function _guardFetchedSessionTitles(sessions) {
+  // HTTP list refreshes must obey the same rule as websocket title events.
+  // Otherwise a periodic refresh can repaint a stale automatic title even
+  // though the rename request already succeeded.
+  (sessions || []).forEach(function(s) {
+    if (!_acceptIncomingSessionTitle(s.id, s.title_source || '', s.title)) {
+      s.title = _manualSessionTitleIds[String(s.id)];
+      s.title_source = 'manual';
+    }
+  });
+  return sessions;
+}
 const _sessionScopedEventTypes = new Set([
   'thinking', 'progress', 'progress_replay', 'reasoning', 'delta',
   'agent_running', 'complete', 'cancelled', 'tool_start', 'tool_complete',
@@ -4520,7 +4638,7 @@ const _sessionScopedEventTypes = new Set([
 function connect() {
   const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
   ws = new WebSocket(proto + '//' + location.host + '/ws');
-  ws.onopen = function() { setStatus(T('已连接'), 'var(--success)'); loadModels(); loadSessions().then(function() { if (!currentSid) { autoSelectLatestSession(); } else if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'switch_session', session_id: currentSid })); } _reconcileRunningState(currentSid); }); ws.send(JSON.stringify({ type: 'weixin_subscribe' })); ws.send(JSON.stringify({ type: 'weixin_list' })); checkWeixinStatus(); refreshContextUsage(); };
+  ws.onopen = function() { setStatus(T('已连接'), 'var(--success)'); loadModels(); loadSessions().then(function() { if (!currentSid) { autoSelectLatestSession(); } else if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'switch_session', session_id: currentSid })); } _reconcileRunningState(currentSid); }); ws.send(JSON.stringify({ type: 'weixin_subscribe' })); ws.send(JSON.stringify({ type: 'weixin_list' })); checkWeixinStatus(); refreshContextPanel(); };
   ws.onclose = function() { setStatus('断开', 'var(--danger)'); setTimeout(connect, 3000); };
   ws.onmessage = function(event) { handleMessage(JSON.parse(event.data)); };
 }
@@ -4863,7 +4981,7 @@ function handleMessage(msg) {
     // 更新时间线中对应行为 done, 附带结果摘要
     addProgressItem(msg.tool, 'done', _fmtToolResult(msg.tool, msg.result), msg.ts || _nowTs());
     // 2026-09-18: 辩论工具完成 → 在对话里挂一张「辩论过程」表格（正反方逐席位对抗）
-    if (msg.tool === 'debate_analysis' && (!msg.session_id || msg.session_id === currentSid)) {
+    if ((msg.tool === 'debate_analysis' || msg.tool === 'evidence_ledger') && (!msg.session_id || msg.session_id === currentSid)) {
       if (msg.debate && msg.debate.ok) { renderDebateCard(msg.debate); }
       else { loadLatestDebate(currentSid, 3); }
     }
@@ -4887,7 +5005,7 @@ function handleMessage(msg) {
     // notice 进时间线，带 key 以便 notice_clear 清除
     addProgressItem(msg.content.substring(0,40), 'done', '', msg.ts || _nowTs(), msg.key || '');
     if (msg.content.includes('todo') || msg.content.includes('待办')) {
-      refreshTodos(); refreshChanges();
+      refreshTodos();
     }
   } else if (msg.type === 'notice_clear') {
     // MemOmics notice_clear_callback: 按 key 清除对应通知
@@ -5016,7 +5134,7 @@ function handleMessage(msg) {
     // 出完图自动小幅刷新结果面板:立即 + 2.5 秒后补刷(最后落盘的文件也出现)
     refreshResults();
     _scheduleResultsRefresh(2500);
-    refreshTodos(); refreshChanges();
+    refreshTodos();
     updateSessionList();
     _p8Audit();  // P8: 本轮命中的置顶技能是否真的加载过
     // 2026-10-29：收尾立即存一份画面。用户可能秒切会话/刷新，不能等 5 秒轮询或 HTTP 历史。
@@ -7320,6 +7438,16 @@ function _dtAssessmentSection(db) {
   return h + '</div>';
 }
 
+function _dtCredibilityChip(it) {
+  var c = (it && typeof it === 'object') ? (it.credibility || {}) : {};
+  var label = String(c.short_label || '');
+  if (!label) return '';
+  var score = (typeof c.score === 'number') ? c.score : null;
+  var tone = (score !== null && score < 45) ? 'low' : 'normal';
+  return '<span class="dcb-cred" data-score="' + tone + '" title="' +
+    _dtEsc(c.explanation || '证据强度分（不是结论正确率）') + '">[' + _dtEsc(label) + ']</span>';
+}
+
 function _dtEvidenceLedgerSection(db) {
   var ledger = db.evidenceLedger;
   if (!ledger || typeof ledger !== 'object') return '';
@@ -7348,7 +7476,7 @@ function _dtEvidenceLedgerSection(db) {
            '<td class="dcb-ev-claim">' + _dtEsc(it.claim || '') + '</td>' +
            '<td>' + (supports.length ? _dtEsc(supports.join('；')) : '—') + '</td>' +
            '<td>' + (against.length ? _dtEsc(against.join('；')) : '—') + '</td>' +
-           '<td class="dcb-ev-src"><b>' + _dtEsc(src.type || 'unknown') + '</b> ' + _dtEsc(src.id || '无来源') +
+           '<td class="dcb-ev-src"><b>' + _dtEsc(src.type || 'unknown') + '</b> ' + _dtEsc(src.id || '无来源') + _dtCredibilityChip(it) +
            (src.locator ? '<div>位置：' + _dtEsc(src.locator) + '</div>' : '') +
            (src.quote_or_value ? '<div>原文/数值：' + _dtEsc(src.quote_or_value) + '</div>' : '') + '</td>' +
            '<td><span class="chip ' + verCls + '">' + _dtEsc(ver) + '</span>' +
@@ -8547,7 +8675,7 @@ function _procBlockHtml(segs, opt) {
   for (var i = 0; i < segs.length; i++) {
     var no = (i < _nos.length) ? _nos[i] : ('(' + (i + 1) + ')');
     body += '<div class="proc-stage"><span class="proc-no">' + no + '</span>' +
-            '<div class="proc-say">' + renderMarkdown(segs[i]) + '</div></div>';
+            '<div class="proc-say">' + _citeWrapHtml(renderMarkdown(segs[i])) + '</div></div>';
   }
   return '<details class="proc-block"' + open + '><summary>' + escapeHtml(summary) + '</summary>' +
          '<div class="proc-body">' + body + '</div></details>';
@@ -9143,48 +9271,68 @@ function guChart(node) {
   return out + '</div>';
 }
 function guFixMermaid(code) {
-  // 2026-08-27 稳定性修复：渲染前归一化常见 Mermaid 语法笔误
+  // 2026-11-19 重写：只修「flowchart/graph 里 Mermaid 真的会 Parse error」的写法。
+  // 旧版两个 bug（用 75 个真实图表实测：3 个必失败、30 个本该修却没修）：
+  //   ① 方括号标签只在含中文/空格时加引号 → `H[...gene_metadata(gene_short_name)]`
+  //      这类含圆括号的英文标签不加引号，Mermaid 直接 Parse error；
+  //   ② 花括号/圆括号规则会钻进已经加好引号的片段（`A["x"]`、边标签 `-- "1 次(一条管道)" -->`），
+  //      再包一层引号，反而弄坏。
+  // 现在的顺序：先保护不可动片段（init 指令 / |边标签| / "已引用字符串"），
+  // 再按形状给需要加引号的标签整体加引号（内层 " → '），已引用的直接跳过。
   code = String(code || '').trim();
-  // 2026-09-01 修复：仅对 flowchart/graph 做归一化。原 .replace(/...>/g) 里的
-  // . 是正则通配符（任意字符，不是字面点），会吞掉合法箭头：sequenceDiagram 的
-  // A->>B 被改成 -->>B（丢参与者 → Parse error）、flowchart 虚线 -.-> 被改成 -->。
-  // 对齐 DSH repairMermaidSource 的 kind 守卫：非 flowchart/graph 原样返回。
   var _k = /^([A-Za-z]+)/.exec(code);
   if (!_k || (_k[1] !== 'graph' && _k[1] !== 'flowchart')) return code;
-  // ② %%{init: ...}%% / %%{init:{...}}%% 指令保护（2026-09-01）：
-  // 指令本身含 {}，会被下方 ③ 菱形加引号逻辑破坏成 %%{"init: ..."}}%% → mermaid 解析失败。
-  // 先占位抽出、全部归一化完成后再还原。
-  var _dirs = [];
-  code = code.replace(/%%\{[\s\S]*?%%/g, function(d) { _dirs.push(d); return '\x00DIR' + (_dirs.length - 1) + '\x00'; });
-  // ① 三横线箭头（--->）→ 标准 -->（mermaid 无法解析 --->）
-  code = code.replace(/--->/g, '-->');
-  // ③ 节点/菱形标签修复：含中文/空格/内嵌引号的未加引号标签 → 清洗内引号并整体加引号（2026-08-31）
-  code = code.replace(/([\[\(])([^\[\]\(\)\{\}\n]*)([\]\)])/g, function(m, a, b, c) {
-    if (b.charAt(0) === '"') return m; // 已加引号
-    var t = b.replace(/"/g, "'");
-    var tt = t.trim();
-    if (!tt) return m;
-    if (t !== b || /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(tt) || /\s/.test(tt)) {
-      return a + '"' + t + '"' + c;
-    }
-    return m;
-  });
-  // 菱形 {…} 同样处理（Mermaid 允许 {"中文"}）
-  code = code.replace(/\{([^}\n]*)\}/g, function(m, b) {
-    if (b.charAt(0) === '"') return m;
-    var t = b.replace(/"/g, "'");
-    var tt = t.trim();
-    if (!tt) return m;
-    if (t !== b || /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(tt) || /\s/.test(tt)) {
-      return '{' + '"' + t + '"' + '}';
-    }
-    return m;
-  });
-  // 还原 ② 占位的 %%{init}%% 指令
-  if (_dirs.length) {
-    code = code.replace(/\x00DIR(\d+)\x00/g, function(m, i) { return _dirs[parseInt(i, 10)]; });
+
+  var _holds = [];
+  function hold(s) { _holds.push(s); return '\x00H' + (_holds.length - 1) + '\x00'; }
+  function restore(s) {
+    return s.replace(/\x00H(\d+)\x00/g, function (m, i) { return _holds[parseInt(i, 10)]; });
   }
-  return code;
+  function isHeld(b) { return b.indexOf('\x00H') >= 0; }
+  function needsQuote(b) {
+    return /[\(\)\{\}"|]/.test(b) ||
+           /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(b) ||
+           /\s/.test(b);
+  }
+  function quote(b) { return '"' + b.replace(/"/g, "'") + '"'; }
+
+  // ① 保护 %%{init: ...}%% 指令（含 {}，不能被形状规则碰到）
+  code = code.replace(/%%\{[\s\S]*?%%/g, function (d) { return hold(d); });
+  // ② 保护边标签 |...|（自由文本，括号引号都合法）
+  code = code.replace(/\|([^|\n]*)\|/g, function (m) { return hold(m); });
+  // ③ 三横线箭头（--->）→ 标准 -->（Mermaid 不认 --->）
+  code = code.replace(/--->/g, '-->');
+
+  // ④ 方括号节点：A[...]（先做，内部若已有 "…" 就地换成 '…'）
+  //    内容以 ( [ { 开头的是复合形状（A[(db)] / A([x]) / A[[x]]），不动；已整段加引号的不动
+  code = code.replace(/\[([^\[\]\n]*)\]/g, function (m, b) {
+    var t = b.trim();
+    if (!t || isHeld(b)) return m;
+    if (t.charAt(0) === '(' || t.charAt(0) === '{' || t.charAt(0) === '[') return m;
+    if (t.charAt(0) === '"' && t.charAt(t.length - 1) === '"') return hold(m);
+    return needsQuote(b) ? hold('[' + quote(b) + ']') : m;
+  });
+
+  // ⑤ 保护已经加引号的字符串（剩下的都是边标签 `-- "..." -->` 之类）
+  code = code.replace(/"[^"\n]*"/g, function (m) { return hold(m); });
+
+  // ⑥ 花括号菱形：A{...} / A{{...}}
+  code = code.replace(/\{([^{}\n]*)\}/g, function (m, b) {
+    var t = b.trim();
+    if (!t || isHeld(b)) return m;
+    if (t.charAt(0) === '{') return m;
+    return needsQuote(b) ? hold('{' + quote(b) + '}') : m;
+  });
+
+  // ⑦ 圆角/圆形节点：A(...) / A((...))
+  code = code.replace(/(?<![\[(])\(([^()\n]*)\)/g, function (m, b) {
+    var t = b.trim();
+    if (!t || isHeld(b)) return m;
+    if (t.charAt(0) === '(') return m;
+    return needsQuote(b) ? hold('(' + quote(b) + ')') : m;
+  });
+
+  return restore(code);
 }
 function guMermaid(node) {
   // 2026-08-23: 字段兼容——规范字段 code；兼容 agent 变体 spec/diagram
@@ -9556,7 +9704,8 @@ function renderMermaidNode(el) {
     if (!el.getAttribute('data-mermaid-retry')) {
       el.setAttribute('data-mermaid-retry', '1');
       try {
-        mermaid.render(mid + '-svg', code).then(function(result) {
+        // 2026-11-19：重试必须换 id —— mermaid 按 id 缓存失败状态，复用同一个 id 重试必再失败
+        mermaid.render(mid + '-svg-r' + Date.now(), code).then(function(result) {
           el.innerHTML = result.svg + '<button class="mermaid-copy" onclick="copyMermaidCode(' + cidx + ')" title="' + T('复制 Mermaid 代码') + '">' + T('⧉ 复制代码') + '</button>';
           el.removeAttribute('data-mermaid');
         }).catch(function(err2) { showMermaidError(el, err2, code, cidx); });
@@ -9651,7 +9800,7 @@ async function loadSessions() {
   try {
     var r = await fetch('/api/sessions', { signal: _loadSessionsCtl.signal });
     var d = await r.json();
-    var sessions = d.sessions || [];
+    var sessions = _guardFetchedSessionTitles(d.sessions || []);
     if (sessions.length === 0) {
       if (_hasEverLoaded) {
         _consecutiveEmpty++;
@@ -9663,6 +9812,7 @@ async function loadSessions() {
     }
     _allSessions = sessions;
     renderSessionList(sessions);
+    _syncLineageBadge();
   } catch(e) {
     if (e.name === 'AbortError') return;
     console.error('loadSessions:', e);
@@ -9852,7 +10002,7 @@ function renderSessionList(sessions) {
     return (b.last_active || b.created || '').localeCompare(a.last_active || a.created || '');
   });
   // 防闪烁：内容没变就不重建 DOM，只更新 .active 标记
-  var fp = sessions.map(function(s){ return s.id + '|' + (s.is_running?1:0) + '|' + (s.msg_count||0); }).join(',');
+  var fp = sessions.map(function(s){ return s.id + '|' + (s.is_running?1:0) + '|' + (s.msg_count||0) + '|' + (s.title || '') + '|' + (s.title_source || ''); }).join(',');
   if (fp === _lastSessionFingerprint) {
     // 只更新 active 样式，不重建整个列表
     var items = el.querySelectorAll('.session-item');
@@ -9871,6 +10021,7 @@ function renderSessionList(sessions) {
     var clickHandler = _batchMode ? 'toggleSelect(\'' + s.id + '\')' : 'switchSession(\'' + s.id + '\')';
     var cb = _batchMode ? '<input type="checkbox" class="session-cb" ' + (_selectedSessions[s.id] ? 'checked' : '') + ' onclick="event.stopPropagation();toggleSelect(\'' + s.id + '\')" />' : '';
     var actBtns = _batchMode ? '' : '<span class="session-actions">' +
+      '<button class="sact-btn sact-fork" onclick="event.stopPropagation();forkSession(\'' + s.id + '\')" title="' + T('分叉会话：继承已落盘上下文，原任务继续') + '">⑂</button>' +
       '<button class="sact-btn sact-edit" onclick="event.stopPropagation();renameSession(\'' + s.id + '\')" title="' + T('重命名会话') + '">✏️</button>' +
       '<button class="sact-btn sact-del" onclick="event.stopPropagation();deleteSession(\'' + s.id + '\')" title="' + T('删除会话') + '">🗑</button>' +
       '</span>';
@@ -9882,12 +10033,114 @@ function renderSessionList(sessions) {
     var dateStr = (s.created || '').slice(5, 10);
     var previewText = s.first_message || s.last_message || '';
     var preview = previewText ? '<div style="font-size:10px;color:var(--text-light);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;">' + escapeHtml(previewText) + '</div>' : '';
-    return '<div class="session-item' + active + selected + '" data-sid="' + s.id + '" onclick="' + clickHandler + '">' + cb + bg + runningBadge + '<div style="flex:1;min-width:0;">' + '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + srcBadge + '<span style="font-size:10px;color:var(--text-light);margin-right:4px;">' + dateStr + '</span>' + escapeHtml(s.title) + '</div>' + preview + '</div>' + restored + msgCount + actBtns + '</div>';
+    return '<div class="session-item' + active + selected + '" data-sid="' + s.id + '" onclick="' + clickHandler + '">' + cb + bg + runningBadge + '<div style="flex:1;min-width:0;">' + '<div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + srcBadge + _sessionLineageBadge(s) + '<span style="font-size:10px;color:var(--text-light);margin-right:4px;">' + dateStr + '</span>' + escapeHtml(s.title) + '</div>' + preview + '</div>' + restored + msgCount + actBtns + '</div>';
   }).join('');
   el.scrollTop = scrollTop;  // 恢复滚动位置
   // 确保当前活跃会话在可视区内
   var activeEl = el.querySelector('.session-item.active');
   if (activeEl) activeEl.scrollIntoView({block:'nearest'});
+}
+
+function _sessionIsFork(s) {
+  return !!(s && s.parent_session_id && Number(s.forked_from_message_id || 0) > 0);
+}
+function _sessionLineageBadge(s) {
+  var fork = _sessionIsFork(s);
+  var tooltip = fork
+    ? T('分叉自 ') + (s.parent_session_id || '') + T(' · 消息边界 #') + String(s.forked_from_message_id || '')
+    : T('这是原始会话');
+  return '<span class="session-lineage-badge ' + (fork ? 'is-fork' : 'is-root') + '" title="' + escapeHtml(tooltip) + '">' +
+    (fork ? '⑂ 分叉' : '原始') + '</span>';
+}
+function _syncLineageBadge() {
+  var badge = document.getElementById('chat-lineage');
+  if (!badge) return;
+  var s = (_allSessions || []).find(function(item) { return item.id === currentSid; }) || null;
+  var fork = _sessionIsFork(s);
+  badge.style.display = currentSid ? '' : 'none';
+  badge.className = 'lineage-badge ' + (fork ? 'is-fork' : 'is-root');
+  badge.disabled = !fork;
+  if (fork) {
+    var parent = (_allSessions || []).find(function(item) { return item.id === s.parent_session_id; });
+    var parentTitle = (parent && parent.title) || s.parent_session_id;
+    badge.textContent = '⑂ ' + T('分叉自 ') + parentTitle;
+    badge.title = T('返回父会话：') + parentTitle + T(' · 消息边界 #') + String(s.forked_from_message_id || '');
+  } else {
+    badge.textContent = T('原始会话');
+    badge.title = T('这是原始会话');
+  }
+}
+function openParentSession() {
+  var s = (_allSessions || []).find(function(item) { return item.id === currentSid; });
+  if (_sessionIsFork(s) && s.parent_session_id) switchSession(s.parent_session_id);
+}
+function _syncForkCurrentButton() {
+  var btn = document.getElementById('fork-current-btn');
+  if (!btn) return;
+  btn.disabled = !currentSid;
+  btn.title = currentSid ? T('从当前会话的最近完整上下文创建分叉，原任务继续') : T('请先选择会话');
+}
+function forkCurrentSession() {
+  if (!currentSid) {
+    addError(T('请先选择会话'));
+    return;
+  }
+  return forkSession(currentSid);
+}
+document.addEventListener('DOMContentLoaded', function() {
+  _syncForkCurrentButton();
+  _syncLineageBadge();
+});
+
+var _forkSessionRequests = {};
+async function forkSession(sid) {
+  if (_forkSessionRequests[sid]) return _forkSessionRequests[sid];
+  var request = (async function() {
+    var idempotencyKey = (window.crypto && crypto.randomUUID) ? crypto.randomUUID() : ('fork-' + Date.now() + '-' + Math.random().toString(36).slice(2));
+    var response = await fetch('/api/sessions/' + encodeURIComponent(sid) + '/fork', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ idempotency_key: idempotencyKey })
+    });
+    var created = await response.json();
+    if (!response.ok || !created.id) throw new Error(created.error || T('分叉会话失败'));
+    _ensureSessionRenderCache(created.id);
+    var existing = null;
+    for (var i = 0; i < _allSessions.length; i++) {
+      if (_allSessions[i].id === created.id) { existing = _allSessions[i]; break; }
+    }
+    if (!existing) {
+      _allSessions.unshift({
+        id: created.id,
+        title: created.title || t('new_session_title'),
+        messages: [],
+        msg_count: created.copied_messages || 0,
+        project_id: created.project_id || null,
+        parent_session_id: created.parent_session_id || sid,
+        forked_from_message_id: created.through_message_id,
+        restored: false
+      });
+    } else {
+      existing.title = created.title || existing.title;
+      existing.project_id = created.project_id || existing.project_id || null;
+      existing.parent_session_id = created.parent_session_id || existing.parent_session_id || sid;
+      existing.forked_from_message_id = created.through_message_id || existing.forked_from_message_id;
+    }
+    _mmActiveProjectId = created.project_id || null;
+    _mmSessionListMutated();
+    renderSessionList(_allSessions);
+    switchSession(created.id);
+    return created.id;
+  })();
+  _forkSessionRequests[sid] = request;
+  try {
+    return await request;
+  } catch (error) {
+    addError(T('分叉会话失败：') + error.message);
+    throw error;
+  } finally {
+    delete _forkSessionRequests[sid];
+  }
 }
 
 function deleteSession(sid) {
@@ -9904,6 +10157,8 @@ function deleteSession(sid) {
     _allSessions = _allSessions.filter(function(s) { return s.id !== sid; });
     if (currentSid === sid) {
       currentSid = null;
+      _syncForkCurrentButton();
+      _syncLineageBadge();
       _p8.pinned = []; _p8.used = {}; renderSkillChips();  // P8: 会话被删，清掉 chip
       document.getElementById('messages').innerHTML = '';
       try { localStorage.removeItem('memomics_last_session'); } catch(e) {}
@@ -10624,6 +10879,8 @@ function switchSession(sid) {
   if (_prevSid && _prevSid !== sid) _persistViewSnapshot(_prevSid);   // 切走立刻落盘，切回来原样
 
   currentSid = sid;
+  _syncForkCurrentButton();
+  _syncLineageBadge();
   // 2026-11-11：切换会话立即清空目标条（goal + 待办）。refreshTodos 是异步的，
   // 等它回来才重置会让上一个会话的清单在新会话里停留数秒（实测 2/2 串屏）。
   if (_goalBar.sid !== sid) _goalBarResetForSession(sid);
@@ -10755,7 +11012,7 @@ function switchSession(sid) {
     var hasLiveSnapshot = cached.hasSnapshot && cached.running;
     if (hasLiveSnapshot) {
       // 同页面切回已有完整快照的会话：快照已含全部历史，跳过 HTTP 重渲染防重复
-      refreshTodos(); refreshChanges();
+      refreshTodos();
       refreshResults();
       return;
     }
@@ -10767,7 +11024,7 @@ function switchSession(sid) {
       if (_viewServerNotNewer(cached, d)) {
         _dcbTimelineCtx = null;
         if (cached.viewTrimmed) _insertMoreMsgsHint(sid, d.total, cached.msgCount);
-        refreshTodos(); refreshChanges();
+        refreshTodos();
         refreshResults();
         return;
       }
@@ -10809,7 +11066,7 @@ function switchSession(sid) {
       _dcbTimelineCtx = null;
     }
     _rbRestoreHistoryRow();   // 历史渲染完 → 若本会话有持久化的思考，把 💭 行挂回最后一条回答
-    refreshTodos(); refreshChanges();
+    refreshTodos();
     refreshResults();
   })).catch(function(e) {
     if (_seq !== _switchSeq || currentSid !== sid) return;
@@ -10928,7 +11185,7 @@ function switchView(view) {
   if (view === 'results') { _rsBadgeClear(); refreshResults(); }   // 2026-10-23：点开「分析结果」= 已看到，红点消失
   if (view === 'settings') { loadSettings(); loadImageGenConfig(); ijLoadSettingsForm(); }
   if (view === 'memory') loadMemory();
-  if (view === 'context') refreshContextUsage();
+  if (view === 'context') refreshContextPanel();
   if (view === 'weixin') weixinRefresh();
   // T3：任务面板只在看得见的时候轮询，切走就停（别在后台白刷接口）
   if (view === 'tasks') { loadTasks(true); taskSubscribe(); } else { stopTaskPoll(); taskUnsubscribe(); }
@@ -17540,7 +17797,7 @@ async function loadFigures() {
         var _on = !!_rsManageSel[f.rel_path];
         return '<div class="fig-thumb' + (_on ? ' rs-mg-on' : '') + '" data-rs-rel="' + encodeURIComponent(f.rel_path) + '" onclick="rsMgToggle(decodeURIComponent(this.getAttribute(\'data-rs-rel\')))"><div class="fig-thumb-media">' + newTag + '<span class="rs-mg-check fig' + (_on ? ' on' : '') + '">' + (_on ? '☑' : '☐') + '</span>' + inner + '</div><div class="fig-thumb-name">' + escapeHtml(f.name) + '</div><div class="fig-thumb-mtime">🕐 ' + escapeHtml(f.mtime || '') + '</div></div>';
       }
-      return '<div class="fig-thumb' + (_isNewFig ? ' fig-new-item' : '') + '" onclick="showFigurePreview(\'' + f.url + '&v=' + v + '\',\'' + escapeHtml(f.name) + '\')"><div class="fig-thumb-media">' + newTag + inner + dlBtn + '</div><div class="fig-thumb-name">' + escapeHtml(f.name) + '</div><div class="fig-thumb-mtime">🕐 ' + escapeHtml(f.mtime || '') + '</div></div>';
+      return '<div class="fig-thumb' + (_isNewFig ? ' fig-new-item' : '') + '" onclick="openFigViewer(' + (_origIdx >= 0 ? _origIdx : _fi) + ')"><div class="fig-thumb-media">' + newTag + inner + dlBtn + '</div><div class="fig-thumb-name">' + escapeHtml(f.name) + '</div><div class="fig-thumb-mtime">🕐 ' + escapeHtml(f.mtime || '') + '</div></div>';
     }).join('') + '</div>';
     el.scrollTop = st;
   } catch(e) {
@@ -17620,7 +17877,7 @@ async function loadResultsFiles() {
     // 2026-10-23：上次点开「分析结果」之后新出现的文件 → 红色「新」标 + 浅红底
     var isNew = !f.is_dir && _rsJustNewHas(currentSid, 'file', f.path);
     var newTag = isNew ? '<span class="file-new-tag">' + escapeHtml(t('rs_new_tag')) + '</span>' : '';
-    return '<div class="file-item' + ((!f.is_dir && f.viewed) ? ' rv-seen' : '') + (isNew ? ' file-new-item' : '') + '" onclick="' + (f.is_dir ? "browseResults('" + f.rel_path + "')" : "openFileViewer('" + f.path + "','" + escapeHtml(f.name) + "','results')") + '"><span class="file-icon">' + icon + '</span><span class="file-name">' + escapeHtml(f.name) + '</span>' + newTag + seen + mtimeStr + '<span class="file-size">' + sizeStr + '</span>' + viewBtn + dlBtn + '</div>';
+    return '<div class="file-item' + ((!f.is_dir && f.viewed) ? ' rv-seen' : '') + (isNew ? ' file-new-item' : '') + '" onclick="' + (f.is_dir ? "browseResults('" + _jsArg(f.rel_path) + "')" : "openFileViewer('" + _jsArg(f.path) + "','" + _jsArg(f.name) + "','results')") + '"><span class="file-icon">' + icon + '</span><span class="file-name">' + escapeHtml(f.name) + '</span>' + newTag + seen + mtimeStr + '<span class="file-size">' + sizeStr + '</span>' + viewBtn + dlBtn + '</div>';
   }).join('');
   listEl.scrollTop = st;
   } catch (e) {
@@ -17737,9 +17994,16 @@ async function rsMgDelete() {
   if (dirs.length) msg += '\n\n' + tf('rs_mg_confirm_dirs', dirs.length);
   if (!confirm(msg)) return;
   try {
-    var r = await fetch('/api/results/' + currentSid + '/delete', {
+    // 2026-11-18：先取一次性删除令牌（服务端要求二次确认），再执行删除
+    var pr = await fetch('/api/results/' + currentSid + '/delete/prepare', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ paths: rels })
+    });
+    var pd = await pr.json();
+    if (!pd || !pd.token) { showToast(tf('rs_mg_del_failed') + '：' + ((pd && pd.error) || '未取到确认令牌')); return; }
+    var r = await fetch('/api/results/' + currentSid + '/delete', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ paths: rels, token: pd.token })
     });
     var d = await r.json();
     if (d && d.failed && d.failed.length) {
@@ -17943,13 +18207,29 @@ function handleNewFigure(fig) {
   var _panelVisible = document.getElementById('panel-results').style.display !== 'none';
   var _readingFile = _rvIsOpen();
   if (_panelVisible && resultsTab === 'figures' && !_readingFile) {
-    showFigurePreview(fig.url, fig.name);
+    _openFigureMeta(fig);
   } else if (_panelVisible) {
     _markNewFigure();
   }
   if (_panelVisible && currentSid) {
     refreshResults();
   }
+}
+
+function _openFigureMeta(fig) {
+  if (!fig) return;
+  // 缩略图、放大按钮和新图自动弹出共用同一路径：优先走已验证的
+  // /api/file/preview + /api/file/raw，不再把 URL/文件名拼进内联 JS。
+  if (_rsJustNewClearItem('fig', fig.name)) { _lastFiguresSig = ''; _renderSortBar(); loadFigures(); }
+  var rel = fig.rel_path || '';
+  var base = (_lastFigBase || '').replace(/[\\/]+$/, '');
+  if (rel && base) {
+    var abs = (base + '/' + rel).replace(/\\/g, '/');
+    openFileViewer(abs, fig.name || rel.split('/').pop(), 'results');
+    return;
+  }
+  // 新图事件早于下一次列表刷新、暂时拿不到 base 时的兼容回退。
+  if (fig.url) showFigurePreview(fig.url, fig.name || 'figure');
 }
 
 function showFigurePreview(url, name) {
@@ -17965,13 +18245,15 @@ function showFigurePreview(url, name) {
   var ext = (_filePart.split('.').pop() || '').toLowerCase();
   var inner;
   if (ext === 'pdf') {
-    inner = '<embed src="' + url + '" type="application/pdf" style="width:100%;height:520px;">';
+    inner = '<embed src="' + escapeHtml(url) + '" type="application/pdf" style="width:100%;height:520px;">';
   } else {
-    inner = '<img src="' + url + '" onclick="window.open(\'' + url + '\')" style="max-width:100%;max-height:500px;cursor:zoom-in;">';
+    inner = '<img id="fig-preview-image" src="' + escapeHtml(url) + '" style="max-width:100%;max-height:500px;cursor:zoom-in;">';
   }
   // 2026-09-18: 大图预览标题栏也放一个下载入口（PDF 也能直接存下来）
-  var dlBig = '<a class="fig-dl-lg" href="' + url + '" download="' + escapeHtml(name) + '" title="下载 ' + escapeHtml(name) + '">' + T('⬇ 下载') + '</a>';
+  var dlBig = '<a class="fig-dl-lg" href="' + escapeHtml(url) + '" download="' + escapeHtml(name) + '" title="下载 ' + escapeHtml(name) + '">' + T('⬇ 下载') + '</a>';
   area.innerHTML = '<div class="fig-preview-card"><div class="fig-header"><span>🖼️ ' + escapeHtml(name) + '</span><span class="fig-actions">' + dlBig + '<span class="fig-close" onclick="closeFigurePreview()">✕</span></span></div>' + inner + '</div>';
+  var previewImg = document.getElementById('fig-preview-image');
+  if (previewImg) previewImg.onclick = function () { window.open(url, '_blank'); };
   area.scrollIntoView({behavior:'smooth',block:'nearest'});
 }
 
@@ -18262,6 +18544,30 @@ function _rvAct(a) {
   }
 }
 
+function _rvImageError(img) {
+  if (!img) return;
+  var d = _rvState.data || {};
+  var raw = d.raw_url || ('/api/file/raw?path=' + encodeURIComponent(_rvState.path));
+  if (!img.dataset.retried) {
+    img.dataset.retried = '1';
+    setTimeout(function () {
+      if (!img.isConnected) return;
+      img.src = raw + (raw.indexOf('?') === -1 ? '?' : '&') + 'retry=' + Date.now();
+    }, 600);
+    return;
+  }
+  var wrap = img.closest('.rv-imgwrap') || img.parentNode;
+  if (!wrap) return;
+  var download = d.download_url || ('/api/file/download?path=' + encodeURIComponent(_rvState.path));
+  var title = UI_LANG === 'en' ? 'The image could not be rendered' : '图片预览加载失败';
+  var detail = UI_LANG === 'en' ? 'The file is still available. Open the original or download it directly.' : '文件仍然存在，可直接打开原文件或下载。';
+  wrap.innerHTML = '<div class="rv-card"><div style="font-size:34px;margin-bottom:8px;">🖼️</div>' +
+    '<div style="font-size:14px;font-weight:600;margin-bottom:6px;">' + _rve(title) + '</div>' +
+    '<div style="font-size:12px;color:var(--text-light);margin-bottom:12px;">' + _rve(detail) + '</div>' +
+    '<a class="rv-btn" href="' + _rve(raw) + '" target="_blank" rel="noopener">' + _rve(t('rv_raw')) + '</a> ' +
+    '<a class="rv-btn" href="' + _rve(download) + '">' + _rve(t('rv_download')) + '</a></div>';
+}
+
 function _rvRender() {
   var body = document.getElementById('rv-body');
   if (!body) return;
@@ -18302,7 +18608,9 @@ function _rvRender() {
       '<div class="rv-note">' + _rve(t('rv_note_pdf')) + '</div>';
   } else if (kind === 'image') {
     var raw = d.raw_url || ('/api/file/raw?path=' + encodeURIComponent(_rvState.path));
-    html = '<div class="rv-imgwrap"><img class="rv-img" src="' + raw + '&v=' + Date.now() + '" alt="' + _rve(_rvState.name) + '" onclick="_rvAct(\'zoom\')"></div>' +
+    // 2026-11-29：点图片本体 = 在新标签页打开原图（用户既定习惯：弹到另一个页面看大图）。
+    // 面板内等比/原尺寸切换保留在工具栏 🔍 按钮（_rvAct('zoom')），不再抢图片的点击。
+    html = '<div class="rv-imgwrap"><img class="rv-img" src="' + raw + '&v=' + Date.now() + '" alt="' + _rve(_rvState.name) + '" title="' + _rve(t('rv_raw_title')) + '" onclick="_rvAct(\'raw\')" onerror="_rvImageError(this)"></div>' +
       '<div class="rv-note">' + _rve(t('rv_note_img')) + '</div>';
   } else if (kind === 'html') {
     var raw2 = d.raw_url || ('/api/file/raw?path=' + encodeURIComponent(_rvState.path));
@@ -18617,15 +18925,9 @@ function _p5OnLangChange() {
     try { openFileViewer(_rvState.path, _rvState.name, _rvState.host); } catch (e) {}
   }
 }
-/** 点击图片缩略图右上角 ⤢：在右侧面板内嵌查看（用绝对路径走统一查看器） */
+/** 图片墙统一入口：整卡点击与右上角 ⤢ 都走同一个文件查看器。 */
 function openFigViewer(i) {
-  var f = _lastFigItems[i];
-  if (!f) return;
-  // 2026-10-23：放大查看也算看过 → 红框/「新」标恢复正常
-  if (_rsJustNewClearItem('fig', f.name)) { _lastFiguresSig = ''; _renderSortBar(); loadFigures(); }
-  var rel = f.rel_path || f.name || '';
-  var abs = ((_lastFigBase || '') + '/' + rel).split(String.fromCharCode(92)).join('/');
-  openFileViewer(abs, f.name, 'results');
+  _openFigureMeta(_lastFigItems[i]);
 }
 // === P5-SORT-END ===
 
@@ -18642,7 +18944,6 @@ function _goalBarResetForSession(sid) {
   _goalBar.todos = [];
   _goalBar.revision = 0;
   _goalBar.collapsed = false;
-  _goalBar.autoDoneSig = '';
   _goalBar.editing = false;
   renderGoalBar();
 }
@@ -18719,67 +19020,59 @@ function _syncTodoPolling() {
 
 function renderGoalBar() {
   var bar = document.getElementById('goal-bar');
-  if (!bar) return;
   var goal = _goalBar.goal;
   var todos = _goalBar.todos || [];
   var hasTodo = todos.length > 0;
-  if (!goal && !hasTodo) {
-    bar.classList.remove('visible');
-    // 隐藏前把计数/进度一起清零：否则切到无待办会话后条虽隐藏，文本仍是上一会话的「待办 2/2」，
-    // 一旦再显示（例如设置目标）会先闪一下旧数字。
-    var _c0 = document.getElementById('gb-count');
-    if (_c0) _c0.textContent = '';
-    var _f0 = document.getElementById('gb-progress-fill');
-    if (_f0) _f0.style.width = '0%';
-    _syncGoalBarWidth(); _syncFloatBarOffset(); _syncTodoPolling(); return;
-  }
-  bar.classList.add('visible');
-  if (!_goalBar.editing) {
-    var t = document.getElementById('gb-goal-text');
-    if (t && t.tagName !== 'INPUT') {
-      if (goal && goal.objective) {
+
+  // 输入区只渲染目标；待办在下方共用同一状态，但唯一落在右侧对话分析栏。
+  if (bar) {
+    bar.classList.toggle('visible', !!goal);
+    if (!_goalBar.editing) {
+      var t = document.getElementById('gb-goal-text');
+      if (t && t.tagName !== 'INPUT' && goal && goal.objective) {
         t.textContent = goal.objective;
         t.classList.remove('empty');
         t.title = goal.objective + '\n' + T('（点击修改）');
-      } else {
+      } else if (t && t.tagName !== 'INPUT' && !goal) {
         t.textContent = T('未设置目标 · 点击填写');
         t.classList.add('empty');
         t.title = T('点击设置目标');
       }
     }
+    var st = document.getElementById('gb-status');
+    if (st) {
+      if (goal && goal.status) { st.style.display = ''; st.textContent = _goalStatusLabel(goal.status); st.className = 'gb-status ' + goal.status; }
+      else { st.style.display = 'none'; }
+    }
+    var clr = document.getElementById('gb-clear');
+    if (clr) clr.style.display = goal ? '' : 'none';
   }
-  var st = document.getElementById('gb-status');
-  if (goal && goal.status) { st.style.display = ''; st.textContent = _goalStatusLabel(goal.status); st.className = 'gb-status ' + goal.status; }
-  else { st.style.display = 'none'; }
-  var clr = document.getElementById('gb-clear');
-  if (clr) clr.style.display = goal ? '' : 'none';
-  var ctb = document.getElementById('gb-clear-todos');
-  if (ctb) ctb.style.display = hasTodo ? '' : 'none';
+
   var activeTodos = todos.filter(function(x) { return (x.status || 'pending') !== 'cancelled'; });
   var cancelled = todos.length - activeTodos.length;
   var done = activeTodos.filter(function(x) { return x.status === 'completed'; }).length;
-  document.getElementById('gb-count').textContent = hasTodo ? (T('待办 ') + done + '/' + activeTodos.length + (cancelled ? (' · ❌ ' + cancelled) : '')) : '';
+  var allSettled = hasTodo && todos.every(function(x) {
+    return ['completed','cancelled'].indexOf(x.status || 'pending') >= 0;
+  });
+  var showTodos = hasTodo && !allSettled;
+  var panel = document.getElementById('analysis-todo-section');
+  if (panel) panel.style.display = showTodos ? '' : 'none';
+  var ctb = document.getElementById('gb-clear-todos');
+  if (ctb) ctb.style.display = showTodos ? '' : 'none';
+  var count = document.getElementById('gb-count');
+  if (count) count.textContent = showTodos ? (done + '/' + activeTodos.length + (cancelled ? (' · ❌ ' + cancelled) : '')) : '';
   var fill = document.getElementById('gb-progress-fill');
   if (fill) fill.style.width = (hasTodo ? (activeTodos.length ? Math.round(done / activeTodos.length * 100) : 100) : 0) + '%';
   var list = document.getElementById('gb-todos');
-  if (hasTodo) {
-    list.innerHTML = todos.map(function(x) {
+  if (list) {
+    list.innerHTML = showTodos ? todos.map(function(x) {
       var status = x.status || 'pending';
       var running = (status === 'in_progress' || status === 'running');
-      var icon = status === 'completed' ? '✅' : running ? '🔄' : status === 'cancelled' ? '❌' : '⬜';
+      var icon = status === 'completed' ? '✅' : running ? '🔄' : status === 'cancelled' ? '❌' : status === 'waiting_review' ? '🔎' : '⬜';
       var cls = status === 'completed' ? ' done' : running ? ' in-progress' : status === 'cancelled' ? ' cancelled' : '';
-      return '<div class="todo-item' + cls + '" onclick="todoItemToggle(' + JSON.stringify(String(x.id || x.title || x.content || '')) + ')" title="' + escapeHtml(T('点击划掉/恢复（不合需求的待办直接划掉，别死盯旧清单）')) + '"><span class="todo-icon">' + icon + '</span><span class="todo-text">' + escapeHtml(x.title || x.content || '') + '</span></div>';
-    }).join('');
-  } else { list.innerHTML = ''; }
-  // 2026-09-24：全部完成 → 自动收起清单一次（只留一行「待办 n/n ✅」，点 ▾ 仍可展开）。
-  // 用签名去重：同一批待办只自动收一次，用户手动展开后不会被反复收起；换一批待办重新判定。
-  var _sig = todos.map(function(x) { return (x.id || x.title || '') + ':' + (x.status || ''); }).join('|');
-  if (hasTodo && done === activeTodos.length) {
-    if (_goalBar.autoDoneSig !== _sig) { _goalBar.autoDoneSig = _sig; _goalBar.collapsed = true; }
-  } else { _goalBar.autoDoneSig = ''; }
-  bar.classList.toggle('collapsed', !!_goalBar.collapsed);
-  var tg = document.getElementById('gb-toggle');
-  if (tg) tg.textContent = _goalBar.collapsed ? '▸' : '▾';
+      return '<div class="todo-item' + cls + '" data-todo-id="' + escapeHtml(String(x.id || '')) + '" onclick="todoItemToggle(this.getAttribute(\'data-todo-id\'))" title="' + escapeHtml(T('点击完成/恢复')) + '"><span class="todo-icon">' + icon + '</span><span class="todo-text">' + escapeHtml(x.title || x.content || '') + '</span></div>';
+    }).join('') : '';
+  }
   _syncGoalBarWidth();
   _syncFloatBarOffset();
   _syncTodoPolling();
@@ -18820,9 +19113,7 @@ function _syncGoalBarWidth() {
   }
 }
 
-function toggleGoalBar() { _goalBar.collapsed = !_goalBar.collapsed; renderGoalBar(); }
-
-// 2026-10-24（用户口径）：单条待办点击 = 划掉/恢复（不合需求的直接划掉，不死盯旧清单）
+// 2026-11-27：单条待办点击 = 完成划掉 / 再点恢复；不再把“完成”误做成“取消”。
 async function todoItemToggle(id) {
   if (!currentSid || !id) return;
   var sid = currentSid;
@@ -18833,8 +19124,8 @@ async function todoItemToggle(id) {
   }
   if (!cur) return;
   var previous = cur.status || 'pending';
-  var next = (previous === 'cancelled') ? 'pending' : 'cancelled';
-  cur.status = next; renderGoalBar();   // 乐观更新
+  var next = (previous === 'completed' || previous === 'cancelled') ? 'pending' : 'completed';
+  cur.status = next; renderGoalBar();   // 乐观更新：完成项立即划线；全部完成立即隐藏
   try {
     var r = await fetch('/api/sessions/' + encodeURIComponent(sid) + '/todos/item', {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -18935,7 +19226,6 @@ async function clearTodos() {
       _goalBar.sid = sid;
       _goalBar.todos = (d && d.todos) || [];
       _goalBar.collapsed = false;
-      _goalBar.autoDoneSig = '';
       renderGoalBar();
     }
   } catch (e) { _goalMutationErrorIfCurrent(sid, epoch, '清空待办失败：' + e); }
@@ -19064,6 +19354,7 @@ async function revertChange() {
 // === P1-3 可点击引用（[KB源:x]/[数据:y]/[DOI:z] → 点开核对原文/外链） ===
 var _citeCur = null;
 var _CITE_RE = /\[\s*(DOI|PMID|PMIDs|KB源|KB|数据|DATA|资料|URL|链接|来源)\s*[:：]?\s*([^\]<\n]{0,300})\]/gi;
+var _EVIDENCE_BADGE_RE = /\[\s*(L[0-3]·(?:文献|实验|临床|线索)·\d{1,3}|数据·\d{1,3}|非证据)\s*\]/g;
 
 function _citeAttr(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -19083,6 +19374,9 @@ function _citeWrapHtml(html) {
   var parts = String(html).split(/(<pre[\s\S]*?<\/pre>|<code[\s\S]*?<\/code>)/g);
   for (var i = 0; i < parts.length; i++) {
     if (/^<(pre|code)/i.test(parts[i])) continue;
+    parts[i] = parts[i].replace(_EVIDENCE_BADGE_RE, function (m, label) {
+      return '<span class="evidence-score" title="' + T('证据可核查性/直接性分，不是结论正确率；来源见同段 DOI 或数据定位') + '">' + _citeAttr(label) + '</span>';
+    });
     parts[i] = parts[i].replace(_CITE_RE, function (m, kind, value) {
       var raw = _citeUnesc(m);
       var label = _citeAttr(kind + (value ? ':' + _citeUnesc(value) : ''));
@@ -19720,8 +20014,7 @@ async function refreshTodos() {
 }
 
 function renderTodos(todos) {
-  // P1-1: WS todos_update 的唯一落点 —— 只写目标条这一处
-  // 2026-09-24: 右侧「待办列表」面板已下线（与目标条同源两视图重复）；目标条已移到输入框上方
+  // WS todos_update 的唯一落点：右侧「对话分析」栏待办区（输入区不再重复显示）。
   _goalBar.todos = Array.isArray(todos) ? todos : [];
   renderGoalBar();
 }
@@ -19736,6 +20029,25 @@ function loadSettings() {
 // === 外置记忆 ===
 var memoryApiToken = '';  // P1-10: GET /api/memory 返回的写 API token
 var memoryParsed = {};     // 2026-09-24: GET /api/memory 的条目清单（逐条删除用）
+var memoryEntryTarget = 'MEMORY.md';  // 查看/删除目标独立于下方写入下拉框
+function writeMemoryTarget(target) {
+  var select = document.getElementById('memory-target');
+  if (select && (target === 'MEMORY.md' || target === 'USER.md')) select.value = target;
+}
+function setMemoryEntryTarget(target) {
+  if (target !== 'MEMORY.md' && target !== 'USER.md') return;
+  memoryEntryTarget = target;
+  renderMemoryEntries();
+  renderMemoryFileView();
+}
+function renderMemoryFileView() {
+  var view = document.getElementById('memory-view');
+  if (!view) return;
+  var content = memoryEntryTarget === 'USER.md' ? (memoryFileContents.user || '') : (memoryFileContents.memory || '');
+  view.innerHTML = '<div style="font-size:12px;font-weight:600;margin-bottom:4px;">' + escapeHtml(memoryEntryTarget) + T(' 内容:') + '</div>' +
+    '<pre style="background:var(--code-bg);color:var(--code-fg);padding:10px;border-radius:6px;overflow:auto;font-size:11px;max-height:300px;white-space:pre-wrap;word-break:break-word;">' + escapeHtml(content || T('(空)')) + '</pre>';
+}
+var memoryFileContents = {memory:'', user:''};
 async function loadMemory() {
   try {
     var r = await fetch('/api/memory');
@@ -19753,14 +20065,9 @@ async function loadMemory() {
         '<button onclick="event.stopPropagation();deleteMemoryFile(\'' + e.name + '\')" title="' + T('删除该记忆文件') + '" style="margin-left:6px;font-size:10px;padding:1px 6px;border-radius:3px;background:var(--danger);color:#fff;border:none;cursor:pointer;">' + T('删除') + '</button></div>';
     });
     document.getElementById('memory-entries').innerHTML = html;
-    // 显示 MEMORY.md 内容
-    var memContent = d.memory || '(空)';
-    var userContent = d.user || '(空)';
-    document.getElementById('memory-view').innerHTML =
-      '<div style="font-size:12px;font-weight:600;margin-bottom:4px;">' + T('MEMORY.md 内容:') + '</div>' +
-      '<pre style="background:var(--code-bg);color:var(--code-fg);padding:10px;border-radius:6px;overflow:auto;font-size:11px;max-height:300px;white-space:pre-wrap;word-break:break-word;">' + escapeHtml(memContent) + '</pre>' +
-      '<div style="font-size:12px;font-weight:600;margin:8px 0 4px;">' + T('USER.md 内容:') + '</div>' +
-      '<pre style="background:var(--code-bg);color:var(--code-fg);padding:10px;border-radius:6px;overflow:auto;font-size:11px;max-height:200px;white-space:pre-wrap;word-break:break-word;">' + escapeHtml(userContent) + '</pre>';
+    // 正文查看与条目列表共用当前 Memory / USER 分组，不再同时堆叠两个文件。
+    memoryFileContents = {memory: d.memory || '', user: d.user || ''};
+    renderMemoryFileView();
   } catch(e) {
     document.getElementById('memory-entries').innerHTML = '<div style="color:var(--danger);font-size:12px;">加载失败: ' + e.message + '</div>';
   }
@@ -19840,11 +20147,27 @@ function renderMemoryUsage(usage) {
 function renderMemoryEntries() {
   var el = document.getElementById('memory-entry-list');
   if (!el) return;
-  var target = document.getElementById('memory-target').value;
+  var target = memoryEntryTarget;
+  ['MEMORY.md', 'USER.md'].forEach(function(name) {
+    var shortName = name === 'MEMORY.md' ? 'MEMORY' : 'USER';
+    var pack = (memoryParsed || {})[name] || {items: []};
+    var count = document.getElementById('memory-count-' + shortName);
+    if (count) count.textContent = String((pack.items || []).length);
+    var tab = document.getElementById('memory-tab-' + shortName);
+    if (tab) {
+      var active = name === target;
+      tab.setAttribute('aria-selected', active ? 'true' : 'false');
+      tab.style.background = active ? 'var(--panel)' : 'transparent';
+      tab.style.color = active ? 'var(--text)' : 'var(--text-light)';
+      tab.style.fontWeight = active ? '600' : '400';
+      tab.style.boxShadow = active ? '0 1px 3px rgba(0,0,0,.15)' : 'none';
+    }
+  });
   var pack = (memoryParsed || {})[target] || null;
   if (!pack) { el.innerHTML = '<div style="font-size:11px;color:var(--text-light);">' + T('条目清单不可用') + '</div>'; return; }
   var items = pack.items || [];
-  var html = '<div style="font-size:12px;font-weight:600;margin-bottom:6px;">记忆条目（' + items.length + ' 条，可逐条删除）</div>' +
+  var label = target === 'USER.md' ? T('用户偏好') : T('Agent 记忆');
+  var html = '<div style="font-size:12px;font-weight:600;margin-bottom:6px;">' + escapeHtml(target) + ' · ' + label + '（' + items.length + T(' 条，可逐条删除）') + '</div>' +
     '<div style="max-height:260px;overflow:auto;background:var(--bg);border-radius:6px;padding:6px;">';
   if (!items.length) {
     html += '<div style="font-size:11px;color:var(--text-light);">' + T('（空）') + '</div>';
@@ -19863,7 +20186,7 @@ function renderMemoryEntries() {
 }
 
 async function deleteMemoryEntry(index) {
-  var target = document.getElementById('memory-target').value;
+  var target = memoryEntryTarget;
   var pack = (memoryParsed || {})[target] || {items: []};
   var it = (pack.items || [])[index] || {};
   if (!confirm('删除 ' + target + ' 第 #' + index + ' 条记忆？\n\n' + (it.preview || '') +
@@ -21709,1541 +22032,275 @@ setTimeout(checkFirstRun, 1000);
 // 📓 总端条：启动时读一次本机账本（最近活跃的常驻会话），之后面板开着自动轮询
 setTimeout(function () { if (typeof nbInit === 'function') nbInit(); }, 1500);
 
-// === ☁️ DCS 云（华大 DCS Cloud / GenPilot 连接器，2026-10-07）===
-// 面板走 /api/dcs/*，与 agent 工具 dcs_cloud 共用同一个 handler（后端 memomics/connectors/dcs_cloud.py）。
-// 两种视图：🗂 数据 = 项目/目录/文件/任务都渲染成可点击的行（点文件夹进去、点文件看详情、点项目切换）；
-//           🧾 日志 = 原始 JSON（raw、容器输出、排查用）。
-var _dcsBusy = false, _dcsView = 'browse';
-var _dcsState = { kind: '', path: '', name: '', page: 1, total: 0, rows: [] };
-
-var DCS_MODES = {
-  projects:        { opt: 'projects · 项目列表',      ph: '（不用输入，直接执行）', hint: '列出你有权限的 DCS 项目；点一行看详情，可一键设为当前项目。' },
-  use_project:     { opt: 'use_project · 切项目',     ph: '项目 ID（P 开头）或项目名', hint: '切换当前项目，后面所有命令都作用于它。切项目后在线容器会话失效，需要重开。' },
-  current:         { opt: 'current · 当前用户/项目',  ph: '（不用输入）', hint: '看当前登录用户、所在项目与片区。' },
-  ls:              { opt: 'ls · 浏览 Files',          ph: '云上路径，例：/Files   留空 = /Files', hint: '浏览云上目录：点 📁 进下一层、点 📄 看元数据；面包屑可点回上层。' },
-  find:            { opt: 'find · 搜文件',            ph: '文件名通配，例：*.csv', hint: '按名字找文件（找的是当前目录下的，含子目录；搜索行可点开详情、直接下载）。' },
-  download:        { opt: 'download · 下载到本机',    ph: '云路径 + 本机目录，例：/Files/a.csv  E:/data', hint: '小文件走 web（≤200MB，不支持 FastQ/BAM/文件夹）；大文件用 raw 换 oss/raysync。' },
-  upload:          { opt: 'upload · 上传到云',        ph: '本机路径 + 云路径，例：E:/data/a.csv  /Files/', hint: '⚠️ 会占用云端存储并计费。小文件 web（≤100MB），大文件用 oss。' },
-  container_open:  { opt: 'container_open · 开容器',  ph: '（不用输入；可填规格 resource_id）', hint: '打开在线容器（与 GenPilot 智能分析同一套 OpenSandbox）。会占资源，用完记得关。' },
-  container_exec:  { opt: 'container_exec · 容器内执行', ph: 'shell 命令，例：ls -lh /work', hint: '在容器里跑命令（刚开的容器等 3–5 秒再执行）。结果在「🧾 日志」视图里。' },
-  container_close: { opt: 'container_close · 关容器', ph: '（不用输入）', hint: '关闭在线容器、释放资源。' },
-  tasks:           { opt: 'tasks · 离线任务',         ph: '（不用输入）', hint: '列个性化分析（离线）任务；点一行看详情并可直接看日志。' },
-  task_logs:       { opt: 'task_logs · 看任务日志',   ph: '任务 ID（先用 tasks 查）', hint: '拉某个离线任务的日志（输出在 🧾 日志视图）。' },
-  raw:             { opt: 'raw · 原生命令 / 投递',    ph: '例：analysis run -i "sh /work/x.sh" -l vf=32g,num_proc=8 -o /Files/out', hint: '白名单逃生舱（project/data/table/terminal/analysis/workflow/image/billing/region/history；凭据类不允许）。带空格的参数用引号括起来，或直接写 JSON 数组。' }
-};
-
-// ---------- 基础 ----------
-function dcsEsc(s) {
-  return String(s === null || s === undefined ? '' : s).replace(/[&<>"']/g, function (c) {
-    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
-  });
-}
-
-function dcsFmtSize(n) {
-  if (n === null || n === undefined || n === '') return '';
-  n = Number(n);
-  if (!isFinite(n) || n < 0) return '';
-  var u = ['B', 'KB', 'MB', 'GB', 'TB'], i = 0;
-  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-  return (i === 0 ? n : n.toFixed(1)) + ' ' + u[i];
-}
-
-// =====================================================================
-// 下载队列（2026-10-07）
-// 用户要求：① 下载要有进度 ② 要有「完成」显示 ③ 下多个文件要能看到队列。
-// 设计：后端 worker 串行下载（进度靠盯落盘字节），前端只做「入队 + 轮询渲染」；
-//       任务登记在服务进程里 → 刷新页面队列还在（重新拉一次 list 就恢复）。
-// =====================================================================
-var _dcsJobs = [];        // 后端任务快照（最新在前）
-var _dcsQCounts = {};     // queued/running/done/failed/cancelled/active/total
-var _dcsQTimer = null;    // 轮询定时器（有活动任务才转）
-var _dcsQBusy = false;
-var _dcsSel = {};         // 勾选项：云上路径 -> {name, size}
-
-var DCS_Q_STATE = {
-  queued: ['排队中', ''], running: ['下载中', 'ok'], done: ['✓ 完成', 'ok'],
-  failed: ['✗ 失败', 'warn'], cancelled: ['已取消', '']
-};
-
-function dcsSelKey(p) { return String(p || ''); }
-
-function dcsQPost(path, body) {
-  return fetch(path, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(body || {})
-  }).then(function (r) {
-    return r.text().then(function (t) {
-      var d = null; try { d = JSON.parse(t); } catch (e) { d = null; }
-      if (d === null) return { __err: 'HTTP ' + r.status + '（接口不存在？重启 MemOmics 后再试）' };
-      if (d.ok === false) return { __err: d.error || '未知错误' };
-      var res = (d && d.result) || {};
-      if (res.status === 'error') return { __err: res.error || '未知错误', hint: res.hint || '' };
-      return res;
-    });
-  }).catch(function (e) { return { __err: e.message }; });
-}
-
-// ---------- 轮询 ----------
-function dcsQRefresh() {
-  if (_dcsQBusy) return Promise.resolve();
-  _dcsQBusy = true;
-  return dcsQPost('/api/dcs/dl/list', {}).then(function (res) {
-    _dcsQBusy = false;
-    if (res.__err) { dcsPrint('✗ 队列读取失败：' + res.__err, 'err'); return; }
-    _dcsJobs = res.jobs || [];
-    _dcsQCounts = res.counts || {};
-    dcsQBadge();
-    if (_dcsView === 'queue') dcsQRender();
-    dcsQSchedule();
-  }).catch(function () { _dcsQBusy = false; });
-}
-
-function dcsQSchedule() {
-  var active = (_dcsQCounts.active || 0) > 0;
-  if (active && !_dcsQTimer) {
-    _dcsQTimer = setInterval(dcsQRefresh, 1200);
-  } else if (!active && _dcsQTimer) {
-    clearInterval(_dcsQTimer); _dcsQTimer = null;
-    _dcsQRefreshOnce();       // 收尾再拉一次，让「完成」落在界面上
-  }
-}
-
-function _dcsQRefreshOnce() {
-  if (_dcsQBusy) return;
-  _dcsQBusy = true;
-  dcsQPost('/api/dcs/dl/list', {}).then(function (res) {
-    _dcsQBusy = false;
-    if (res.__err) return;
-    _dcsJobs = res.jobs || []; _dcsQCounts = res.counts || {};
-    dcsQBadge();
-    if (_dcsView === 'queue') dcsQRender();
-  }).catch(function () { _dcsQBusy = false; });
-}
-
-function dcsQBadge() {
-  var b = document.getElementById('dcs-qbadge'), t = document.getElementById('dcs-tab-queue');
-  if (!b) return;
-  var c = _dcsQCounts || {}, act = c.active || 0, done = c.done || 0, txt = '';
-  if (act > 0) txt = act + '⏳'; else if (done > 0) txt = '✓' + done;
-  b.style.display = txt ? '' : 'none';
-  b.textContent = txt;
-  if (t) t.title = '队列共 ' + (c.total || 0) + ' 个：进行中 ' + act + ' · 完成 ' + done +
-                   ' · 失败 ' + (c.failed || 0) + ' · 已取消 ' + (c.cancelled || 0);
-}
-
-function dcsTabQueue() {
-  dcsSetView('queue');
-  dcsQRefresh();
-}
-
-// ---------- 入队 ----------
-// ---------- 下载通道（type）----------
-// 2026-10-12：平台 web 通道只收单文件 ≤200MB（建单即判 failed item）；
-// 大文件必须换 raysync / ossutil / tosutil / obsutil / aws / mount（通道是否开通是项目级）。
-var _dcsDlType = 'web';
-var DCS_DL_TYPES = [
-  ['web', 'web（小文件 ≤200MB）'],
-  ['raysync', 'raysync 镭速（大文件，需项目开通）'],
-  ['ossutil', 'ossutil（对象存储）'],
-  ['tosutil', 'tosutil'],
-  ['obsutil', 'obsutil'],
-  ['aws', 'aws cli'],
-  ['mount', '挂盘 mount']
-];
-function dcsSelect(id, opts, value) {
-  var s = document.createElement('select');
-  s.id = id;
-  s.style.cssText = 'font-size:12px;padding:4px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;';
-  (opts || []).forEach(function (o) {
-    var op = document.createElement('option');
-    op.value = o[0]; op.textContent = o[1];
-    if (o[0] === value) op.selected = true;
-    s.appendChild(op);
-  });
-  return s;
-}
-
-function dcsEnqueue(items) {
-  items = (items || []).filter(function (x) { return x && x.path; });
-  if (!items.length) { dcsPrint('没有可下载的条目', 'err'); return; }
-  var dir = _dcsLastDir || '';
-  dcsSetView('queue');
-  dcsPrint('⬇ 加入下载队列：' + items.length + ' 个文件（通道 ' + _dcsDlType + '）→ ' + (dir || '（默认下载目录）'), 'sys');
-  dcsQPost('/api/dcs/dl/start', { items: items.map(function (it) {
-    return { path: it.path, name: it.name || '', size: it.size || 0, target: it.target || dir,
-             type: it.type || _dcsDlType };
-  }) }).then(function (res) {
-    if (res.__err) { dcsPrint('✗ 入队失败：' + res.__err + (res.hint ? ('\n' + res.hint) : ''), 'err'); return; }
-    var n = (res.ids || []).length || res.queued || items.length;
-    dcsPrint('✓ 已入队 ' + n + ' 个任务' + (res.errors && res.errors.length ? ('（' + res.errors.length + ' 个失败：' + res.errors.join('；') + '）') : ''), 'ok');
-    _dcsSel = {}; dcsSelRender();
-    dcsQRefresh();
-  });
-}
-
-function dcsQCancel(id) {
-  dcsQPost('/api/dcs/dl/cancel', { id: id }).then(function (r) {
-    if (r.__err) dcsPrint('✗ 取消失败：' + r.__err, 'err'); else dcsPrint('已请求取消 ' + id, 'sys');
-    dcsQRefresh();
-  });
-}
-
-function dcsQRetry(id) {
-  dcsQPost('/api/dcs/dl/retry', { id: id }).then(function (r) {
-    if (r.__err) { dcsPrint('✗ 重试失败：' + r.__err + (r.hint ? ('\n' + r.hint) : ''), 'err'); }
-    else { dcsPrint('已重新入队（原任务 ' + id + ' 的副本）', 'sys'); }
-    dcsQRefresh();
-  });
-}
-
-function dcsQReveal(id) {
-  dcsQPost('/api/dcs/dl/reveal', { id: id }).then(function (r) {
-    if (r.__err) dcsPrint('✗ ' + r.__err, 'err');
-  });
-}
-
-function dcsQClear() {
-  dcsQPost('/api/dcs/dl/clear', {}).then(function () { dcsQRefresh(); });
-}
-
-function dcsQCancelAll() {
-  (_dcsJobs || []).forEach(function (j) {
-    if (j.state === 'queued' || j.state === 'running') dcsQPost('/api/dcs/dl/cancel', { id: j.id });
-  });
-  setTimeout(dcsQRefresh, 700);
-}
-
-function dcsCopy(t) {
-  try { navigator.clipboard.writeText(t); dcsPrint('✓ 已复制路径：' + t, 'ok'); }
-  catch (e) { dcsPrint(t, 'sys'); }
-}
-
-// ---------- 队列渲染 ----------
-function dcsQRender() {
-  var head = document.getElementById('dcs-qhead'), rows = document.getElementById('dcs-qrows');
-  if (!rows) return;
-  var c = _dcsQCounts || {}, jobs = _dcsJobs || [];
-  if (head) {
-    head.innerHTML = '';
-    var sum = document.createElement('span');
-    sum.textContent = '共 ' + (c.total || 0) + ' 个：进行中 ' + (c.active || 0) + ' · 完成 ' + (c.done || 0) +
-                      ' · 失败 ' + (c.failed || 0) + (c.cancelled ? (' · 已取消 ' + c.cancelled) : '');
-    head.appendChild(sum);
-    var sp = document.createElement('span'); sp.style.flex = '1'; head.appendChild(sp);
-    var dl = document.createElement('span'); dl.textContent = '下载到：' + (_dcsLastDir || '（默认下载目录）');
-    head.appendChild(dl);
-    head.appendChild(dcsBtn('📂 换目录', '', function () { dcsPickDir(); }));
-    // 通道（type）：web 只收 ≤200MB，大文件要换通道 —— 队列入队前就能改（2026-10-12）
-    var tp = dcsSelect('dcs-qtype', DCS_DL_TYPES, _dcsDlType);
-    tp.title = '下载通道：web 通道只支持单文件 ≤200MB；大文件要换成已开通的其它通道';
-    tp.onchange = function () {
-      _dcsDlType = tp.value;
-      dcsPrint('下载通道已切换：' + tp.value +
-               (tp.value === 'web' ? '（单文件 ≤200MB）' : '（大文件通道，需项目侧开通）'), 'sys');
-    };
-    head.appendChild(tp);
-    if ((c.active || 0) > 0) head.appendChild(dcsBtn('✕ 全部取消', '', dcsQCancelAll));
-    if ((c.done || 0) + (c.failed || 0) + (c.cancelled || 0) > 0) {
-      head.appendChild(dcsBtn('🧹 清空已结束', '', dcsQClear));
-    }
-  }
-  rows.innerHTML = '';
-  if (!jobs.length) {
-    rows.innerHTML = '<div class="dcs-empty">队列是空的。\n在「🗂 数据」里勾选文件 → 「⬇ 下载选中（N）」，或点文件行的「⬇ 下载」加入队列。</div>';
-    return;
-  }
-  jobs.forEach(function (j) { rows.appendChild(dcsJobEl(j)); });
-}
-
-function dcsJobEl(j) {
-  var box = document.createElement('div');
-  box.className = 'dcs-job dcs-job-' + j.state;
-  var top = document.createElement('div'); top.className = 'ds-jtop';
-  var nm = document.createElement('span'); nm.className = 'ds-jname';
-  nm.textContent = j.path || j.name || j.id; nm.title = j.path || '';
-  top.appendChild(nm);
-  var st = DCS_Q_STATE[j.state] || [j.state, ''];
-  var bd = document.createElement('span'); bd.className = 'dcs-badge ' + st[1]; bd.textContent = st[0];
-  top.appendChild(bd);
-  var sz = document.createElement('span'); sz.className = 'ds-jmeta';
-  sz.textContent = j.size > 0 ? (dcsFmtSize(j.got) + ' / ' + dcsFmtSize(j.size)) : (dcsFmtSize(j.got) || '');
-  top.appendChild(sz);
-  box.appendChild(top);
-
-  var bar = document.createElement('div'); bar.className = 'dcs-bar';
-  var fill = document.createElement('i');
-  if (j.state === 'done') { fill.style.width = '100%'; }
-  else if (j.pct === null || j.pct === undefined) {
-    if (j.state === 'running' || j.state === 'queued') { bar.className += ' indet'; }
-    else { fill.style.width = '0%'; }
-  } else { fill.style.width = j.pct + '%'; }
-  bar.appendChild(fill); box.appendChild(bar);
-
-  var bits = [];
-  if (j.pct !== null && j.pct !== undefined) bits.push(j.pct + '%');
-  bits.push('用时 ' + (j.elapsed || 0) + 's');
-  if (j.state === 'queued') bits.push('排队等待中');
-  bits.push('→ ' + (j.local || j.target || ''));
-  var meta = document.createElement('div'); meta.className = 'ds-jmeta'; meta.textContent = bits.join(' · ');
-  box.appendChild(meta);
-  if (j.message) {
-    var m2 = document.createElement('div'); m2.className = 'ds-jmeta'; m2.textContent = j.message; box.appendChild(m2);
-  }
-  if (j.hint) {
-    var h = document.createElement('div'); h.className = 'ds-jmeta'; h.textContent = '提示：' + j.hint; box.appendChild(h);
-  }
-
-  var acts = document.createElement('div'); acts.className = 'ds-jacts';
-  if (j.state === 'queued' || j.state === 'running') {
-    acts.appendChild(dcsBtn('✕ 取消', '', function () { dcsQCancel(j.id); }));
-  }
-  if (j.state === 'done') {
-    acts.appendChild(dcsBtn('📂 打开所在文件夹', '', function () { dcsQReveal(j.id); }));
-  }
-  if (j.state === 'failed' || j.state === 'cancelled') {
-    acts.appendChild(dcsBtn('🔁 重试', '', function () { dcsQRetry(j.id); }));
-  }
-  if (j.local || j.target) {
-    acts.appendChild(dcsBtn('📋 复制路径', '', function () { dcsCopy(j.local || j.target); }));
-  }
-  if (acts.children.length) box.appendChild(acts);
-  return box;
-}
-
-// ---------- 勾选 ----------
-function dcsToggleSel(path, name, size, on) {
-  var k = dcsSelKey(path);
-  if (on) { _dcsSel[k] = { name: name || '', size: size || 0 }; }
-  else { delete _dcsSel[k]; }
-  dcsSelRender();
-}
-
-function dcsSelItems() {
-  return Object.keys(_dcsSel).map(function (k) {
-    return { path: k, name: _dcsSel[k].name, size: _dcsSel[k].size };
-  });
-}
-
-function dcsSelRender() {
-  var el = document.getElementById('dcs-selbar');
-  if (!el) return;
-  var n = Object.keys(_dcsSel).length;
-  el.innerHTML = '';
-  if (!n) { el.style.display = 'none'; return; }
-  el.style.display = 'flex';
-  var s = document.createElement('span');
-  s.innerHTML = '已选 <b>' + n + '</b> 个文件';
-  el.appendChild(s);
-  el.appendChild(dcsBtn('⬇ 下载选中（' + n + '）', 'primary', function () { dcsEnqueue(dcsSelItems()); }));
-  el.appendChild(dcsBtn('清空选择', '', function () {
-    _dcsSel = {}; dcsSelRender(); dcsReloadView();
-  }));
-  var d = document.createElement('span');
-  d.textContent = '下载到：' + (_dcsLastDir || '（默认下载目录）');
-  el.appendChild(d);
-  el.appendChild(dcsBtn('📂 换目录', '', function () { dcsPickDir(); }));
-}
-
-// 当前视图重画（清空勾选后要把勾去掉）
-function dcsReloadView(force) {
-  if (force) _dcsFreshNext = true;    // 手动重拉：绕过读缓存
-  var st = _dcsState || {};
-  if (st.kind === 'projects') return dcsShowProjects(st.page || 1);
-  if (st.kind === 'tasks') return dcsShowTasks(st.page || 1);
-  if (st.kind === 'ls') return dcsNav(st.path, 1);
-  return dcsOpenData();
-}
-
-// 原生目录选择框（队列页/勾选条上用）：选完写回 _dcsLastDir 并保存为默认
-function dcsPickDir(cb) {
-  dcsPrint('已请求系统选择框，请在弹出的窗口里选择…', 'sys');
-  return fetch('/api/dcs/pick', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: 'dir', initial: _dcsLastDir || '' })
-  }).then(function (r) {
-    return r.text().then(function (t) {
-      var d = null; try { d = JSON.parse(t); } catch (e) { d = null; }
-      return { status: r.status, ok: r.ok, body: d };
-    });
-  }).then(function (res) {
-    var d = res.body || {};
-    if (res.ok && d.ok && d.path) {
-      _dcsLastDir = d.path;
-      dcsSaveDownloadDir(d.path, true);
-      dcsPrint('✓ 下载目录：' + d.path, 'ok');
-      dcsSelRender(); dcsQRender();
-      if (cb) cb(d.path);
-    } else if (res.ok && d.cancelled) {
-      dcsPrint('已取消选择', 'sys');
-    } else if (res.status === 404 || res.status === 405) {
-      dcsPrint('接口还不存在（HTTP ' + res.status + '）—— MemOmics 服务还是旧进程：重启服务后再点一次。', 'err');
-    } else {
-      dcsPrint('选择框不可用：' + ((d && d.error) || ('HTTP ' + res.status)) +
-               (d && d.hint ? ('（' + d.hint + '）') : ''), 'err');
-    }
-  }).catch(function (e) { dcsPrint('选择框请求发不出去：' + e.message, 'err'); });
-}
-// ==== 下载队列块结束 ====
-
-// 「🗂 数据」标签 = 云上文件浏览：不管当前在看项目还是任务，点它都回到数据视图
-function dcsOpenData() {
-  // 2026-10-13：记住的目录要带着范围记忆 —— 上次是在别的项目里逛，这次回来别开错项目
-  var cur = _dcsScope ? _dcsScope.id : '';
-  var p = (cur === (_dcsLastPathScope || '')) ? (_dcsLastPath || '/Files') : '/Files';
-  return dcsNav(p, 1);
-}
-
-// 2026-10-07（用户）：「📁 项目」挪到工具行最左；点「☁️ DCS 云」默认展示项目信息。
-function dcsTabProjects() { dcsSetView('browse'); dcsShowProjects(1); }
-
-// 标签高亮：数据 / 项目 / 任务 共用 browse 容器，靠 _dcsState.kind 区分
-function dcsMarkTabs() {
-  var kind = (_dcsState || {}).kind || '';
-  var on = {
-    'dcs-tab-projects': _dcsView === 'browse' && kind === 'projects',
-    'dcs-tab-browse': _dcsView === 'browse' && kind !== 'projects' && kind !== 'tasks',
-    'dcs-tab-tasks': _dcsView === 'browse' && kind === 'tasks',
-    'dcs-tab-submit': _dcsView === 'submit',
-    'dcs-tab-cfg': _dcsView === 'cfg',
-    'dcs-tab-log': _dcsView === 'log',
-    'dcs-tab-queue': _dcsView === 'queue'
-  };
-  for (var id in on) {
-    var e = document.getElementById(id);
-    if (e) e.className = 'cc-btn' + (on[id] ? ' primary' : '');
-  }
-}
-
-function dcsTabData() {
-  dcsSetView('browse');
-  if (_dcsState.kind !== 'ls') dcsOpenData();
-}
-
-function dcsSetView(v) {
-  _dcsView = v;
-  var b = document.getElementById('dcs-browse'), o = document.getElementById('dcs-out'),
-      q = document.getElementById('dcs-queue'), c = document.getElementById('dcs-cfg'),
-      s = document.getElementById('dcs-submit');
-  if (b) b.style.display = (v === 'browse') ? 'flex' : 'none';
-  if (o) o.style.display = (v === 'log') ? 'block' : 'none';
-  if (q) q.style.display = (v === 'queue') ? 'flex' : 'none';
-  if (s) s.style.display = (v === 'submit') ? 'block' : 'none';   // 🚀 投递也是互斥视图
-  // 设置是第四个视图：显示它就把别的收起来，绝不并排（用户反馈"怎么和其他栏混在一起"）
-  if (c) {
-    c.style.display = (v === 'cfg') ? 'grid' : 'none';
-    c.className = 'cc-cfg' + (v === 'cfg' ? ' dcs-cfg-view' : '');
-  }
-  dcsMarkTabs();
-}
-
-function dcsPrint(msg, cls) {
-  var out = document.getElementById('dcs-out');
-  if (!out) return;
-  var t = new Date().toTimeString().slice(0, 8);
-  var line = document.createElement('div');
-  if (cls) line.className = 'cc-' + cls;
-  line.textContent = '[' + t + '] ' + msg;
-  out.appendChild(line);
-  out.scrollTop = out.scrollHeight;
-}
-
-function dcsSetBusy(busy) {
-  _dcsBusy = busy;
-  var btn = document.getElementById('dcs-run-btn');
-  if (btn) { btn.disabled = busy; btn.textContent = busy ? '执行中…' : '执行'; }
-}
-
-function dcsCall(args, onOk) {
-  if (_dcsFreshNext) {                 // 手动「⟳ 重拉」：这一次强制打云、不吃缓存
-    var _fa = {}; for (var _k in args) _fa[_k] = args[_k];
-    _fa.fresh = true; args = _fa; _dcsFreshNext = false;
-  }
-  var _t0 = Date.now();
-  dcsSetBusy(true);
-  return fetch('/api/dcs/exec', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(args)
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    var res = (d && d.result) || {};
-    dcsPrint('▶ ' + args.action + ' ' + JSON.stringify(Object.keys(args).filter(function (k) { return k !== 'action' && k !== 'fresh'; }).map(function (k) { return args[k]; })).slice(0, 120) + ' · ' + ((Date.now() - _t0) / 1000).toFixed(1) + 's', 'sys');
-    if (res.status === 'ok') {
-      var shown = JSON.parse(JSON.stringify(res));
-      delete shown.status;
-      dcsPrint('✓ ' + args.action + ' 完成' + (res.cached ? ('（缓存，' + res.age + 's 前拉过）') : '') + '\n' + JSON.stringify(shown, null, 2), 'ok');
-      if (onOk) onOk(res);
-      dcsCacheNote(res, args);          // 缓存提示 + 「⟳ 重拉」
-      dcsSwrFollowup(res, args);        // 后台刷新落地后自动补拉一次
-    } else {
-      var err = res.error || (d && d.error) || '未知错误';
-      dcsPrint('✗ ' + err + (res.hint ? ('\n提示：' + res.hint) : ''), 'err');
-      if (res.detail) dcsPrint(JSON.stringify(res.detail, null, 2), 'err');
-      dcsEmpty(err + (res.hint ? ('\n\n' + res.hint) : ''));
-    }
-    return res;
-  }).catch(function (e) {
-    dcsPrint('✗ 请求失败：' + e.message, 'err');
-    dcsEmpty('请求失败：' + e.message);
-  }).finally(function () { dcsSetBusy(false); });
-}
-
-// ---------- 浏览视图：渲染 ----------
-function dcsRowsEl() { return document.getElementById('dcs-rows'); }
-
-function dcsEmpty(msg) {
-  var el = dcsRowsEl();
-  if (el) el.innerHTML = '<div class="dcs-empty">' + dcsEsc(msg) + '</div>';
-}
-
-function dcsClearRows() {
-  var el = dcsRowsEl();
-  if (el) el.innerHTML = '<div class="dcs-empty">' + T('加载中…') + '</div>';
-}
-
-function dcsRowEl(spec) {
-  var row = document.createElement('div');
-  row.className = 'dcs-row' + (spec.onOpen ? ' clickable' : '');
-  if (spec.pick) {
-    var cb = document.createElement('input');
-    cb.type = 'checkbox'; cb.className = 'dcs-pick'; cb.title = '勾选后可批量加入下载队列';
-    cb.checked = !!(_dcsSel || {})[String(spec.pick.path || '')];
-    cb.onclick = function (ev) { ev.stopPropagation(); };
-    cb.onchange = function (ev) { dcsToggleSel(spec.pick.path, spec.pick.name, spec.pick.size, ev.target.checked); };
-    row.appendChild(cb);
-  }
-  var ic = document.createElement('span'); ic.className = 'dcs-ico'; ic.textContent = spec.icon || '📄';
-  var nm = document.createElement('span'); nm.className = 'dcs-name'; nm.textContent = spec.name || '';
-  row.appendChild(ic); row.appendChild(nm);
-  if (spec.meta) {
-    var m = document.createElement('span'); m.className = 'dcs-meta'; m.textContent = spec.meta;
-    row.appendChild(m);
-  }
-  (spec.badges || []).forEach(function (b) {
-    var s = document.createElement('span'); s.className = 'dcs-badge ' + (b[1] || ''); s.textContent = b[0];
-    row.appendChild(s);
-  });
-  (spec.actions || []).forEach(function (a) {
-    var btn = document.createElement('button');
-    btn.className = 'cc-btn'; btn.textContent = a[0]; btn.title = a[2] || a[0];
-    btn.onclick = function (ev) { ev.stopPropagation(); a[1](); };
-    row.appendChild(btn);
-  });
-  if (spec.onOpen) row.onclick = spec.onOpen;
-  return row;
-}
-
-function dcsRender(rows, opts) {
-  dcsMarkTabs();
-  var el = dcsRowsEl();
-  if (!el) return;
-  el.innerHTML = '';
-  if (!rows.length) {
-    el.innerHTML = '<div class="dcs-empty">' + dcsEsc((opts && opts.empty) || T('（空）')) + '</div>';
-    return;
-  }
-  rows.forEach(function (r) { el.appendChild(dcsRowEl(r)); });
-  if (opts && opts.more) {
-    var d = document.createElement('div'); d.className = 'dcs-loadmore';
-    var b = document.createElement('button'); b.className = 'cc-btn';
-    b.textContent = '⬇ 加载更多（已显示 ' + opts.loaded + ' / ' + opts.total + '）';
-    b.onclick = opts.more;
-    d.appendChild(b); el.appendChild(d);
-  }
-  el.scrollTop = 0;
-}
-
-function dcsCrumbs(items) {
-  var el = document.getElementById('dcs-crumbs');
-  if (!el) return;
-  el.innerHTML = '';
-  items.forEach(function (it, i) {
-    if (i) el.appendChild(document.createTextNode(' › '));
-    if (it.fn) {
-      var a = document.createElement('a'); a.textContent = it.label; a.onclick = it.fn;
-      el.appendChild(a);
-    } else {
-      var s = document.createElement('span'); s.textContent = it.label;
-      el.appendChild(s);
-    }
-  });
-}
-
-function dcsCrumbsFromPath(path) {
-  var parts = String(path || '/Files').split('/').filter(Boolean);
-  var acc = '', items = [], start = (parts[0] === 'Files') ? 1 : 0;
-  // 2026-10-13 修：起始前缀 '/Files' 不能丢 —— 旧代码从 '/'+parts[1] 开始累积，
-  // 点 ≥2 级深的父目录名会导航到 '/FOR_COCO' 这种无根路径 → 云上查不到 → 目录变空
-  if (start) acc = '/Files';
-  for (var i = start; i < parts.length; i++) {
-    acc += '/' + parts[i];
-    var target = acc;
-    items.push({ label: parts[i], fn: (function (t) { return function () { dcsNav(t, 1); }; })(target) });
-  }
-  items.unshift({ label: '☁️ Files', fn: function () { dcsNav('/Files', 1); } });
-  if (parts.length > 1) {
-    var up = '/' + parts.slice(0, -1).join('/');
-    items.push({ label: '⬆ 上级', fn: function () { dcsNav(up, 1); } });
-  }
-  dcsCrumbs(dcsScopeCrumbs().concat(items));   // 2026-10-13：浏览别的项目时最左钉范围徽章
-}
-
-function dcsDetail(pairs, actions) {
-  var el = document.getElementById('dcs-detail');
-  if (!el) return;
-  el.innerHTML = '';
-  el.style.display = 'block';
-  pairs.forEach(function (kv) {
-    var r = document.createElement('div');
-    r.innerHTML = '<b>' + dcsEsc(kv[0]) + '</b>：' + dcsEsc(kv[1] === null || kv[1] === undefined ? '' : kv[1]);
-    el.appendChild(r);
-  });
-  var box = document.createElement('div'); box.className = 'dcs-actions';
-  (actions || []).forEach(function (a) {
-    var b = document.createElement('button');
-    b.className = 'cc-btn primary'; b.textContent = a[0]; b.onclick = a[1];
-    box.appendChild(b);
-  });
-  var close = document.createElement('button');
-  close.className = 'cc-btn'; close.textContent = '收起';
-  close.onclick = function () { el.style.display = 'none'; };
-  box.appendChild(close);
-  el.appendChild(box);
-}
-
-// ---------- 浏览视图：项目 ----------
-function dcsShowProjects(page) {
-  page = page || 1;
-  if (page === 1) _dcsState = { kind: 'projects', path: '', name: '', page: 1, total: 0, rows: [] };
-  else _dcsState.page = page;
-  var st = _dcsState;
-  dcsSetView('browse');
-  dcsCrumbs([{ label: '📁 我的项目', fn: function () { dcsShowProjects(1); } }, { label: T('第 ') + page + ' 页' }]);
-  if (page === 1) dcsClearRows();
-  dcsCall({ action: 'projects', page: page }, function (res) {
-    var box = res.projects || {};
-    var list = box.projects || [];
-    st.total = box.total || (st.rows.length + list.length);
-    list.forEach(function (p) { st.rows.push(p); });
-    var rows = st.rows.map(function (p) {
-      var badges = [];
-      if (p.current) badges.push(['当前', 'ok']);
-      if (p.is_arrears) badges.push(['欠费', 'warn']);
-      return {
-        icon: p.current ? '📌' : '📦',
-        name: p.project_name || p.project_id,
-        meta: p.project_id + (p.region ? (' · ' + p.region) : ''),
-        badges: badges,
-        onOpen: function () { dcsProjectDetail(p); }
-      };
-    });
-    dcsRender(rows, {
-      empty: '没有可见的项目', loaded: rows.length, total: st.total,
-      more: (rows.length < st.total) ? function () { dcsShowProjects(st.page + 1); } : null
-    });
-  });
-}
-
-function dcsProjectDetail(p) {
-  dcsDetail([
-    ['项目', p.project_name || ''],
-    ['ID', p.project_id || ''],
-    ['片区', p.region || ''],
-    ['计费组', p.billing_group || ''],
-    ['失败任务', p.failed_task_count === null || p.failed_task_count === undefined ? '' : String(p.failed_task_count)],
-    ['欠费', p.is_arrears ? '是（先充值再投递）' : '否'],
-    ['状态', p.current ? '当前项目' : '未选中']
-  ], [
-    p.current ? null : ['📌 设为当前项目', function () { _dcsScope = null; dcsRun('use_project', { project: p.project_id }, '切换到 ' + p.project_id); }],
-    // 2026-10-13：浏览数据/任务 = 面板级范围浏览（不动 CLI 当前项目），用户原话：
-    // 「点击哪个项目，就能显示和浏览该项目的数据和任务」
-    ['🗂 浏览它的数据', function () { dcsScopeEnter(p); dcsNav('/Files', 1); }],
-    ['📋 它的任务', function () { dcsScopeEnter(p); dcsShowTasks(1); }]
-  ].filter(Boolean));
-}
-
-// ---------- 浏览视图：目录 ----------
-function dcsNav(path, page) {
-  page = page || 1;
-  if (page === 1) _dcsState = { kind: 'ls', path: path || '/Files', name: '', page: 1, total: 0, rows: [] };
-  else _dcsState.page = page;
-  var st = _dcsState;
-  _dcsLastPath = st.path;
-  _dcsLastPathScope = _dcsScope ? _dcsScope.id : '';
-  dcsSetView('browse');
-  dcsCrumbsFromPath(st.path);
-  if (page === 1) dcsClearRows();
-  var args = { action: 'ls', path: st.path, long: true, page: page };
-  if (_dcsScope) args.project = _dcsScope.id;   // 2026-10-13：浏览别的项目（隔离 CLI 配置，不动默认项目）
-  dcsCall(args, function (res) {
-    var box = res.entries || {};
-    var items = box.items || [];
-    st.total = (box.total === null || box.total === undefined) ? (st.rows.length + items.length) : box.total;
-    items.forEach(function (it) { st.rows.push(it); });
-    var base = String(box.path || st.path).replace(/\/+$/, '');
-    var rows = st.rows.map(function (it) {
-      var child = it.path || (base + '/' + (it.name || ''));
-      if (it.is_directory) {
-        return {
-          icon: '📁', name: it.name, meta: it.create_time || '', badges: [],
-          onOpen: function () { dcsNav(child, 1); },
-          actions: [['进入', function () { dcsNav(child, 1); }]]
-        };
-      }
-      var meta = [dcsFmtSize(it.size), it.create_time].filter(Boolean).join(' · ');
-      // 浏览别的项目时不给「加队列」：下载走默认项目的 CLI 配置，范围对不上会下错/失败
-      var dlAction = _dcsScope
-        ? [['🔒 下载', function () {
-            dcsPrint('⚠ 正在浏览「' + _dcsScope.name + '」—— 下载/队列只支持默认项目。先「📌 设为当前项目」，或 ✕ 退出项目范围后再下载。', 'err');
-          }, '浏览别的项目时下载不可用']]
-        : [['⬇ 加队列', function () {
-            dcsEnqueue([{ path: child, name: it.name, size: it.size || 0 }]);
-          }, '加入下载队列（可批量勾选）']];
-      return {
-        icon: '📄', name: it.name, meta: meta,
-        badges: it.sn ? [[it.sn, '']] : [],
-        pick: _dcsScope ? null : { path: child, name: it.name, size: it.size || 0 },
-        onOpen: function () { dcsFileDetail(it, child); },
-        actions: dlAction
-      };
-    });
-    dcsRender(rows, {
-      empty: '目录是空的（或路径不存在）', loaded: rows.length, total: st.total,
-      more: (rows.length < st.total) ? function () { dcsNav(st.path, st.page + 1); } : null
-    });
-  });
-}
-
-function dcsFileDetail(it, full) {
-  dcsDetail([
-    ['文件', it.name || ''],
-    ['路径', full],
-    ['大小', dcsFmtSize(it.size) || '（未返回，点「刷新元数据」可查）'],
-    ['创建时间', it.create_time || ''],
-    ['SN / 实体', ((it.sn || '') + (it.entity_id ? (' / ' + it.entity_id) : '')) || '']
-  ], [
-    ['⬇ 下载到本机', function () { dcsDownloadFile(full, it.name, it.size); }],
-    ['ℹ️ 刷新元数据', function () {
-      var iArgs = { action: 'info', path: full };
-      if (_dcsScope) iArgs.project = _dcsScope.id;   // 2026-10-13：元数据也在浏览范围内查
-      dcsCall(iArgs, function (r) {
-        dcsDetail([['元数据', JSON.stringify(r.info || r, null, 2)]], [['🧾 在日志里看', function () { dcsSetView('log'); }]]);
-      });
-    }]
-  ]);
-}
-
-var _dcsLastDir = '';
-var _dcsLastPath = '/Files';
-var _dcsOpenDefault = false;   // 面板打开时是否强制回项目视图
-var _dcsCfgBack = 'browse';    // 关设置时回到哪个视图   // 最后浏览过的数据路径（数据标签每次都回到它）
-
-// === 2026-10-13 面板级「浏览别的项目」===
-// 用户口径：「点哪个项目，就能显示和浏览该项目的数据和任务；退出 DCS 云/刷新/交互框的
-// 默认 DCS 项目，还是『设为当前项目』设定的那个。」实现：_dcsScope 只影响面板的
-// ls/find/info/tasks/task_logs 查询（后端用隔离 CLI 配置跑，不动 CLI 当前项目）。
-var _dcsScope = null;          // {id, name} 正在浏览的项目范围；null = 默认项目
-var _dcsLastPathScope = '';    // _dcsLastPath 是哪个范围下的（换范围后不回错目录）
-
-function dcsScopeEnter(p) {
-  // 点「当前项目」自己的数据 = 没换范围，清掉即可
-  _dcsScope = (p && !p.current && p.project_id) ? { id: p.project_id, name: p.project_name || p.project_id } : null;
-}
-function dcsScopeExit() {
-  _dcsScope = null;
-  var st = _dcsState || {};
-  if (st.kind === 'ls') dcsNav('/Files', 1);
-  else if (st.kind === 'tasks') dcsShowTasks(1);
-  else if (st.kind === 'find') dcsShowProjects(1);
-}
-function dcsScopeCrumbs() {
-  // 范围徽章：固定在面包屑最左，✕ 退出回默认项目
-  if (!_dcsScope) return [];
-  return [
-    { label: '📦 ' + _dcsScope.name },
-    { label: '✕ 退出项目范围', fn: dcsScopeExit }
-  ];
-}
-
-// 调本机原生选择框（宿主进程弹 Windows 对话框），把结果填回输入框
-function dcsPickInto(inputId, kind) {
-  var inp = document.getElementById(inputId);
-  var note = document.getElementById('dcs-pick-note');
-  var setNote = function (t) { if (note) note.textContent = t; };
-  setNote('已请求系统选择框，请在弹出的窗口里选择…');
-  fetch('/api/dcs/pick', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ kind: kind || 'dir', initial: inp ? inp.value : '' })
-  }).then(function (r) {
-    return r.text().then(function (t) {
-      var d = null;
-      try { d = JSON.parse(t); } catch (e) { d = null; }
-      return { status: r.status, ok: r.ok, body: d };
-    });
-  }).then(function (res) {
-    var d = res.body || {};
-    if (res.ok && d.ok && d.path) {
-      if (inp) inp.value = d.path;
-      _dcsLastDir = d.path;
-      setNote('✓ 已选择：' + d.path);
-    } else if (res.ok && d.cancelled) {
-      setNote('已取消选择');
-    } else if (res.status === 404 || res.status === 405) {
-      setNote('接口还不存在（HTTP ' + res.status + '）—— MemOmics 服务还是旧进程：重启服务后再点一次；'
-              + '现在也可以直接在输入框里手填路径。');
-    } else if (!res.ok) {
-      setNote('选择框请求失败（HTTP ' + res.status + '）：' + String(d && (d.detail || d.error) || '').slice(0, 120)
-              + '（可直接手填路径）');
-    } else {
-      setNote('选择框不可用：' + (d.error || '未知') + (d.hint ? ('（' + d.hint + '）') : '')
-              + ' —— 也可以直接在输入框手填路径。');
-    }
-    if (inp) inp.focus();
-  }).catch(function (e) {
-    setNote('选择框请求发不出去：' + e.message + '（服务可能刚重启，刷新页面再试）');
-    if (inp) inp.focus();
-  });
-}
-
-function dcsSaveDownloadDir(dir, quiet) {
-  if (!dir) return;
-  fetch('/api/dcs/config', {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ download_dir: dir })
-  }).then(function (r) { return r.json(); }).then(function (d) {
-    if (!quiet) dcsPrint(d && d.ok ? ('✓ 默认下载目录已保存：' + dir) : ('✗ 保存失败：' + ((d && d.error) || '未知')),
-                         (d && d.ok) ? 'ok' : 'err');
-  });
-}
-
-function dcsFormShell(title, note) {
-  var el = document.getElementById('dcs-detail');
-  if (!el) return null;
-  el.innerHTML = '';
-  el.style.display = 'block';
-  var t = document.createElement('div');
-  t.innerHTML = '<b>' + dcsEsc(title) + '</b>';
-  el.appendChild(t);
-  var f = document.createElement('div'); f.className = 'dcs-form';
-  el.appendChild(f);
-  var n = document.createElement('div'); n.className = 'dcs-note'; n.id = 'dcs-pick-note';
-  n.textContent = note || '';
-  el.appendChild(n);
-  return f;
-}
-
-function dcsBtn(text, cls, fn) {
-  var b = document.createElement('button');
-  b.className = 'cc-btn' + (cls ? (' ' + cls) : '');
-  b.textContent = text; b.onclick = fn;
-  return b;
-}
-
-function dcsInput(id, value, placeholder, width) {
-  var i = document.createElement('input');
-  i.id = id; i.className = 'dcs-input'; i.value = value || ''; i.placeholder = placeholder || '';
-  if (width) i.style.flex = 'none', i.style.width = width;
-  return i;
-}
-
-function dcsDownloadFile(path, name, size) {
-  var big = (size || 0) > 200 * 1024 * 1024;
-  var note = '目标目录：可以手填，也可以点「📂 选择文件夹」用系统对话框选；下载完在「⬇ 队列」里看进度。';
-  if (big) {
-    note += '\n⚠ 本文件 ' + (size / 1048576).toFixed(1) + ' MB 超过 web 通道单文件上限（200MB）：web 建单即拒。'
-          + '请用 DCS 网页端对该文件点单文件下载（浏览器流式写盘，不受此上限约束），'
-          + '或在下面换成大文件通道（raysync/ossutil/…，需项目侧开通）。';
-  }
-  var f = dcsFormShell('⬇ 加入下载队列', note);
-  if (!f) return;
-  f.appendChild(dcsInput('dcs-dl-dir', _dcsLastDir || '', '本机目标目录，例 E:/data'));
-  f.appendChild(dcsBtn('📂 选择文件夹', '', function () { dcsPickInto('dcs-dl-dir', 'dir'); }));
-  f.appendChild(dcsSelect('dcs-dl-type', DCS_DL_TYPES, _dcsDlType));
-  f.appendChild(dcsBtn('⬇ 加入队列', 'primary', function () {
-    var dir = (document.getElementById('dcs-dl-dir') || {}).value || '';
-    if (!dir) { alert('先选或填一个本机目录'); return; }
-    var se = document.getElementById('dcs-dl-type');
-    _dcsDlType = (se && se.value) || 'web';
-    _dcsLastDir = dir;
-    dcsSaveDownloadDir(dir, true);
-    dcsEnqueue([{ path: path, name: name || '', size: size || 0, target: dir, type: _dcsDlType }]);
-    var dt = document.getElementById('dcs-detail'); if (dt) dt.style.display = 'none';
-  }));
-  f.appendChild(dcsBtn('📌 设为默认', '', function () {
-    dcsSaveDownloadDir((document.getElementById('dcs-dl-dir') || {}).value || '');
-  }));
-  f.appendChild(dcsBtn('取消', '', function () { document.getElementById('dcs-detail').style.display = 'none'; }));
-}
-
-function dcsUploadForm(localPath, cloudPath) {
-  var f = dcsFormShell('⬆ 上传到云（会占用云端存储并计费）',
-    '本机文件 + 云上目标目录。小文件走 web（≤100MB）；大文件用「🧾 日志」视图的 raw 换 oss。');
-  if (!f) return;
-  f.appendChild(dcsInput('dcs-ul-local', localPath || '', '本机文件路径，例 E:/data/result.csv'));
-  f.appendChild(dcsBtn('📄 选择文件', '', function () { dcsPickInto('dcs-ul-local', 'file'); }));
-  f.appendChild(dcsInput('dcs-ul-cloud', cloudPath || '/Files/', '云上目标目录，例 /Files/Muscle'));
-  f.appendChild(dcsBtn('⬆ 开始上传', 'primary', function () {
-    var lp = (document.getElementById('dcs-ul-local') || {}).value || '';
-    var cp = (document.getElementById('dcs-ul-cloud') || {}).value || '';
-    if (!lp || !cp) { alert('本机文件与云上目标都要填'); return; }
-    if (!confirm('上传到云端会占用存储并产生费用，确认继续？\n\n' + lp + '\n→ ' + cp)) return;
-    dcsRun('upload', { path: lp, target: cp, type: 'web' }, '上传 ' + lp);
-  }));
-  f.appendChild(dcsBtn('📌 记住目录', '', function () {
-    var lp = (document.getElementById('dcs-ul-local') || {}).value || '';
-    if (lp) dcsSaveDownloadDir(lp.replace(/[\\/][^\\/]*$/, ''));
-  }));
-  f.appendChild(dcsBtn('取消', '', function () { document.getElementById('dcs-detail').style.display = 'none'; }));
-}
-
-// ---------- 浏览视图：搜索 ----------
-function dcsShowFind(name, page) {
-  page = page || 1;
-  if (page === 1) _dcsState = { kind: 'find', path: '', name: name, page: 1, total: 0, rows: [] };
-  else _dcsState.page = page;
-  var st = _dcsState;
-  dcsSetView('browse');
-  dcsCrumbs(dcsScopeCrumbs().concat([{ label: '🔍 搜索 ' + name, fn: function () { dcsShowFind(name, 1); } }, { label: T('第 ') + page + ' 页' }]));
-  if (page === 1) dcsClearRows();
-  var fArgs = { action: 'find', name: name, page: page, page_size: 50 };
-  if (_dcsScope) fArgs.project = _dcsScope.id;   // 2026-10-13：在浏览的项目范围里搜
-  dcsCall(fArgs, function (res) {
-    var box = res.matches || {};
-    var items = box.items || [];
-    st.total = box.total || (st.rows.length + items.length);
-    items.forEach(function (it) { st.rows.push(it); });
-    var rows = st.rows.map(function (it) {
-      var dir = String(it.path || '').replace(/\/+$/, '');
-      var full = dir ? (dir + '/' + it.name) : it.name;
-      return {
-        icon: '📄', name: it.name || '', meta: full + (it.size ? (' · ' + dcsFmtSize(it.size)) : ''),
-        badges: it.entity_id ? [[it.entity_id, '']] : [],
-        onOpen: function () { dcsFileDetail(it, full); },
-        actions: [_dcsScope
-          ? ['🔒 下载', function () {
-              dcsPrint('⚠ 正在浏览「' + _dcsScope.name + '」—— 下载只支持默认项目。先「📌 设为当前项目」，或 ✕ 退出项目范围。', 'err');
-            }, '浏览别的项目时下载不可用']
-          : ['⬇ 下载', function () { dcsDownloadFile(full); }]]
-      };
-    });
-    dcsRender(rows, {
-      empty: '没找到匹配文件', loaded: rows.length, total: st.total,
-      more: (rows.length < st.total) ? function () { dcsShowFind(name, st.page + 1); } : null
-    });
-  });
-}
-
-// ---------- 浏览视图：任务 ----------
-function dcsShowTasks(page) {
-  page = page || 1;
-  if (page === 1) _dcsState = { kind: 'tasks', path: '', name: '', page: 1, total: 0, rows: [] };
-  else _dcsState.page = page;
-  var st = _dcsState;
-  dcsSetView('browse');
-  dcsCrumbs(dcsScopeCrumbs().concat([{ label: '📋 离线任务', fn: function () { dcsShowTasks(1); } }, { label: T('第 ') + page + ' 页' }]));
-  if (page === 1) dcsClearRows();
-  var args = { action: 'tasks', page_size: 20, page: page };
-  if (_dcsScope) args.project = _dcsScope.id;   // 2026-10-13：浏览别的项目的任务
-  dcsCall(args, function (res) {
-    var box = res.tasks || {};
-    var recs = box.records || [];
-    st.total = box.total || (st.rows.length + recs.length);
-    recs.forEach(function (t) { st.rows.push(t); });
-    var rows = st.rows.map(function (t) {
-      var badges = [];
-      return {
-        icon: '🧪', name: t.task_name || t.task_id,
-        meta: (t.task_id || '') + ' · ' + (t.create_user || '') + ' · ' + (t.create_time || ''),
-        badges: badges,
-        onOpen: function () { dcsTaskDetail(t); }
-      };
-    });
-    dcsRender(rows, {
-      empty: '没有任务', loaded: rows.length, total: st.total,
-      more: (rows.length < st.total) ? function () { dcsShowTasks(st.page + 1); } : null
-    });
-  });
-}
-
-function dcsTaskDetail(t) {
-  dcsDetail([
-    ['任务', t.task_name || ''],
-    ['ID', t.task_id || ''],
-    ['创建人', t.create_user || ''],
-    ['创建时间', t.create_time || ''],
-    ['统计', t.task_num || '']
-  ], [
-    ['📜 看日志', function () { dcsRun('task_logs', { task_id: t.task_id }, '取任务日志 ' + t.task_id); }],
-    ['🧾 在日志里看', function () { dcsSetView('log'); }]
-  ]);
-}
-
-// ---------- 状态 / 绑定 ----------
-function dcsLoad() {
-  fetch('/api/dcs/status').then(function (r) { return r.json(); }).then(function (d) {
-    if (!d || !d.ok) { dcsPrint('✗ 状态读取失败：' + ((d && d.error) || '未知'), 'err'); return; }
-    var c = d.config || {}, cfg = c.config || {};
-    var chip = document.getElementById('dcs-chip');
-    if (chip) {
-      chip.className = 'cc-chip ' + ((c.enabled && c.bound) ? 'ok' : 'warn');
-      chip.textContent = (c.enabled ? '已启用' : '未启用') + ' · ' +
-        (c.bound ? ('已绑定 ' + (c.user || c.pat_masked)) : '未绑定') + ' · CLI ' + (c.cli_found ? '✓' : '✗');
-      chip.title = 'CLI：' + (c.cli_path || '未找到');
-    }
-    var uc = document.getElementById('dcs-user-chip');
-    if (uc) {
-      if (c.bound) { uc.style.display = ''; uc.textContent = (c.user || c.pat_masked) + (c.default_project ? (' @' + c.default_project) : ''); }
-      else { uc.style.display = 'none'; }
-    }
-    var f = function (id, v) { var e = document.getElementById(id); if (e) e.value = (v === null || v === undefined) ? '' : v; };
-    f('dcs-base-url', c.base_url); f('dcs-region', c.region); f('dcs-default-project', c.default_project);
-    f('dcs-timeout', cfg.timeout); f('dcs-cli-path', cfg.cli_path);
-    f('dcs-download-dir', c.download_dir || cfg.download_dir);
-    if (c.download_dir) _dcsLastDir = c.download_dir;
-    if (!_dcsLastDir && c.download_dir_effective) _dcsLastDir = c.download_dir_effective;
-    var cb = function (id, v) { var e = document.getElementById(id); if (e) e.checked = !!v; };
-    cb('dcs-enabled', c.enabled); cb('dcs-allow-write', c.allow_write);
-    var vp = document.getElementById('dcs-vault-path');
-    if (vp && c.vault) vp.textContent = c.vault;
-    var cs = document.getElementById('dcs-cli-state');
-    if (cs) {
-      if (c.cli_found) { cs.textContent = '已就绪' + (c.cli_version ? '（' + c.cli_version + '）' : ''); cs.style.color = '#2e7d32'; }
-      else { cs.textContent = '未找到'; cs.style.color = '#c0392b'; }
-    }
-    if (_dcsOpenDefault || !_dcsState.rows.length) {
-      _dcsOpenDefault = false;
-      if (c.enabled && c.bound) { if (_dcsView !== 'cfg') dcsShowProjects(1); }
-      else {
-        dcsCrumbs([{ label: '🗂 云上数据' }]);
-        dcsRender([], { empty: '还没绑定 DCS 访问令牌（PAT）\n点右上「⚙️ 设置」→ 粘贴 dcs_pat_… → 「🔗 绑定」\n绑定后这里直接列出云上 /Files 的数据', loaded: 0, total: 0, more: null });
-      }
-    }
-  }).catch(function (e) { dcsPrint('✗ 状态读取失败：' + e.message, 'err'); });
-}
-
-async function dcsDiagnose() {
-  // 2026-10-10：绑不上时的排障入口 —— 逐项查 CLI / 版本 / 站点 / PAT / 可达性
-  var note = document.getElementById('dcs-cfg-note');
-  if (note) note.textContent = '🩺 体检中…（试连站点 / 查 CLI / 看 PAT）';
-  try {
-    var r = await fetch('/api/dcs/diagnose', { method: 'POST' });
-    var d = await r.json();
-    var res = (d && d.result) || {};
-    var items = res.items || [];
-    var allOk = items.every(function(i) { return i.ok; });
-    dcsPrint('🩺 DCS 体检结果\n' + items.map(function(i) {
-      return (i.ok ? '  ✅ ' : '  ❌ ') + i.check + '：' + i.detail;
-    }).join('\n') + '\n' + (res.hint || ''), allOk ? 'ok' : 'err');
-    if (note) note.textContent = allOk ? '✅ 全部正常' : '❌ 有问题，见输出区';
-  } catch (e) {
-    if (note) note.textContent = '';
-    dcsPrint('✗ 体检请求失败：' + e.message, 'err');
-  }
-}
-
-function dcsBind() {
-  var el = document.getElementById('dcs-pat');
-  var pat = el ? el.value.trim() : '';
-  var note = document.getElementById('dcs-bind-note');
-  var btn = document.getElementById('dcs-bind-btn');
-  if (!pat) { dcsPrint('✗ 先粘贴 PAT（个人中心 → 访问令牌 → 创建）', 'err'); if (note) { note.textContent = '⚠️ 请先粘贴 PAT'; note.style.color = '#e6a23c'; } return; }
-  var t0 = Date.now();
-  var _timer = null;
-  function setState(kind, text) {
-    if (note) { note.textContent = text; note.style.color = kind === 'busy' ? 'var(--text-light)' : (kind === 'ok' ? '#4caf50' : '#f56c6c'); }
-    if (btn) {
-      btn.disabled = (kind === 'busy');
-      btn.textContent = kind === 'busy' ? '⏳ 正在绑定…' : '🔗 绑定';
-    }
-    if (kind !== 'busy' && _timer) { clearInterval(_timer); _timer = null; }
-  }
-  setState('busy', '⏳ 正在绑定中…（首次会自动安装官方 dcs 命令行工具，约 30–60 秒，别重复点）');
-  dcsPrint('⏳ 正在校验并绑定…（首次会自动安装官方 dcs 命令行工具，约 30–60 秒）', 'sys');
-  _timer = setInterval(function () {
-    var s = Math.round((Date.now() - t0) / 1000);
-    if (note && btn && btn.disabled) note.textContent = '⏳ 正在绑定中… 已 ' + s + ' 秒（首次装 CLI 会久一点）';
-  }, 1000);
-  fetch('/api/dcs/bind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pat: pat }) })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      var res = (d && d.result) || {};
-      var secs = Math.round((Date.now() - t0) / 1000);
-      if (res.status === 'ok') {
-        if (el) el.value = '';
-        setState('ok', '✅ 绑定成功：' + (res.user || res.pat_masked || '') + (res.expires_at ? ('，有效期至 ' + res.expires_at) : '') + '（' + secs + ' 秒）');
-        dcsPrint('✓ 绑定成功：' + (res.user || res.pat_masked || '') + (res.expires_at ? ('，有效期至 ' + res.expires_at) : '') +
-                 (res.cli_installed ? '（已自动安装命令行工具）' : ''), 'ok');
-        dcsLoad();
-        dcsShowProjects(1);
-      } else {
-        var why = res.error || (d && d.error) || '未知原因';
-        setState('err', '❌ 绑定失败：' + why);
-        dcsPrint('✗ 绑定失败：' + why, 'err');
-        if (res.hint) dcsPrint('提示：' + res.hint, 'sys');
-        if (/命令行|cli_missing|自动安装/.test(String(why))) {
-          dcsPrint('可点右上「⚙️ 设置」→「🔧 一键安装命令行工具」重试。', 'sys');
-        }
-      }
-    }).catch(function (e) {
-      setState('err', '❌ 绑定失败：请求异常（' + e.message + '）');
-      dcsPrint('✗ 请求失败：' + e.message, 'err');
-    });
-}
-
-function dcsInstallCli() {
-  dcsPrint('⏳ 正在从官方 CDN 下载 dcs 命令行工具，并做 SHA256 校验（校验不过不会安装）…', 'sys');
-  fetch('/api/dcs/install_cli', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      var res = (d && d.result) || {};
-      if (res.status === 'ok') {
-        dcsPrint('✓ ' + (res.message || '命令行工具已就绪') +
-                 (res.sha256 ? ('（SHA256 ' + String(res.sha256).slice(0, 12) + '…）') : ''), 'ok');
-        dcsLoad();
-      } else {
-        dcsPrint('✗ 安装失败：' + (res.error || (d && d.error) || '未知'), 'err');
-        if (res.hint) dcsPrint('提示：' + res.hint, 'sys');
-      }
-    }).catch(function (e) { dcsPrint('✗ 请求失败：' + e.message, 'err'); });
-}
-
-function dcsUnbind() {
-  if (!confirm('解除绑定？\n\n会登出本机 dcs CLI 会话，并删除本机保存的 PAT。\n（DCS 平台上的令牌本身不受影响，需要时可在个人中心删除）')) return;
-  fetch('/api/dcs/unbind', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-    .then(function (r) { return r.json(); })
-    .then(function () { dcsPrint('✓ 已解绑（本机凭据已删除）', 'ok'); dcsLoad(); dcsEmpty('已解绑'); })
-    .catch(function (e) { dcsPrint('✗ 请求失败：' + e.message, 'err'); });
-}
-
-function dcsSaveCfg() {
-  var body = {
-    enabled: document.getElementById('dcs-enabled').checked,
-    allow_write: document.getElementById('dcs-allow-write').checked,
-    base_url: document.getElementById('dcs-base-url').value.trim(),
-    region: document.getElementById('dcs-region').value.trim(),
-    default_project: document.getElementById('dcs-default-project').value.trim(),
-    cli_path: document.getElementById('dcs-cli-path').value.trim(),
-    download_dir: document.getElementById('dcs-download-dir').value.trim(),
-    timeout: parseInt(document.getElementById('dcs-timeout').value || '120', 10)
-  };
-  fetch('/api/dcs/config', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
-    .then(function (r) { return r.json(); })
-    .then(function (d) {
-      if (d && d.ok) { dcsPrint('✓ 设置已保存（写回 config.yaml 的 dcs_cloud: 段）', 'ok'); dcsLoad(); }
-      else { dcsPrint('✗ 保存失败：' + ((d && d.error) || '未知'), 'err'); }
-    }).catch(function (e) { dcsPrint('✗ 请求失败：' + e.message, 'err'); });
-}
-
-// ---------- 打开 / 输入 ----------
-function openDcsConsole() {
-  var el = document.getElementById('dcs-console');
-  if (!el) return;
-  el.style.display = 'flex';
-  var sel = document.getElementById('dcs-mode');
-  if (sel && !sel.options.length) {
-    var order = ['projects', 'use_project', 'current', 'ls', 'find', 'download', 'upload',
-                 'container_open', 'container_exec', 'container_close', 'tasks', 'task_logs', 'raw'];
-    for (var i = 0; i < order.length; i++) {
-      var o = document.createElement('option');
-      o.value = order[i]; o.textContent = DCS_MODES[order[i]].opt;
-      sel.appendChild(o);
-    }
-    sel.value = 'projects';
-  }
-  if (_dcsView === 'cfg') _dcsView = 'browse';   // 从设置里关掉面板，重开不要停在设置
-  dcsSetView(_dcsView);
-  dcsModeChange();
-  _dcsOpenDefault = true;   // 每次点开面板都回到「📁 项目」
-  dcsLoad();
-  dcsQRefresh();     // 刷新页面/重开面板时恢复队列（任务登记在服务进程里）
-  var box = document.getElementById('dcs-cmd');
-  if (box) box.focus();
-}
-
-function dcsClose() {
-  var el = document.getElementById('dcs-console');
-  if (el) el.style.display = 'none';
-  _dcsScope = null;   // 2026-10-13：关面板 = 退出项目范围浏览，下次从默认项目开始
-}
-
-function dcsToggleCfg() {
-  if (_dcsView === 'cfg') { dcsSetView(_dcsCfgBack || 'browse'); return; }
-  _dcsCfgBack = _dcsView;
-  dcsSetView('cfg');
-}
-
-function dcsModeChange() {
-  var sel = document.getElementById('dcs-mode');
-  var box = document.getElementById('dcs-cmd');
-  var hint = document.getElementById('dcs-hint');
-  if (!sel || !DCS_MODES[sel.value]) return;
-  var m = DCS_MODES[sel.value];
-  if (box) box.placeholder = m.ph;
-  if (hint) hint.textContent = m.hint;
-}
-
-function dcsQuick(action) {
-  var sel = document.getElementById('dcs-mode');
-  if (sel) { sel.value = action; dcsModeChange(); }
-  var box = document.getElementById('dcs-cmd');
-  if (box) box.value = '';
-  if (action === 'projects') return dcsShowProjects(1);
-  if (action === 'tasks') return dcsShowTasks(1);
-  if (action === 'ls') return dcsOpenData();
-  dcsExec();
-}
-
-function parts0(text) { return text ? String(text).trim() : ''; }
-
-function dcsKey(e) {
-  if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); dcsExec(); }
-}
-
-function dcsRun(action, extra, label) {
-  var args = { action: action };
-  if (extra) { for (var k in extra) { if (extra[k] !== undefined && extra[k] !== null && extra[k] !== '') args[k] = extra[k]; } }
-  // 2026-10-13：只读类动作跟随面板的浏览范围（看别的项目的任务日志等）
-  if (_dcsScope && ['task_logs', 'ls', 'find', 'info', 'tasks'].indexOf(action) >= 0 && !args.project) args.project = _dcsScope.id;
-  dcsPrint('▶ ' + (label || action), 'sys');
-  return dcsCall(args, function () {
-    if (action === 'use_project') { dcsLoad(); dcsShowProjects(1); }
-    if (action === 'container_exec' || action === 'task_logs' || action === 'raw') dcsSetView('log');
-  });
-}
-
-function dcsExec() {
-  if (_dcsBusy) return;
-  var sel = document.getElementById('dcs-mode');
-  var box = document.getElementById('dcs-cmd');
-  var action = sel ? sel.value : 'projects';
-  var text = box ? box.value.trim() : '';
-  if (action === 'projects') { if (box) box.value = ''; return dcsShowProjects(1); }
-  if (action === 'tasks') { if (box) box.value = ''; return dcsShowTasks(1); }
-  if (action === 'ls') { if (box) box.value = ''; return dcsNav(text || '/Files', 1); }
-  if (action === 'find') { if (box) box.value = ''; return dcsShowFind(text || '*.csv', 1); }
-
-  if (action === 'upload' && (!text || text.split(/\s+/).length < 2)) {
-    dcsSetView('browse');
-    return dcsUploadForm(parts0(text), '');
-  }
-  var parts = text ? text.split(/\s+/) : [];
-  var args = { action: action };
-  if (action === 'use_project') { args.project = parts[0] || ''; }
-  else if (action === 'download' || action === 'upload') { args.path = parts[0] || ''; args.target = parts[1] || ''; }
-  else if (action === 'container_exec') { args.command = text; }
-  else if (action === 'container_open') { args.resource_id = parts[0] || ''; }
-  else if (action === 'task_logs') { args.task_id = parts[0] || ''; }
-  else if (action === 'raw') { args.command = text; }
-
-  if (action === 'upload' && !confirm('上传到云端会占用存储并产生费用，确认继续？')) return;
-  dcsSetView('log');
-  dcsCall(args, function () {
-    if (action === 'use_project') { dcsLoad(); dcsShowProjects(1); }
-    if (action === 'download' || action === 'upload') { if (box) box.value = ''; }
-  });
-}
-
-
-// === 🚀 投递（WDL 流程 / 离线作业，2026-10-07）===
-// 只读的表单数据走 flows / flow_form / images；投递走 flow_run / analysis_run；
-// 预检走 dry_run（连接器只回 argv，不提交不计费，也不受只读开关影响）。
-var _dsFlows = [], _dsForm = null, _dsKind = 'wdl', _dsBusy = false;
-
-function dcsTabSubmit() { dcsSetView('submit'); dsBoot(); }
-
-function dsBoot() {
-  if (!_dsFlows.length) dsLoadFlows();
-  dsLoadTasks();
-}
-
-function dsKind(k) {
-  _dsKind = k;
-  var w = document.getElementById('ds-wdl'), s = document.getElementById('ds-shell');
-  var bw = document.getElementById('ds-kind-wdl'), bs = document.getElementById('ds-kind-shell');
-  if (w) w.style.display = (k === 'wdl') ? 'block' : 'none';
-  if (s) s.style.display = (k === 'shell') ? 'block' : 'none';
-  if (bw) bw.className = 'ds-tab' + (k === 'wdl' ? ' ds-on' : '');
-  if (bs) bs.className = 'ds-tab' + (k === 'shell' ? ' ds-on' : '');
-  if (k === 'shell') dsLoadImages();
-}
-
-function _dsEsc(v) {
-  return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;')
-    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-}
-
-function dsPost(action, extra) {
-  var body = { action: action };
-  for (var k in (extra || {})) if (extra[k] !== undefined) body[k] = extra[k];
-  return dcsQPost('/api/dcs/exec', body);
-}
-
-function dsShow(id, text, bad) {
-  var el = document.getElementById(id);
-  if (!el) return;
-  el.style.display = 'block';
-  el.className = (id === 'ds-result' ? 'ds-result' : 'ds-preview') + (bad ? ' ds-bad' : '');
-  el.textContent = text;
-}
-
-function dsVal(id) { var e = document.getElementById(id); return e ? String(e.value || '').trim() : ''; }
-
-function dsStamp() {
-  var d = new Date(), p = function (n) { return (n < 10 ? '0' : '') + n; };
-  return '' + d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '_' + p(d.getHours()) + p(d.getMinutes());
-}
-
-function dsLoadFlows() {
-  var sel = document.getElementById('ds-flow');
-  if (sel) sel.innerHTML = '<option value="">' + T('加载中…') + '</option>';
-  return dsPost('flows', { page_size: 200 }).then(function (res) {
-    if (res.__err) { if (sel) sel.innerHTML = '<option value="">拉列表失败：' + _dsEsc(res.__err) + '</option>'; return; }
-    _dsFlows = res.flows || [];
-    var html = '<option value="">选流程（共 ' + _dsFlows.length + ' 个）</option>';
-    for (var i = 0; i < _dsFlows.length; i++) {
-      var f = _dsFlows[i];
-      html += '<option value="' + _dsEsc(f.name) + '">' + _dsEsc(f.name) +
-              (f.tag ? ' · ' + _dsEsc(f.tag) : '') + (f.price ? ' · ' + _dsEsc(f.price) : '') + '</option>';
-    }
-    if (sel) sel.innerHTML = html;
-  });
-}
-
-function dsFlowChange() {
-  var name = dsVal('ds-flow'), meta = document.getElementById('ds-flow-meta');
-  var box = document.getElementById('ds-params');
-  if (!name) { if (box) box.innerHTML = ''; if (meta) meta.textContent = ''; return; }
-  if (meta) meta.textContent = '拉参数…';
-  return dsPost('flow_form', { flow: name }).then(function (res) {
-    if (res.__err) { if (meta) meta.textContent = '✗ ' + res.__err; return; }
-    _dsForm = res;
-    var pr = (res.pricing || {}).price || '以平台为准';
-    if (meta) meta.textContent = '版本 ' + (res.version || '-') + ' · 计费 ' + pr + ' · ' + (res.inputs || []).length + ' 个参数';
-    if (!dsVal('ds-out')) { var o = document.getElementById('ds-out'); if (o) o.value = '/Files/' + name + '_' + dsStamp(); }
-    var v = document.getElementById('ds-ver'); if (v) v.value = '';
-    dsRenderParams(res.inputs || []);
-  });
-}
-
-function dsRenderParams(inputs) {
-  var box = document.getElementById('ds-params');
-  if (!box) return;
-  if (!inputs.length) { box.innerHTML = '<div class="ds-hint">' + T('这个流程没声明输入参数（可用 --table 参数表提交）') + '</div>'; return; }
-  var html = '<div class="ds-ptitle">' + T('参数（') + '<b class="ds-req">*</b>' + T(' = 必填）') + '</div>';
-  for (var i = 0; i < inputs.length; i++) {
-    var p = inputs[i], id = 'ds-p-' + i, isArr = String(p.type || '').indexOf('Array') === 0;
-    html += '<label class="ds-param">' +
-      '<span class="ds-pname">' + (p.required ? '<b class="ds-req">*</b>' : '') + _dsEsc(p.name) +
-      ' <em>' + _dsEsc(p.type || '') + '</em></span>' +
-      (isArr
-        ? '<textarea id="' + id + '" data-pname="' + _dsEsc(p.name) + '" data-req="' + (p.required ? '1' : '') +
-          '" rows="2" placeholder="' + T('多个值用逗号分隔') + '">' + _dsEsc(p.default) + '</textarea>'
-        : '<input id="' + id + '" data-pname="' + _dsEsc(p.name) + '" data-req="' + (p.required ? '1' : '') +
-          '" value="' + _dsEsc(p.default) + '">') +
-      '<span class="ds-pdesc" title="' + _dsEsc(p.description) + '">' + _dsEsc(String(p.description || '').slice(0, 110)) + '</span>' +
-      '</label>';
-  }
-  box.innerHTML = html;
-}
-
-function dsCollectWdl() {
-  var inputs = {}, miss = [], nodes = document.querySelectorAll('#ds-params [data-pname]');
-  for (var i = 0; i < nodes.length; i++) {
-    var nm = nodes[i].getAttribute('data-pname'), v = String(nodes[i].value || '').trim();
-    if (v) inputs[nm] = v;
-    else if (nodes[i].getAttribute('data-req') === '1') miss.push(nm);
-  }
-  return { inputs: inputs, missing: miss, count: nodes.length };
-}
-
-function dsWdlArgs(dry) {
-  return { flow: dsVal('ds-flow'), version: dsVal('ds-ver'), inputs: dsCollectWdl().inputs,
-           output_path: dsVal('ds-out'), entity: dsVal('ds-entity'), dry_run: !!dry };
-}
-
-function dsPreview() {
-  if (_dsKind === 'wdl') {
-    var c = dsCollectWdl(), flow = dsVal('ds-flow');
-    if (!flow) { dsShow('ds-preview', '先在左边选一个流程', true); return; }
-    dsShow('ds-preview', '预检中…');
-    dsPost('flow_run', dsWdlArgs(true)).then(function (res) {
-      if (res.__err) { dsShow('ds-preview', '✗ 预检失败：' + res.__err, true); return; }
-      var head = '预检（没有提交、不计费）\n流程：' + flow + '  参数：' + Object.keys(c.inputs).length + '/' + c.count +
-                 '  计费：' + (((_dsForm || {}).pricing || {}).price || '以平台为准') +
-                 (c.missing.length ? '\n⚠ 必填还缺：' + c.missing.join(', ') : '') + '\n\n';
-      dsShow('ds-preview', head + (res.command || (res.argv || []).join(' ')));
-    });
-  } else {
-    var cmds = dsVal('ds-scmd');
-    if (!cmds) { dsShow('ds-spreview', '先写要跑的命令（一行一条）', true); return; }
-    dsShow('ds-spreview', '预检中…');
-    dsPost('analysis_run', dsShellArgs(true)).then(function (res) {
-      if (res.__err) { dsShow('ds-spreview', '✗ 预检失败：' + res.__err, true); return; }
-      dsShow('ds-spreview', '预检（没有提交、不计费）\n\n' + (res.command || (res.argv || []).join(' ')));
-    });
-  }
-}
-
-function dsShellArgs(dry) {
-  var cmds = dsVal('ds-scmd').split('\n');
-  return { name: dsVal('ds-sname'), command: cmds, resource: dsVal('ds-sres'), image: dsVal('ds-simg'),
-           mount: dsVal('ds-smount'), output_path: dsVal('ds-sout'), dry_run: !!dry };
-}
-
-function dsSubmitWdl() {
-  if (_dsBusy) return;
-  var c = dsCollectWdl(), flow = dsVal('ds-flow');
-  if (!flow) { dsShow('ds-result', '✗ 先选流程', true); return; }
-  if (c.missing.length) { dsShow('ds-result', '✗ 必填参数还缺：' + c.missing.join(', '), true); return; }
-  var pr = ((_dsForm || {}).pricing || {}).price || '以平台为准';
-  if (!window.confirm('确认投递 WDL 任务？\n\n流程：' + flow + '\n参数：' + Object.keys(c.inputs).length + ' 项\n输出：' +
-                      (dsVal('ds-out') || '(平台默认)') + '\n计费：' + pr)) return;
-  _dsBusy = true;
-  dsShow('ds-result', '提交中…');
-  dsPost('flow_run', dsWdlArgs(false)).then(function (res) {
-    _dsBusy = false;
-    if (res.__err) { dsShow('ds-result', '✗ 投递失败：' + res.__err + (res.hint ? '\n提示：' + res.hint : ''), true); return; }
-    dsShow('ds-result', '✓ 已投递' + (res.task_id ? '：任务号 ' + res.task_id : '（平台没回任务号，看下面列表）') +
-                        '\n命令：' + (res.command || (res.argv || []).join(' ')));
-    dsLoadTasks();
-  });
-}
-
-function dsSubmitShell() {
-  if (_dsBusy) return;
-  if (!dsVal('ds-scmd')) { dsShow('ds-result', '✗ 先写要跑的命令', true); return; }
-  if (!window.confirm('确认投递离线作业？\n\n命令：' + dsVal('ds-scmd').slice(0, 200) + '\n资源：' +
-                      (dsVal('ds-sres') || '(平台默认)') + '\n输出：' + (dsVal('ds-sout') || '(平台默认)') +
-                      '\n\n离线作业按资源与时长计费，确认继续？')) return;
-  _dsBusy = true;
-  dsShow('ds-result', '提交中…');
-  dsPost('analysis_run', dsShellArgs(false)).then(function (res) {
-    _dsBusy = false;
-    if (res.__err) { dsShow('ds-result', '✗ 投递失败：' + res.__err + (res.hint ? '\n提示：' + res.hint : ''), true); return; }
-    dsShow('ds-result', '✓ 已投递' + (res.task_id ? '：任务号 ' + res.task_id : '') +
-                        '\n命令：' + (res.command || (res.argv || []).join(' ')));
-    dsLoadTasks();
-  });
-}
-
-function dsLoadImages() {
-  var dl = document.getElementById('ds-imglist');
-  if (!dl) return Promise.resolve();
-  return dsPost('images', { page_size: 100 }).then(function (res) {
-    if (res.__err) return;
-    var html = '';
-    for (var i = 0; i < (res.images || []).length; i++) html += '<option value="' + _dsEsc(res.images[i].ref) + '"></option>';
-    dl.innerHTML = html;
-  });
-}
-
-function dsLoadTasks() {
-  var box = document.getElementById('ds-tasks');
-  if (box) box.innerHTML = '<div class="ds-hint">' + T('加载中…') + '</div>';
-  return Promise.all([dsPost('flow_tasks', { page_size: 10 }), dsPost('tasks', { page_size: 10 })]).then(function (arr) {
-    var rows = [], i;
-    var wdl = ((arr[0] || {}).tasks) || [];
-    for (i = 0; i < wdl.length; i++) {
-      var w = wdl[i];
-      rows.push(['WDL', w.task_id, w.wf_name || '-', w.status || '-', w.create_time || '-', (w.expense || '') + '', 'workflow']);
-    }
-    var anaRaw = (arr[1] || {}).tasks;
-    var ana = (anaRaw && (anaRaw.records || anaRaw)) || [];
-    for (i = 0; i < ana.length; i++) {
-      var a = ana[i];
-      rows.push(['离线', a.task_id, a.task_name || '-', a.task_num || '-', a.create_time || '-', '', 'analysis']);
-    }
-    if (!box) return;
-    if (!rows.length) { box.innerHTML = '<div class="ds-hint">' + T('还没有任务（或两个列表都为空）') + '</div>'; return; }
-    var html = '<table class="ds-table"><tr><th>' + T('类') + '</th><th>' + T('任务号') + '</th><th>' + T('名称') + '</th><th>' + T('状态') + '</th><th>' + T('时间') + '</th><th>' + T('费用') + '</th><th></th></tr>';
-    for (i = 0; i < rows.length; i++) {
-      var r = rows[i];
-      html += '<tr><td>' + r[0] + '</td><td class="ds-mono">' + _dsEsc(r[1]) + '</td><td>' + _dsEsc(r[2]) +
-              '</td><td>' + _dsEsc(r[3]) + '</td><td>' + _dsEsc(r[4]) + '</td><td>' + _dsEsc(r[5]) +
-              '</td><td><button class="cc-btn" onclick="dsCancel(\'' + r[6] + '\',\'' + _dsEsc(r[1]) + '\')">' + T('取消') + '</button></td></tr>';
-    }
-    box.innerHTML = html + '</table>';
-  });
-}
-
-function dsCancel(kind, id) {
-  if (!window.confirm('确认取消 ' + kind + ' 任务 ' + id + '？会真的停掉云上作业。')) return;
-  dsPost('task_cancel', { kind: kind, task_id: id }).then(function (res) {
-    dsShow('ds-result', res.__err ? ('✗ 取消失败：' + res.__err) : ('✓ 已取消 ' + id), !!res.__err);
-    dsLoadTasks();
-  });
-}
-
-
-// === ⚡ 读缓存体验（2026-10-08）===
-// 背景：每次云 API 往返 1.6–2.8s，面板每开一次至少一次 project ls。服务端改成
-// "缓存 + 先给旧值、后台刷新"后，这里负责：显示数据年龄、给重拉按钮、
-// 后台刷新完成自动补拉一次、以及在点开面板之前就把项目列表预热好。
-var _dcsSwrDone = {}, _dcsSwrCount = {}, _dcsFreshNext = false;
-
-function dcsCacheNote(res, args) {
-  if (!res || !res.cached) return;
-  if (['projects', 'tasks', 'ls', 'find'].indexOf(args.action) < 0) return;
-  var el = dcsRowsEl();
-  if (!el) return;
-  var d = document.createElement('div');
-  d.className = 'dcs-cache-note';
-  d.appendChild(document.createTextNode(res.refreshing
-    ? ('⏱ 先给你 ' + Math.round(res.age) + 's 前的数据，云上正在后台刷新…')
-    : ('⏱ 缓存数据（' + Math.round(res.age) + 's 前拉过）')));
-  var b = document.createElement('button');
-  b.className = 'cc-btn'; b.style.marginLeft = '8px'; b.textContent = '⟳ 重拉';
-  b.onclick = function () { dcsReloadView(true); };
-  d.appendChild(b);
-  el.appendChild(d);
-}
-
-function dcsSwrFollowup(res, args) {
-  if (!res || !res.cached || !res.refreshing) return;
-  var key = args.action + '|' + JSON.stringify(args);
-  if (_dcsSwrDone[key]) return;
-  if ((_dcsSwrCount[key] || 0) >= 3) return;   // 上限 3 次：后台刷新一直失败也不会变成慢轮询
-  _dcsSwrDone[key] = 1;
-  _dcsSwrCount[key] = (_dcsSwrCount[key] || 0) + 1;
-  setTimeout(function () {
-    _dcsSwrDone[key] = 0;                    // 允许下一轮过期时再来
-    if (_dcsView === 'cfg' || _dcsView === 'submit') return;
-    var st = _dcsState || {};
-    if (args.action === 'projects' && st.kind === 'projects') dcsShowProjects(st.page || 1);
-    else if (args.action === 'tasks' && st.kind === 'tasks') dcsShowTasks(st.page || 1);
-    else if (args.action === 'ls' && st.kind === 'ls') dcsNav(st.path, st.page || 1);
-  }, 1500);
-}
-
-// 预热：悬停「☁️ DCS 云」菜单或页面空闲后，先把默认视图（项目列表）拉进缓存，
-// 这样点开面板时是 0 等待。已绑定才预热，未绑定/未启用不打扰。
-(function () {
-  var warmed = false;
-  function warm() {
-    if (warmed) return;
-    warmed = true;
-    fetch('/api/dcs/status').then(function (r) { return r.json(); }).then(function (d) {
-      var c = (d && d.config) || {};
-      if (!(c.enabled && c.bound)) return;
-      // 2026-10-13 预热加宽：项目列表 + 默认项目 /Files 首屏一起进缓存，点开面板零等待
-      fetch('/api/dcs/exec', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'projects', page: 1 })
-      }).catch(function () {});
-      fetch('/api/dcs/exec', {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ action: 'ls', path: '/Files', long: true, page: 1 })
-      }).catch(function () {});
-    }).catch(function () {});
-  }
-  window._dcsWarm = warm;
-  document.addEventListener('mouseover', function (e) {
-    var t = e.target;
-    while (t && t !== document.body) { if (t.id === 'nav-dcs') { warm(); return; } t = t.parentNode; }
-  });
-  setTimeout(warm, 2500);   // 页面加载 2.5s 后就把默认视图预热好（服务端已不再阻塞事件循环）
-})();
-
 // === 上下文窗口 ===
 let ctxPollTimer = null;
 let ctxPollRunning = false;
+let ctxPanelView = 'current';
+let ctxInsightRange = '30d';
+let ctxInsightRequest = 0;
+let ctxInsightRetryTimer = null;
+let ctxInsightRetryLeft = 0;
+
+function switchContextView(view) {
+  ctxPanelView = view === 'insights' ? 'insights' : 'current';
+  var current = document.getElementById('ctx-view-current');
+  var insights = document.getElementById('ctx-view-insights');
+  if (current) current.style.display = ctxPanelView === 'current' ? '' : 'none';
+  if (insights) insights.style.display = ctxPanelView === 'insights' ? '' : 'none';
+  ['current', 'insights'].forEach(function(name) {
+    var btn = document.getElementById('ctx-view-btn-' + name);
+    if (!btn) return;
+    var active = ctxPanelView === name;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  if (ctxPanelView === 'insights') {
+    loadContextInsights(false);
+  } else {
+    ctxInsightRequest++;
+    ctxInsightRetryLeft = 0;
+    if (ctxInsightRetryTimer) { clearTimeout(ctxInsightRetryTimer); ctxInsightRetryTimer = null; }
+    refreshContextUsage();
+  }
+}
+
+function refreshContextPanel() {
+  if (ctxPanelView === 'insights') return loadContextInsights(true);
+  refreshContextUsage();
+}
+
+function setContextInsightRange(range) {
+  if (['today', '7d', '30d'].indexOf(range) < 0) return;
+  ctxInsightRange = range;
+  ['today', '7d', '30d'].forEach(function(name) {
+    var btn = document.getElementById('ctx-range-' + name);
+    if (!btn) return;
+    var active = name === range;
+    btn.classList.toggle('active', active);
+    btn.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+  loadContextInsights(false);
+}
+
+async function loadLegacyContextInsights(range) {
+  // 兼容尚未重启的旧进程：/api/usage/overview 在旧版已经存在。
+  // 新接口 404 时仍在同源读取全部会话台账，不跨端口，也不打断正在运行的任务。
+  var response = await fetch('/api/usage/overview?days=30&_=' + Date.now(), { cache: 'no-store' });
+  var payload = await response.json();
+  if (!response.ok || payload.error) throw new Error(payload.error || ('兼容接口 HTTP ' + response.status));
+  var ledger = payload.ledger || {};
+  var days = range === 'today' ? 1 : range === '7d' ? 7 : 30;
+  var now = new Date();
+  function dayKey(d) {
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+  }
+  var todayKey = dayKey(now);
+  var start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - days + 1);
+  var startKey = dayKey(start);
+  var sourceByDay = {};
+  (ledger.series || []).forEach(function(entry) {
+    if (entry && entry.date >= startKey && entry.date <= todayKey) sourceByDay[entry.date] = entry.items || [];
+  });
+  var daily = [];
+  var modelMap = {};
+  var total = 0;
+  for (var i = 0; i < days; i++) {
+    var date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
+    var key = dayKey(date);
+    var items = sourceByDay[key] || [];
+    var dayTotal = items.reduce(function(sum, item) { return sum + (Number(item.tokens) || 0); }, 0);
+    total += dayTotal;
+    daily.push({ date: key, tokens: dayTotal,
+      exact_tokens: ledger.source === 'turn_ledger' ? dayTotal : 0,
+      estimated_tokens: ledger.source === 'state_db_estimate' ? dayTotal : 0,
+      output_tokens: null, api_calls: null });
+    items.forEach(function(item) {
+      var label = item.label || '未知模型';
+      if (!modelMap[label]) modelMap[label] = { label: label, tokens: 0,
+        exact_tokens: 0, estimated_tokens: 0, active_sessions: null, api_calls: null };
+      modelMap[label].tokens += Number(item.tokens) || 0;
+    });
+  }
+  var exact = ledger.source === 'turn_ledger';
+  var estimated = ledger.source === 'state_db_estimate';
+  var totals = { tokens: total, exact_tokens: exact ? total : 0,
+    estimated_tokens: estimated ? total : 0, active_sessions: null,
+    api_calls: null, records: null, input_tokens: null, output_tokens: null,
+    cache_read_tokens: null, cache_write_tokens: null };
+  if (days === 1) {
+    var buckets = (ledger.today || {}).buckets || {};
+    ['input_tokens', 'output_tokens', 'cache_read_tokens', 'cache_write_tokens'].forEach(function(field) {
+      if (typeof buckets[field] === 'number') totals[field] = buckets[field];
+    });
+    totals.records = (ledger.today || {}).turns || 0;
+    daily[0].output_tokens = totals.output_tokens;
+  }
+  return {
+    ok: true, range: range, days: days, start_date: startKey, end_date: todayKey,
+    generated_at: payload.ts || '', source: ledger.source || 'none',
+    available: daily.length > 0, totals: totals, daily: daily,
+    models: Object.keys(modelMap).map(function(key) { return modelMap[key]; })
+      .sort(function(a, b) { return b.tokens - a.tokens; }),
+    fallback: true
+  };
+}
+
+async function loadContextInsights(force, isRetry) {
+  if (!isRetry) {
+    ctxInsightRetryLeft = 2;
+    if (ctxInsightRetryTimer) { clearTimeout(ctxInsightRetryTimer); ctxInsightRetryTimer = null; }
+  }
+  var status = document.getElementById('ctx-insights-status');
+  var body = document.getElementById('ctx-insights-body');
+  var refresh = document.getElementById('ctx-refresh-btn');
+  if (!status || !body) return;
+  var requestedRange = ctxInsightRange;
+  var requestId = ++ctxInsightRequest;
+  status.className = 'ctx-insight-status';
+  status.textContent = '正在汇总全部会话的 Token 消耗…';
+  status.style.display = '';
+  body.style.display = 'none';
+  if (refresh) refresh.classList.add('spinning');
+  try {
+    var url = '/api/context/insights?range=' + encodeURIComponent(requestedRange) +
+      (force ? '&_=' + Date.now() : '');
+    var response = await fetch(url, { cache: 'no-store' });
+    if (response.status === 404) {
+      var legacyData = await loadLegacyContextInsights(requestedRange);
+      if (requestId !== ctxInsightRequest || requestedRange !== ctxInsightRange) return;
+      ctxInsightRetryLeft = 0;
+      renderContextInsights(legacyData);
+      return;
+    }
+    var data = await response.json();
+    if (requestId !== ctxInsightRequest || requestedRange !== ctxInsightRange) return;
+    if (!response.ok || data.error) throw new Error(data.error || ('HTTP ' + response.status));
+    ctxInsightRetryLeft = 0;
+    if (ctxInsightRetryTimer) { clearTimeout(ctxInsightRetryTimer); ctxInsightRetryTimer = null; }
+    renderContextInsights(data);
+  } catch (e) {
+    if (requestId !== ctxInsightRequest) return;
+    // 服务重启、WS 重连或旧进程尚未退出时，一次 404 不应永久卡在面板上。
+    // 最多自动补两次；切换范围/视图或手动刷新会重新计数并作废旧定时器。
+    if (ctxInsightRetryLeft > 0 && ctxPanelView === 'insights') {
+      ctxInsightRetryLeft--;
+      status.className = 'ctx-insight-status';
+      status.textContent = '请求暂时失败（' + e.message + '），正在自动重试…';
+      status.style.display = '';
+      body.style.display = 'none';
+      ctxInsightRetryTimer = setTimeout(function () {
+        ctxInsightRetryTimer = null;
+        loadContextInsights(force, true);
+      }, 1500);
+    } else {
+      status.className = 'ctx-insight-status error';
+      status.textContent = '上下文洞察查询失败：' + e.message;
+      status.style.display = '';
+      body.style.display = 'none';
+    }
+  } finally {
+    if (requestId === ctxInsightRequest && refresh) refresh.classList.remove('spinning');
+  }
+}
+
+function renderContextInsights(data) {
+  var status = document.getElementById('ctx-insights-status');
+  var body = document.getElementById('ctx-insights-body');
+  if (!status || !body) return;
+  var totals = data.totals || {};
+  var daily = data.daily || [];
+  var models = data.models || [];
+  var estimated = (totals.estimated_tokens || 0) > 0;
+  var prefix = estimated ? '≈' : '';
+  var total = totals.tokens || 0;
+
+  function setText(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.textContent = value;
+  }
+  function setTitle(id, value) {
+    var el = document.getElementById(id);
+    if (el) el.title = value;
+  }
+  function hasNumber(value) { return typeof value === 'number' && isFinite(value); }
+  function optionalTokens(value) { return hasNumber(value) ? prefix + _ctxTok(value) : '—'; }
+  function optionalTitle(value) { return hasNumber(value) ? value.toLocaleString() + ' Token' : '当前兼容接口未提供此分项'; }
+  setText('ctx-insight-total', prefix + _ctxTok(total));
+  setTitle('ctx-insight-total', total.toLocaleString() + ' Token');
+  setText('ctx-insight-output', optionalTokens(totals.output_tokens));
+  setTitle('ctx-insight-output', optionalTitle(totals.output_tokens));
+  setText('ctx-insight-cache', optionalTokens(totals.cache_read_tokens));
+  setTitle('ctx-insight-cache', optionalTitle(totals.cache_read_tokens));
+  setText('ctx-insight-sessions', hasNumber(totals.active_sessions) ? String(totals.active_sessions) : '—');
+  setText('ctx-insight-days', '活跃 ' + daily.filter(function(d) { return (d.tokens || 0) > 0; }).length + ' 天');
+  setText('ctx-insight-calls', hasNumber(totals.api_calls) && totals.api_calls > 0
+    ? '模型调用 ' + totals.api_calls.toLocaleString() + ' 次'
+    : hasNumber(totals.records) ? '台账记录 ' + totals.records.toLocaleString() + ' 条' : '全量会话用量台账');
+  var hasInputDetail = hasNumber(totals.input_tokens) && hasNumber(totals.cache_read_tokens) && hasNumber(totals.cache_write_tokens);
+  var billedInput = hasInputDetail ? totals.input_tokens + totals.cache_read_tokens + totals.cache_write_tokens : 0;
+  setText('ctx-insight-cache-sub', '缓存命中率 ' + (billedInput > 0
+    ? (100 * totals.cache_read_tokens / billedInput).toFixed(1) + '%' : '—'));
+  if (data.fallback) {
+    setText('ctx-insight-total-sub', '同源兼容统计 · 旧版用量接口');
+  } else if ((totals.exact_tokens || 0) > 0 && estimated) {
+    setText('ctx-insight-total-sub', '精确 ' + _ctxTok(totals.exact_tokens || 0) + ' · 历史估算 ' + _ctxTok(totals.estimated_tokens || 0));
+  } else {
+    setText('ctx-insight-total-sub', estimated ? '早期会话按最后活跃日估算' : '回合级精确流水 · 全计费口径');
+  }
+  setText('ctx-insight-range-caption', data.start_date === data.end_date
+    ? data.start_date : data.start_date + ' ~ ' + data.end_date);
+
+  var chart = document.getElementById('ctx-insight-chart');
+  if (chart) {
+    if (!daily.length || total <= 0) {
+      chart.innerHTML = '<div class="ctx-insight-status" style="width:100%;">统计范围内暂无 Token 消耗记录</div>';
+    } else {
+      var maxTokens = Math.max.apply(null, daily.map(function(d) { return d.tokens || 0; }).concat([0]));
+      chart.innerHTML = daily.map(function(d, index) {
+        var value = d.tokens || 0;
+        var height = value > 0 && maxTokens > 0 ? Math.max(2, Math.round(value / maxTokens * 100)) : 0;
+        var showLabel = daily.length <= 7;
+        var dayEstimated = (d.estimated_tokens || 0) > 0;
+        var tip = d.date + '\n总 Token ' + value.toLocaleString() +
+          '\n精确 ' + (d.exact_tokens || 0).toLocaleString() +
+          '\n历史估算 ' + (d.estimated_tokens || 0).toLocaleString() +
+          '\n输出 ' + (hasNumber(d.output_tokens) ? d.output_tokens.toLocaleString() : '—');
+        return '<div class="ctx-day-col" title="' + escapeHtml(tip) + '">' +
+          '<span class="ctx-day-value">' + (dayEstimated ? '≈' : '') + _ctxTok(value) + '</span>' +
+          '<div class="ctx-day-track"><div class="ctx-day-bar' + (dayEstimated ? ' estimated' : '') +
+          '" style="height:' + height + '%"></div></div>' +
+          '<span class="ctx-day-label">' + (showLabel ? escapeHtml(d.date.slice(5)) : '') + '</span></div>';
+      }).join('');
+    }
+  }
+
+  var modelBox = document.getElementById('ctx-insight-models');
+  if (modelBox) {
+    if (!models.length || total <= 0) {
+      modelBox.innerHTML = '<div class="ctx-insight-status">暂无通道或模型用量</div>';
+    } else {
+      var maxModel = Math.max.apply(null, models.map(function(m) { return m.tokens || 0; }).concat([0]));
+      modelBox.innerHTML = models.slice(0, 8).map(function(m) {
+        var width = maxModel > 0 ? Math.max(1, Math.round((m.tokens || 0) / maxModel * 100)) : 0;
+        var isEstimated = (m.estimated_tokens || 0) > 0;
+        var tip = (m.label || '') + '\n总 Token ' + (m.tokens || 0).toLocaleString() +
+          '\n活跃会话 ' + (hasNumber(m.active_sessions) ? m.active_sessions : '—') +
+          '\n模型调用 ' + (hasNumber(m.api_calls) ? m.api_calls.toLocaleString() : '—');
+        return '<div class="ctx-model-row' + (isEstimated ? ' estimated' : '') + '" title="' + escapeHtml(tip) + '">' +
+          '<div class="ctx-model-meta"><span class="ctx-model-name">' + escapeHtml(m.label || '未知模型') + '</span>' +
+          '<span class="ctx-model-value">' + (isEstimated ? '≈' : '') + _ctxTok(m.tokens || 0) + '</span></div>' +
+          '<div class="ctx-model-track"><div class="ctx-model-fill" style="width:' + width + '%"></div></div></div>';
+      }).join('');
+    }
+  }
+  var note = '总 Token = 未缓存输入 + 缓存读 + 缓存写 + 输出；统计全部会话，近 7/30 天均包含今天。';
+  if (estimated) note += ' ≈ 表示含历史估算：数据库累计比全部历史流水多出的部分，按会话最后活跃日归集。';
+  if (data.fallback) note += ' 当前由同源旧版用量接口供图，服务下次重启后自动使用增强统计。';
+  note += ' 更新于 ' + (data.generated_at || '刚刚');
+  setText('ctx-insight-note', note);
+  status.style.display = 'none';
+  body.style.display = '';
+}
 
 function refreshContextUsage() {
   if (!ws || ws.readyState !== 1) {
@@ -23592,7 +22649,7 @@ function startCtxPolling() {
   function poll() {
     if (!ctxPollRunning) return;
     var panel = document.getElementById('panel-context');
-    if (panel && panel.style.display !== 'none' && agentRunning) {
+    if (panel && panel.style.display !== 'none' && agentRunning && ctxPanelView === 'current') {
       refreshContextUsage();
     }
     ctxPollTimer = setTimeout(poll, 3000);
@@ -23610,7 +22667,6 @@ function stopCtxPolling() {
   window.switchView = function(view) {
     origSwitchView(view);
     if (view === 'context') {
-      refreshContextUsage();
       startCtxPolling();
     } else {
       stopCtxPolling();
@@ -24200,141 +23256,6 @@ async function saveUpdateConfig(mode) {
 </div>
 <div class="nb-zoom" id="nb-zoom" onclick="this.classList.remove('on')"><img id="nb-zoom-img" alt=""></div>
 
-<!-- === ☁️ DCS 云（华大 DCS Cloud / GenPilot 连接器，2026-10-07）：账号绑定 + 可点击的项目/数据/任务浏览 === -->
-<div id="dcs-console" class="cc-console">
-  <div class="cc-box">
-    <div class="cc-head">
-      <span class="cc-title">☁️ DCS 云</span>
-      <span class="cc-chip" id="dcs-chip">读取状态中…</span>
-      <span class="cc-chip" id="dcs-user-chip" style="display:none;"></span>
-      <span class="cc-spacer"></span>
-      <span class="cc-tabs">
-        <button class="cc-btn" id="dcs-tab-projects" onclick="dcsTabProjects()" title="项目列表：当前 / 欠费一眼看到">📁 项目</button>
-        <button class="cc-btn primary" id="dcs-tab-browse" onclick="dcsTabData()">🗂 数据</button>
-        <button class="cc-btn" id="dcs-tab-submit" onclick="dcsTabSubmit()" title="向云平台投递：WDL 流程 / 离线作业（先预检再提交）">🚀 投递</button>
-        <button class="cc-btn" id="dcs-tab-log" onclick="dcsSetView('log')">🧾 日志</button>
-        <button class="cc-btn" id="dcs-tab-queue" onclick="dcsTabQueue()" title="下载队列">⬇ 队列<span id="dcs-qbadge" class="dcs-qbadge" style="display:none;"></span></button>
-      </span>
-      <button class="cc-btn" id="dcs-tab-tasks" onclick="dcsQuick('tasks')">📋 任务</button>
-      <button class="cc-btn" onclick="dcsQuick('upload')">⬆ 上传</button>
-      <button class="cc-btn" id="dcs-tab-cfg" onclick="dcsToggleCfg()" title="连接器设置（PAT / 下载目录 / 超时）">⚙️ 设置</button>
-      <button class="cc-btn" onclick="dcsClose()">✕ 关闭</button>
-    </div>
-    <div class="cc-cfg" id="dcs-cfg" style="display:none;">
-      <label>启用连接器<input type="checkbox" id="dcs-enabled"></label>
-      <label>站点 base_url<input id="dcs-base-url" placeholder="https://www.dcs.cloud"></label>
-      <label>下载目录<input id="dcs-download-dir" placeholder="留空 = results/（可点右侧选）">
-        <span style="display:inline-flex;gap:6px;margin-top:2px;"><button class="cc-btn" type="button" onclick="dcsPickInto('dcs-download-dir','dir')">📂 选择</button></span>
-      </label>
-      <label>允许写操作（上传/开容器）<input type="checkbox" id="dcs-allow-write"></label>
-      <div class="cc-cfg-note" style="grid-column:1/-1;">
-        <b>账号（PAT 访问令牌）</b>：打开
-        <a href="https://www.dcs.cloud" target="_blank" style="color:var(--primary);">www.dcs.cloud</a>
-        → 个人中心 → <b>访问令牌</b> → 创建（有效期最长 1 年）→ 复制，粘贴到下面。
-        令牌只存本机 <code id="dcs-vault-path">memomics_home/dcs_cloud.json</code>（不进日志、不随包分发），DCS 侧删除即刻失效；MemOmics 从不保存账号密码。
-        <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap;align-items:center;">
-          <input id="dcs-pat" type="password" placeholder="dcs_pat_…" style="flex:1;min-width:240px;padding:4px 7px;border-radius:6px;border:1px solid var(--border);background:var(--panel);color:var(--text);font-size:12px;">
-          <button class="cc-btn primary" id="dcs-bind-btn" onclick="dcsBind()">🔗 绑定</button>
-          <button class="cc-btn" onclick="dcsUnbind()">解除绑定</button>
-          <span id="dcs-bind-note" class="cc-cfg-note" style="flex:1;"></span>
-        </div>
-      </div>
-      <div class="cc-cfg-note" style="grid-column:1/-1;display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
-        <span>命令行工具（官方 dcs CLI）：<b id="dcs-cli-state">检查中…</b></span>
-        <button class="cc-btn" onclick="dcsInstallCli()" style="padding:2px 8px;">🔧 一键安装 / 修复</button> <button class="cc-btn" onclick="dcsDiagnose()" title="逐项检查：CLI、CLI 版本、站点地址、PAT、站点可达性">🩺 诊断</button>
-        <span style="opacity:.75;">官方 CDN 下载 + SHA256 校验；绑定 PAT 时若缺失会自动安装</span>
-      </div>
-      <details style="grid-column:1/-1;">
-        <summary style="cursor:pointer;font-size:12px;opacity:.75;">高级（片区 / 默认项目 / 命令超时 / CLI 路径）</summary>
-        <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:8px 14px;margin-top:8px;">
-          <label>片区 region（可空）<input id="dcs-region" placeholder="留空 = 站点默认"></label>
-          <label>默认项目 ID（可空）<input id="dcs-default-project" placeholder="P…；留空 = 用 CLI 当前项目"></label>
-          <label>命令超时秒<input id="dcs-timeout" placeholder="120"></label>
-          <label>CLI 路径（可空 = 自动探测）<input id="dcs-cli-path" placeholder="留空自动找 %LOCALAPPDATA%\MemOmics\tools\dcs\dcs.exe"></label>
-        </div>
-      </details>
-      <div class="cc-cfg-actions">
-        <button class="cc-btn primary" onclick="dcsSaveCfg()">💾 保存</button>
-        <button class="cc-btn" onclick="dcsLoad()">⟳ 刷新状态</button>
-        <span id="dcs-cfg-note" class="cc-cfg-note"></span>
-      </div>
-    </div>
-    <div class="cc-browse" id="dcs-browse">
-      <div class="dcs-crumbs" id="dcs-crumbs">点「🗂 数据」看云上文件，「📁 项目」切项目「📋 任务」看离线任务</div>
-      <div class="dcs-selbar" id="dcs-selbar" style="display:none;"></div>
-      <div class="dcs-rows" id="dcs-rows"><div class="dcs-empty">加载中…</div></div>
-      <div class="dcs-detail" id="dcs-detail" style="display:none;"></div>
-    </div>
-    <div class="cc-browse" id="dcs-queue" style="display:none;">
-      <div class="dcs-qhead" id="dcs-qhead"></div>
-      <div class="dcs-rows" id="dcs-qrows"><div class="dcs-empty">队列是空的</div></div>
-    </div>
-      <div class="cc-submit" id="dcs-submit" style="display:none;">
-        <div class="ds-tabs">
-          <button class="ds-tab ds-on" id="ds-kind-wdl" onclick="dsKind('wdl')">🧬 WDL 流程</button>
-          <button class="ds-tab" id="ds-kind-shell" onclick="dsKind('shell')">🖥 离线作业（shell）</button>
-          <span class="ds-hint">先「🔍 预检」看将提交的命令，再「🚀 提交」——投递会计费</span>
-        </div>
-
-        <div id="ds-wdl">
-          <div class="ds-row">
-            <label>流程</label>
-            <select id="ds-flow" onchange="dsFlowChange()"><option value="">（点右边 ⟳ 拉流程列表）</option></select>
-            <button class="cc-btn" onclick="dsLoadFlows()">⟳ 流程列表</button>
-            <span class="ds-hint" id="ds-flow-meta"></span>
-          </div>
-          <div class="ds-row">
-            <label>版本</label><input id="ds-ver" style="width:90px;" placeholder="留空=最新">
-            <label>输出目录</label><input id="ds-out" style="min-width:240px;" placeholder="/Files/项目/out">
-            <label>样本 entity</label><input id="ds-entity" style="width:120px;" placeholder="可选（-e）">
-          </div>
-          <div id="ds-params" class="ds-params"></div>
-          <div class="ds-actions">
-            <button class="cc-btn" onclick="dsPreview()">🔍 预检（看将提交的命令）</button>
-            <button class="cc-btn ds-go" onclick="dsSubmitWdl()">🚀 提交 WDL</button>
-          </div>
-          <pre id="ds-preview" class="ds-preview" style="display:none;"></pre>
-        </div>
-
-        <div id="ds-shell" style="display:none;">
-          <div class="ds-row"><label>任务名</label><input id="ds-sname" placeholder="可选"></div>
-          <div class="ds-row"><label>命令</label><textarea id="ds-scmd" rows="2" placeholder="sh /work/用户名/run.sh（一行一条 = 多个 -i）"></textarea></div>
-          <div class="ds-row">
-            <label>资源</label><input id="ds-sres" style="min-width:260px;" placeholder="vf=32g,num_proc=8[,gpu=L4]">
-            <label>输出目录</label><input id="ds-sout" style="min-width:200px;" placeholder="/Files/out">
-          </div>
-          <div class="ds-row">
-            <label>镜像</label><input id="ds-simg" list="ds-imglist" style="min-width:260px;" placeholder="留空=平台默认">
-            <datalist id="ds-imglist"></datalist>
-            <button class="cc-btn" onclick="dsLoadImages()">⟳ 镜像</button>
-            <label>挂载</label><input id="ds-smount" style="min-width:180px;" placeholder="/Files/a,/Files/b">
-          </div>
-          <div class="ds-actions">
-            <button class="cc-btn" onclick="dsPreview()">🔍 预检（看将提交的命令）</button>
-            <button class="cc-btn ds-go" onclick="dsSubmitShell()">🚀 提交作业</button>
-          </div>
-          <pre id="ds-spreview" class="ds-preview" style="display:none;"></pre>
-        </div>
-
-        <div id="ds-result" class="ds-result" style="display:none;"></div>
-
-        <div class="ds-row ds-recent">
-          <label>最近任务</label>
-          <button class="cc-btn" onclick="dsLoadTasks()">⟳ 刷新</button>
-          <span class="ds-hint">WDL 与离线任务各取最近 10 条；「取消」会真的停掉云上作业</span>
-        </div>
-        <div id="ds-tasks" class="ds-tasks"></div>
-      </div>
-    <div class="cc-out" id="dcs-out" style="display:none;"></div>
-    <div class="cc-input">
-      <select id="dcs-mode" onchange="dcsModeChange()"></select>
-      <textarea id="dcs-cmd" rows="1" onkeydown="dcsKey(event)" placeholder="在这里输入（Enter 执行，Shift+Enter 换行）"></textarea>
-      <button class="cc-btn primary" id="dcs-run-btn" onclick="dcsExec()">执行</button>
-    </div>
-    <div class="cc-hint" id="dcs-hint"></div>
-  </div>
-</div>
-
 <!-- === P8(置顶 skill): 技能选择弹窗 === -->
 <div class="skp-mask" id="skp-mask" style="display:none;">
   <div class="skp-panel">
@@ -24830,7 +23751,7 @@ maybePlayIntro();
       var response = pair[0];
       var d = await response.json();
       if (version !== _mmProjectLoadVersion || listRevision !== _mmSessionListRevision) return;
-      var sessions = d.sessions || [];
+      var sessions = _guardFetchedSessionTitles(d.sessions || []);
       if (sessions.length === 0) {
         if (_hasEverLoaded) {
           _consecutiveEmpty++;
@@ -24878,7 +23799,7 @@ maybePlayIntro();
       return [p.id, p.name, p.updated_at, p.session_count].join('|');
     }).join(',');
     var fp = projectSig + '//' + sessions.map(function (s) {
-      return [s.id, s.project_id || '', s.is_running ? 1 : 0, s.msg_count || 0, s.last_error || ''].join('|');
+      return [s.id, s.project_id || '', s.is_running ? 1 : 0, s.msg_count || 0, s.title || '', s.title_source || '', s.last_error || ''].join('|');
     }).join(',') + '//' + (_batchMode ? 'batch' : 'single') + '//' +
       JSON.stringify(_mmProjectCollapsed) + '//' + (options.search || '');
     if (fp === _lastSessionFingerprint) {
@@ -24944,6 +23865,7 @@ maybePlayIntro();
         var checkbox = _batchMode ? '<input type="checkbox" class="session-cb" ' + (_selectedSessions[s.id] ? 'checked' : '') +
           ' onclick="event.stopPropagation();toggleSelect(' + sidArg + ')" />' : '';
         var sessionActions = _batchMode ? '' : '<span class="session-actions">' +
+          '<button class="sact-btn sact-fork" onclick="event.stopPropagation();forkSession(' + sidArg + ')" title="' + T('分叉会话：继承已落盘上下文，原任务继续') + '">⑂</button>' +
           '<button class="sact-btn sact-move" onclick="event.stopPropagation();projectMoveSession(' + sidArg + ')" title="' + T('移动到项目') + '">↗</button>' +
           '<button class="sact-btn sact-edit" onclick="event.stopPropagation();renameSession(' + sidArg + ')" title="' + T('重命名会话') + '">✏️</button>' +
           '<button class="sact-btn sact-del" onclick="event.stopPropagation();deleteSession(' + sidArg + ')" title="' + T('删除会话') + '">🗑</button></span>';
@@ -24957,7 +23879,7 @@ maybePlayIntro();
         html += '<div class="session-item' + active + selected + '" data-sid="' + escapeHtml(s.id) + '" onclick="' + clickHandler + '">' +
           checkbox + background + running +
           '<div style="flex:1;min-width:0;"><div style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' +
-          (s.source === 'weixin' ? '📱 ' : '') + '<span style="font-size:10px;color:var(--text-light);margin-right:4px;">' +
+          (s.source === 'weixin' ? '📱 ' : '') + _sessionLineageBadge(s) + '<span style="font-size:10px;color:var(--text-light);margin-right:4px;">' +
           escapeHtml(String(s.created || '').slice(5, 10)) + '</span>' + escapeHtml(s.title) + errorBadge + '</div>' + preview + '</div>' +
           restored + count + sessionActions + '</div>';
       }

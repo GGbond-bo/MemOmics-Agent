@@ -434,10 +434,64 @@ results/trajectory_monocle3_{date}/
 | human | example_tissue | aging | 2026-11-16 | monocle2_musc_official.R + monocle2_musc_stage2_genetest.R | - | - |  |
 | human | example_tissue | aging+exercise | 2026-11-16 | monocle2_musc_official.R + monocle2_musc_stage2_genetest.R | - | - |  |
 | human | example_tissue | aging+exercise+diabetes | 2026-11-16 | monocle2_stage3b_dgt_beam.R + monocle2_stage3c_root_sensitivity.R | - | - |  |
+| human | example_tissue | aging+exercise | 2026-11-16 | probe_monocle3_env.sh | - | - |  |
+| human | example_tissue | aging+exercise | 2026-11-17 | monocle3_musc_official.R + monocle3_musc_stage2_downstream.R | - | - |  |
+| human | example_tissue | aging+exercise | 2026-11-17 | monocle3_stage3_debate_evidence.R | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-18 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v3_stageG_2x2_and_permutation.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v3_stageG_2x2_and_permutation.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle2_musc_stage2_genetest.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle2_pub_replot.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle2_stage3c_root_sensitivity.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | docs_inventory_curl.sh | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | docs_inventory_curl.sh | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | docs_inventory_curl.sh | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle2_pub_replot2.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v4_existing_umap.R | - | - |  |
+| - | - | - | 2026-11-18 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v6_m308_restyle.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7_driver_genes.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7_driver_genes.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7_driver_genes.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7_driver_genes.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7c_fix_and_driver_genes.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7c_fix_and_driver_genes.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7d_module_pseudotime_heatmap.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7d_module_pseudotime_heatmap.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7d_module_pseudotime_heatmap.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7d_module_pseudotime_heatmap.R | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7e_heatmap_layout_fix.py | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7f_heatmap_v3_and_legendfix.py | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7i_module_gene_atlas.py | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle3_v7i_module_gene_atlas.py | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_find_gene_modules_source_query | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7k_module_merge.py | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7k_module_merge_kscan.py | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7l_merge_k16_figs.py | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7l_fig_verify_redpix.py | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7m_k20_merge.py | - | - |  |
+| - | - | - | 2026-11-18 | - | - | - |  |
+| - | - | - | 2026-11-18 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | - | - | - |  |
+| - | - | - | 2026-11-18 | - | - | - |  |
+| - | - | - | 2026-11-18 | - | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle2_m206_segment_pixelmeasure.py | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | monocle2_m206_fate_annotation.R + M2_06_ANNOTATED_segments.py | - | - |  |
 ## Common Issues
 
 | Error | Cause | Solution |
 |-------|-------|----------|
+| Error in cds@reduce_dim_aux[[preprocess_method]][[ | find_gene_modules 需要把基因投影到已有 PCA 空间，依赖 c | 待诊断：怀疑 readRDS 后 reduce_dim_aux$PCA$model$svd_v 为  |
+| unused arguments (fontsize = 14, fontsize_row = 9) | monocle 2.30.1 的 plot_pseudotime_heatmap | 改用自建 pheatmap 控制字号；官方 plot_genes_branched_heatmap  |
+| Error in library(monocle) : there is no package ca | 投递作业时误用 R4.41 环境：该环境是 RNA/Seurat+monocle | monocle(Monocle2) 2.30.1 装在 envs/R4.3.3，不在 R4.41；R |
+| Error in str2lang(x) : <text>:1:30: unexpected sym | 构造 lmer 公式时写成 paste("logpt ~ condition + | 改为先拼右侧变量名向量再整体拼公式：rhs <- paste(c("condition","exer |
+| Error: When not in interactive mode, either root_p | monocle3::order_cells() 在不指定 root_pr_nod | 集群非交互环境不能像官方教程那样交互点选根。修法：在 learn_graph 之后保存 cds_gr |
 | 错误于pseudotime(cds4): No pseudotime calculated for  | step1 脚本把 saveRDS(cds_graph.rds) 放在 orde | cds_graph.rds 是在 learn_graph 之后、order_cells 之前保存的（ |
 | Must group by variables found in `.data`. Column ` | 跨嵌入比较用的 merge 只挑了部分列，后续按 cohort/donor/ti | merge 时把 donor/timepoint/cohort 列一起带进 m（原来只选了 cell |
 | Error in unique(): Must provide a graph object (pr | attach igraph(2.0+) 后 igraph::clusters 遮 | 从脚本中移除 library(igraph)（只用 igraph:: 前缀调用），避免 igraph |

@@ -116,6 +116,9 @@ Nature/Cell/Science级别出图模板: UMAP+DotPlot+Violin+Heatmap+Sankey
 | - | - | - | 2026-10-19 | plot_L2_umap.R | - | - |  |
 | human | example_tissue | exercise+aging | 2026-10-19 | ref_dotplot_parse.py | - | - |  |
 | human | example_tissue | exercise+aging | 2026-10-19 | dotplot_L2_markers_userstyle.R | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7h_heatmap_subtype_userorder.py | - | - |  |
+| - | - | - | 2026-11-18 | monocle3_v7h_heatmap_subtype_userorder.py | - | - |  |
+| - | - | - | 2026-11-28 | make_ortholog_schematic.py | - | - |  |
 ## Common Issues
 
 | Error | Cause | Solution |

@@ -52,6 +52,19 @@ trigger:
   单靠 L3 一段话作答 = 单一来源。
 - 出图/图表类图（UMAP / 箱线 / 热图）语义问题 → 先 L1，再按 `cns-visualization` 那一侧的口径看数据本身。
 
+## 确认用临时截图：成功识别后立即删除（2026-11-27）
+
+仅为确认 UI、出图或操作效果而由 Agent 自己截取/生成的图片，不作为交付物时，必须直接调用：
+
+```python
+vision_describe(image_path=<临时截图绝对路径>, question="确认目标效果是否达成", cleanup_after=True)
+```
+
+- `ok=true`：工具在返回前删除该临时图片，并返回 `confirmation_image_deleted=true`；不要再去 results/交付目录重复展示这张图。
+- 识别失败：图片保留，修正问题后重试；不要提前删掉导致无法复核。
+- 若返回 `confirmation_image_deleted=false`，查看 `cleanup_error` 并重试清理；不得把失败当成已清理。
+- 用户上传原图、正式图表/交付图、用户明确要求保留或需要发微信的截图，一律保持默认 `cleanup_after=False`。
+
 ## Verified Pipeline (2026-07, Windows + miniconda3)
 
 ### 1. Install

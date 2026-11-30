@@ -1,0 +1,30 @@
+{
+  "id": "batch-correction-design-and-validation",
+  "name": "批次校正：变量选择 · 方案多臂 · 定量验收",
+  "category": "scRNA",
+  "language": "R",
+  "description": "批次校正的方案设计与验收（跨流程通用）:批次变量怎么选（唯一值数 + 嵌套检查）、校正方法多臂对比（harmony 写回 / align_cds group / align_cds residual / 不校正基线）、插在官方流程的哪个位置、以及「校正是真有效还是把生物学一起洗掉」的定量验收。触发:'按 library 校正'、'批次变量用哪个'、'去批次'、'批次效应'、'校正后重聚类'、'官方",
+  "starting_prompt": "使用 批次校正：变量选择 · 方案多臂 · 定量验收 进行分析",
+  "source_dir": "skills/bioinformatics/batch-correction-design-and-validation",
+  "memomics_module": "",
+  "chains_from": [],
+  "chains_to": [],
+  "tags": [
+    "batch-correction",
+    "harmony",
+    "align_cds",
+    "monocle3",
+    "batch-key",
+    "trajectory",
+    "clustering-quality",
+    "02_基础分析"
+  ],
+  "aliases": [],
+  "trigger_level": "YEL",
+  "trigger_keywords": [
+    "batch",
+    "correction",
+    "validation"
+  ],
+  "when_to_use": "批次校正的方案设计与验收（跨流程通用）:批次变量怎么选（唯一值数 + 嵌套检查）、校正方法多臂对比（harmony 写回 / align_cds group / align_cds residual / 不校正基线）、插在官方流程的哪个位置、以及「校正是真有效还是把生物学一起洗掉」的定量验收。触发:'按 library 校正'、'批次变量用哪个'、'去批次'、'批次效应'、'校正后重聚类'、'官方"
+}

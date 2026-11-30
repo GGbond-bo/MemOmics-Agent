@@ -604,6 +604,9 @@ def _sudo_stdin_block_result(description: str) -> dict:
 # =========================================================================
 
 DANGEROUS_PATTERNS = [
+    # `uv venv .venv` removes and recreates an existing environment. This must
+    # enter the approval flow instead of silently destroying MemOmics' runtime.
+    (_CMDPOS + r'uv(?:\.exe)?\s+venv\b', "uv venv (can replace an existing virtual environment)"),
     (r'\brm\s+(-[^\s]*\s+)*/', "delete in root path"),
     (r'\brm\s+-[^\s]*r', "recursive delete"),
     (r'\brm\s+--recursive\b', "recursive delete (long flag)"),

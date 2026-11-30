@@ -1,0 +1,40 @@
+{
+  "id": "cell-svg-pptx",
+  "name": "Raster to Editable PPTX — Router",
+  "category": "general",
+  "language": "Python",
+  "description": "把 PNG/JPG/TIFF 图片或论文配图截图转成可编辑的 PowerPoint 原生图形：颜色分层提取真实轮廓生成可拖节点的自由形状，OCR 把文字以原生文本框放回。全本地运行，不需要付费路径识别服务或外部 token。",
+  "starting_prompt": "使用 Raster to Editable PPTX 把这图片转成可编辑的 PPT",
+  "source_dir": "skills/bioinformatics/cell-svg-pptx",
+  "memomics_module": "",
+  "chains_from": [],
+  "chains_to": [],
+  "tags": [],
+  "aliases": [],
+  "trigger_level": "YEL",
+  "trigger_keywords": [
+    "位图转",
+    "转矢量",
+    "矢量",
+    "图片转PPT",
+    "截图转PPT",
+    "可编辑",
+    "原生图形",
+    "矢量还原",
+    "科研图重建",
+    "插图重绘",
+    "配图重绘",
+    "文字可编辑",
+    "文字去掉",
+    "raster2pptx",
+    "illustration",
+    "图形矢量化"
+  ],
+  "when_to_use": "把图片、截图、论文配图、柱状图/流程图/示意图/热图转成可编辑的 PPT（形状能拖节点、文字能直接改），或先位图转矢量再落 PowerPoint/Illustrator；要的不是贴图而是原生图形。",
+  "origin": {
+    "repo": "https://github.com/yrui-cmd/Cell",
+    "upstream_skill": "cell_su7 / cell_su8",
+    "relation": "本地替代实现：保留其 OCR→去字→矢量化→活文字→PPTX 的形制，路径识别改为本地颜色分层轮廓，不依赖 xiaomiao-ai.com",
+    "installed_at": "2026-11-29"
+  }
+}

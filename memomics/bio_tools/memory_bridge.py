@@ -209,34 +209,145 @@ def store_project_context(species: str, tissue: str, direction: str, **kwargs) -
 
 # ─── 读取接口 ────────────────────────────────────────
 
+# ─── FTS5 安全查询（2026-11-22）─────────────────────
+# 现场：errors.log 累计 666 次 search_memory 失败（no such column: goal / E、
+# syntax error near "[" / "/" / ","），根因是查询串被原样塞进 FTS5 MATCH：
+#   goal: xxx  → FTS5 当成「按列 goal 搜索」→ no such column: goal
+#   E:\data\x  → 同上，被当成列名 E
+#   a[b] / x,y → MATCH 语法错误
+# 另外 unicode61 对中文只做整段匹配：肌肉 FTS 命中 0（LIKE 20）、衰老 13（LIKE 107），
+# 所以含中文的查询必须补一条 LIKE 子串兜底，否则「经验沉淀了但召回不到」。
+
+_FTS_SEP = re.compile(r"[^\w]+", re.UNICODE)
+_FTS_OPERATORS = frozenset({"and", "or", "not", "near"})
+_CJK_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]{2,}")
+
+
+def _fts5_match_expr(query: str, max_terms: int = 12) -> str:
+    """自由文本 → FTS5 安全表达式：按词切分、逐词双引号、OR 连接。
+
+    不整段加引号（会退化成一个短语，召回骤降），也不保留裸词（: / [ / , 会语法错误）。
+    """
+    terms, seen = [], set()
+    for token in _FTS_SEP.split(query or ""):
+        if not token:
+            continue
+        key = token.lower()
+        if key in _FTS_OPERATORS or key in seen:
+            continue
+        seen.add(key)
+        terms.append(token)
+        if len(terms) >= max_terms:
+            break
+    return " OR ".join('"' + t.replace('"', '""') + '"' for t in terms)
+
+
+def _cjk_runs(query: str, max_terms: int = 4) -> list:
+    """中文子串兜底用：取 ≥2 字的连续中文片段。"""
+    out, seen = [], set()
+    for run in _CJK_RUN.findall(query or ""):
+        if run in seen:
+            continue
+        seen.add(run)
+        out.append(run)
+        if len(out) >= max_terms:
+            break
+    return out
+
+
 def search_memory(query: str, category: str = "", limit: int = 5) -> list:
-    """FTS5 搜索记忆。返回 [{fact_id, content, category, trust_score, tags, retrieval_count}, ...]"""
+    """FTS5 搜索记忆。返回 [{fact_id, content, category, trust_score, tags, retrieval_count}, ...]
+
+    2026-11-22 修复：
+      1. 查询串不再直塞 MATCH —— 逐词加引号，冒号/斜杠/方括号/逗号不再触发语法错误；
+      2. 含中文时追加 LIKE 子串兜底 —— unicode61 拿不到中文子串，不补就会「静默漏召回」；
+      3. 去掉 .replace("'", "''")：参数绑定已经处理引号，替换反而污染 token。
+    """
     try:
         conn = _get_conn()
-        # Normalize query for FTS5
-        q = query.strip().replace("'", "''")
-        q = q.replace('-', ' ').replace('.', ' ')  # FTS5: dashes/dots break MATCH
-        if category:
-            sql = """
-                SELECT f.* FROM facts f
-                JOIN facts_fts ft ON f.fact_id = ft.rowid
-                WHERE facts_fts MATCH ? AND f.category = ?
-                ORDER BY f.trust_score DESC, f.retrieval_count DESC
-                LIMIT ?
-            """
-            rows = conn.execute(sql, (q, category, limit)).fetchall()
-        else:
-            sql = """
-                SELECT f.* FROM facts f
-                JOIN facts_fts ft ON f.fact_id = ft.rowid
-                WHERE facts_fts MATCH ?
-                ORDER BY f.trust_score DESC, f.retrieval_count DESC
-                LIMIT ?
-            """
-            rows = conn.execute(sql, (q, limit)).fetchall()
+        expr = _fts5_match_expr(query)
+        hits = {}  # fact_id -> sqlite3.Row（dict 保序，FTS 命中排在前面）
+
+        if expr:
+            try:
+                if category:
+                    sql = """
+                        SELECT f.* FROM facts f
+                        JOIN facts_fts ft ON f.fact_id = ft.rowid
+                        WHERE facts_fts MATCH ? AND f.category = ?
+                        ORDER BY f.trust_score DESC, f.retrieval_count DESC
+                        LIMIT ?
+                    """
+                    rows = conn.execute(sql, (expr, category, limit)).fetchall()
+                else:
+                    sql = """
+                        SELECT f.* FROM facts f
+                        JOIN facts_fts ft ON f.fact_id = ft.rowid
+                        WHERE facts_fts MATCH ?
+                        ORDER BY f.trust_score DESC, f.retrieval_count DESC
+                        LIMIT ?
+                    """
+                    rows = conn.execute(sql, (expr, limit)).fetchall()
+                for row in rows:
+                    hits[row["fact_id"]] = row
+            except Exception as e:
+                # FTS 索引缺失/损坏不应连累 LIKE 兜底
+                logger.warning(f"memory_bridge: FTS 查询失败，走 LIKE 兜底: {e}")
+
+        for run in _cjk_runs(query):
+            if len(hits) >= limit:
+                break
+            like = f"%{run}%"
+            try:
+                if category:
+                    sql = ("SELECT * FROM facts WHERE category = ? AND (content LIKE ? OR tags LIKE ?) "
+                           "ORDER BY trust_score DESC, retrieval_count DESC LIMIT ?")
+                    rows = conn.execute(sql, (category, like, like, limit)).fetchall()
+                else:
+                    sql = ("SELECT * FROM facts WHERE content LIKE ? OR tags LIKE ? "
+                           "ORDER BY trust_score DESC, retrieval_count DESC LIMIT ?")
+                    rows = conn.execute(sql, (like, like, limit)).fetchall()
+                for row in rows:
+                    hits.setdefault(row["fact_id"], row)
+            except Exception as e:
+                logger.warning(f"memory_bridge: LIKE 兜底失败（{run}）: {e}")
+
+        # FTS 零命中时补一次 LIKE：索引为空、索引未 rebuild、或查询词被分词器切碎都会
+        # 走到这里。成本是一次 LIKE 扫描（本库 2,816 行，毫秒级），换来「不静默返回空」。
+        if not hits:
+            for token in (query or "").split()[:2]:
+                token = token.strip()
+                if len(token) < 2:
+                    continue
+                like = f"%{token}%"
+                try:
+                    if category:
+                        rows = conn.execute(
+                            "SELECT * FROM facts WHERE category = ? AND "
+                            "(content LIKE ? OR tags LIKE ?) "
+                            "ORDER BY trust_score DESC, retrieval_count DESC LIMIT ?",
+                            (category, like, like, limit)).fetchall()
+                    else:
+                        rows = conn.execute(
+                            "SELECT * FROM facts WHERE content LIKE ? OR tags LIKE ? "
+                            "ORDER BY trust_score DESC, retrieval_count DESC LIMIT ?",
+                            (like, like, limit)).fetchall()
+                    for row in rows:
+                        hits.setdefault(row["fact_id"], row)
+                except Exception as e:
+                    logger.warning(f"memory_bridge: ASCII 兜底失败（{token}）: {e}")
+
+        if not hits:
+            return []
+
+        ordered = sorted(
+            hits.values(),
+            key=lambda r: ((r["trust_score"] or 0.0), (r["retrieval_count"] or 0)),
+            reverse=True,
+        )[:limit]
 
         results = []
-        for row in rows:
+        for row in ordered:
             results.append({
                 "fact_id": row["fact_id"],
                 "content": row["content"],
@@ -245,12 +356,17 @@ def search_memory(query: str, category: str = "", limit: int = 5) -> list:
                 "tags": row["tags"] or "",
                 "retrieval_count": row["retrieval_count"],
             })
-            # Update retrieval count
-            conn.execute(
-                "UPDATE facts SET retrieval_count=retrieval_count+1, updated_at=CURRENT_TIMESTAMP WHERE fact_id=?",
-                (row["fact_id"],)
-            )
-        conn.commit()
+        # 计数是记账，不是召回：写失败绝不能把已经找到的结果丢掉
+        try:
+            for row in ordered:
+                conn.execute(
+                    "UPDATE facts SET retrieval_count=retrieval_count+1, "
+                    "updated_at=CURRENT_TIMESTAMP WHERE fact_id=?",
+                    (row["fact_id"],)
+                )
+            conn.commit()
+        except Exception as e:
+            logger.debug(f"memory_bridge: retrieval_count 更新失败（不影响召回）: {e}")
         return results
     except Exception as e:
         logger.warning(f"memory_bridge: search_memory failed: {e}")

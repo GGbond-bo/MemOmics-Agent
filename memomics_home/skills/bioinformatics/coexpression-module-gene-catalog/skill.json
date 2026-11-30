@@ -1,0 +1,31 @@
+{
+  "id": "coexpression-module-gene-catalog",
+  "name": "共表达模块的基因名录：展示与解读",
+  "category": "bioinformatics",
+  "language": "['windows', 'linux', 'macos']",
+  "description": "「这些模块里到底有哪些基因」—— 共表达/基因模块的名录展示与解读纪律，适用于 monocle3 find_gene_modules hdWGCNA/WGCNA 模块、任意 gene↔module 映射表。含三件套展示图（模块基因地图 / 全模块代表基因整页表 关键模块 top10 条形卡）、模块内排序口径（Moran's I ≠ 重要性）、以及 GO 富集前必须剔除的技术轴模块判据。 触发:模块",
+  "starting_prompt": "使用 共表达模块的基因名录：展示与解读 进行分析",
+  "source_dir": "skills/bioinformatics/coexpression-module-gene-catalog",
+  "memomics_module": "",
+  "chains_from": [],
+  "chains_to": [],
+  "tags": [
+    "coexpression",
+    "module",
+    "gene-list",
+    "wgcna",
+    "hdwgcnac",
+    "monocle3",
+    "visualization",
+    "interpretation"
+  ],
+  "aliases": [],
+  "trigger_level": "YEL",
+  "trigger_keywords": [
+    "coexpression",
+    "module",
+    "gene",
+    "catalog"
+  ],
+  "when_to_use": "「这些模块里到底有哪些基因」—— 共表达/基因模块的名录展示与解读纪律，适用于 monocle3 find_gene_modules hdWGCNA/WGCNA 模块、任意 gene↔module 映射表。含三件套展示图（模块基因地图 / 全模块代表基因整页表 关键模块 top10 条形卡）、模块内排序口径（Moran's I ≠ 重要性）、以及 GO 富集前必须剔除的技术轴模块判据。 触发:模块"
+}

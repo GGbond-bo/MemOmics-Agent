@@ -1,0 +1,7 @@
+name: web-jina
+version: 1.0.0
+description: "Jina Reader web search + page extraction. Search needs JINA_API_KEY; extract also works anonymously at a limited rate."
+author: MemOmics
+kind: backend
+provides_web_providers:
+  - jina

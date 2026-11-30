@@ -2316,8 +2316,8 @@ DEFAULT_CONFIG = {
         #                     /memory reject <id>.
         # To disable memory entirely, use memory_enabled: false instead.
         "write_approval": False,
-        "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
-        "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
+        "memory_char_limit": 30000,   # MemOmics product default
+        "user_char_limit": 30000,     # MemOmics product default
         # External memory provider plugin (empty = built-in only).
         # Set to a provider name to activate: "openviking", "mem0",
         # "hindsight", "holographic", "retaindb", "byterover".
@@ -3987,6 +3987,30 @@ OPTIONAL_ENV_VARS = {
         "prompt": "Tavily API key",
         "url": "https://app.tavily.com/home",
         "tools": ["web_search", "web_extract"],
+        "password": True,
+        "category": "tool",
+    },
+    "JINA_API_KEY": {
+        "description": "Jina API key for web search; Reader extraction also works anonymously at a limited rate",
+        "prompt": "Jina API key (optional for extract, required for search)",
+        "url": "https://jina.ai/api-dashboard/",
+        "tools": ["web_search", "web_extract"],
+        "password": True,
+        "category": "tool",
+    },
+    "KEENABLE_API_KEY": {
+        "description": "Keenable API key for higher web search/fetch limits (public free tier works without it)",
+        "prompt": "Keenable API key (optional)",
+        "url": "https://keenable.ai",
+        "tools": ["web_search", "web_extract"],
+        "password": True,
+        "category": "tool",
+    },
+    "PATSNAP_API_KEY": {
+        "description": "Patsnap API key for patent and literature search over MCP",
+        "prompt": "Patsnap API key",
+        "url": "https://open.patsnap.com/marketplace/mcp-servers/patsnap-search",
+        "tools": ["web_search"],
         "password": True,
         "category": "tool",
     },
@@ -8336,6 +8360,9 @@ def show_config():
         ("PARALLEL_API_KEY", "Parallel"),
         ("FIRECRAWL_API_KEY", "Firecrawl"),
         ("TAVILY_API_KEY", "Tavily"),
+        ("JINA_API_KEY", "Jina"),
+        ("KEENABLE_API_KEY", "Keenable"),
+        ("PATSNAP_API_KEY", "Patsnap"),
         ("BROWSERBASE_API_KEY", "Browserbase"),
         ("BROWSER_USE_API_KEY", "Browser Use"),
         ("FAL_KEY", "FAL"),

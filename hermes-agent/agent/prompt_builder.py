@@ -178,6 +178,16 @@ MEMORY_GUIDANCE = (
     "Imperative phrasing gets re-read as a directive in later sessions and can "
     "cause repeated work or override the user's current request. Procedures and "
     "workflows belong in skills, not memory."
+    "\n"
+    "MemOmics memory layout: MEMORY.md holds only short cards (<=300 chars each) for the "
+    "few facts you must have in front of you every turn. Anything longer belongs in "
+    "memomics_home/knowledge/ — rules.md (constraints and conventions), facts.md "
+    "(paths, versions, parameters), playbooks.md (procedures), incidents.md (bugs and "
+    "their fixes) — read on demand with the file tools, never inlined into MEMORY.md. "
+    "Entries beginning with [L2→外置] or [L3→外置] are archive pointers: the parser "
+    "skips them, so re-adding one only burns the character budget without ever being "
+    "read. When MEMORY.md nears its limit, move long entries out to knowledge/ rather "
+    "than deleting them."
 )
 
 SESSION_SEARCH_GUIDANCE = (
@@ -193,6 +203,14 @@ SKILLS_GUIDANCE = (
     "When using a skill and finding it outdated, incomplete, or wrong, "
     "patch it immediately with skill_manage(action='patch') — don't wait to be asked. "
     "Skills that aren't maintained become liabilities."
+    "\n"
+    "A skill directory may also contain EVOLVED.md — machine-maintained experience "
+    "(missing-package preflights, verified pitfalls) extracted from real error logs. "
+    "skill_view appends it automatically. Read it as conditional advice (\"if this run "
+    "needs pheatmap, check it is installed first\"), never as a mandate to run every "
+    "check. Do not copy it into SKILL.md and do not hand-edit it: the extractor "
+    "rewrites it. Reusable personal scripts belong in that skill's scripts/ directory "
+    "so a later run can call them by path instead of retyping them."
 )
 
 KANBAN_GUIDANCE = (

@@ -112,6 +112,15 @@ $srcSkills = Join-Path $pkg 'memomics_home\skills'
 if (Test-Path $srcSkills) {
     $dstSkills = Join-Path $install 'memomics_home\skills'
     New-Item -ItemType Directory -Path $dstSkills -Force | Out-Null
+    # 2026-11-16：覆盖前先把用户技能库整份备份 —— 同名技能会被包内（脱敏）版本替换，
+    # 若用户改过同名技能，没有这层备份就找不回来了。
+    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+    if ((Test-Path $dstSkills) -and (Get-ChildItem $dstSkills -Recurse -File -ErrorAction SilentlyContinue)) {
+        $bakDir = Join-Path (Join-Path $install 'memomics_home\.backups') ("skills-" + $stamp)
+        New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
+        & robocopy $dstSkills $bakDir /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+        Write-Host ("  [backup] 旧技能库已备份到 memomics_home\.backups\skills-" + $stamp) -ForegroundColor DarkGray
+    }
     & robocopy $srcSkills $dstSkills /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
 }
 if (Test-Path (Join-Path $pkg 'memomics_home\SKILLS_INDEX.md')) {

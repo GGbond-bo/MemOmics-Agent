@@ -1,0 +1,7 @@
+name: web-patsnap
+version: 1.0.0
+description: "Patsnap patent search over Streamable HTTP MCP with apikey authentication and runtime tool discovery."
+author: MemOmics
+kind: backend
+provides_web_providers:
+  - patsnap

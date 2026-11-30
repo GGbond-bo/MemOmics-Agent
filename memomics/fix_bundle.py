@@ -16,17 +16,22 @@ from __future__ import annotations
 import os
 import re
 
-BUNDLE = "2026-10-10"  # 本次修复包级别（新增迁移时递增）
+BUNDLE = "2026-11-27"  # 本次修复包级别（新增迁移时递增）
 
-_CONFIG_MIGRATIONS = (
-    # (字段, 旧默认值, 新值)
-    ("memory_char_limit", "10000", "30000"),
-    ("user_char_limit", "10000", "30000"),
-)
+_MEMORY_PRODUCT_LIMIT = 30000
+_CONFIG_MIGRATIONS = {
+    # 只迁移已知的出厂旧默认值；5000/60000 等用户自定义值一律保留。
+    "memory_char_limit": {"10000", "2200"},
+    "user_char_limit": {"10000", "1375"},
+}
 
 
 def _migrate_config(memomics_home: str) -> str:
-    """config.yaml 记忆限额 10000→30000（仅当恰为旧默认值时迁移）。"""
+    """把已知旧默认限额迁到 30000，保留用户自定义值与原有换行。
+
+    覆盖两条历史来源：MemOmics 安装模板曾写 10000；Hermes 上游模板/默认
+    配置曾写 MEMORY=2200、USER=1375。只命中这些精确值，不碰其它数值。
+    """
     p = os.path.join(memomics_home, "config.yaml")
     if not os.path.isfile(p):
         return "config.yaml 不存在，跳过"
@@ -38,9 +43,9 @@ def _migrate_config(memomics_home: str) -> str:
     lines = txt.splitlines(keepends=True)
     out, changed = [], 0
     for line in lines:
-        m = re.match(r"^(\s*)(memory_char_limit|user_char_limit):\s*10000\s*(\r?\n)$", line)
-        if m:
-            out.append(f"{m.group(1)}{m.group(2)}: 30000{m.group(3)}")
+        m = re.match(r"^(\s*)(memory_char_limit|user_char_limit):[ \t]*(\d+)[ \t]*(\r?\n)?$", line)
+        if m and m.group(3) in _CONFIG_MIGRATIONS.get(m.group(2), set()):
+            out.append(f"{m.group(1)}{m.group(2)}: {_MEMORY_PRODUCT_LIMIT}{m.group(4) or ''}")
             changed += 1
         else:
             out.append(line)
@@ -91,6 +96,47 @@ def _missing_modules(requirements_txt: str):
     return miss
 
 
+def _dependency_env():
+    """隔离用户级包与外部 PYTHONPATH，并保留用户自定义镜像。"""
+    env = os.environ.copy()
+    env.pop("PYTHONPATH", None)
+    env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONUTF8"] = "1"
+    if not env.get("PIP_INDEX_URL"):
+        env["PIP_INDEX_URL"] = "https://pypi.tuna.tsinghua.edu.cn/simple"
+        env["PIP_TRUSTED_HOST"] = "pypi.tuna.tsinghua.edu.cn"
+    return env
+
+
+def _ensure_pip(env) -> tuple:
+    """uv venv 等创建的 pip-less 环境先经 ensurepip 自愈，并再次实测。"""
+    import subprocess
+    import sys
+
+    def run(module_args, timeout):
+        return subprocess.run(
+            [sys.executable, "-m", *module_args],
+            capture_output=True, text=True, encoding="utf-8", errors="replace",
+            timeout=timeout, env=env,
+        )
+
+    try:
+        probe = run(("pip", "--version"), 60)
+        if probe.returncode == 0:
+            return True, ""
+        print("[DepsSync] 当前解释器缺少 pip → ensurepip --upgrade", flush=True)
+        boot = run(("ensurepip", "--upgrade"), 180)
+        probe2 = run(("pip", "--version"), 60)
+        if probe2.returncode == 0:
+            print("[DepsSync] pip 已恢复", flush=True)
+            return True, ""
+        tail = ((boot.stdout or "")[-300:] + (boot.stderr or "")[-600:] +
+                (probe2.stdout or "")[-300:] + (probe2.stderr or "")[-600:])
+        return False, tail.strip()[-600:] or "ensurepip 后 pip 仍不可用"
+    except Exception as exc:
+        return False, f"{type(exc).__name__}: {exc}"
+
+
 def _deps_sync(memomics_home: str) -> str:
     """requirements.txt 变化或关键包缺失 → 用当前解释器补装（幂等，失败不阻塞）。"""
     import hashlib
@@ -125,11 +171,17 @@ def _deps_sync(memomics_home: str) -> str:
     if miss:
         why.append("缺包: " + ", ".join(miss))
     print("[DepsSync] %s → pip install -r requirements.txt（首次可能几分钟）" % "；".join(why), flush=True)
+    env = _dependency_env()
+    pip_ok, pip_error = _ensure_pip(env)
+    if not pip_ok:
+        print("[DepsSync] pip 自愈失败（下次启动重试）: %s" % pip_error[-300:], flush=True)
+        return "pip 自愈失败: %s" % pip_error[-120:]
     try:
         r = subprocess.run(
             [sys.executable, "-m", "pip", "install", "--no-user",
              "--disable-pip-version-check", "-q", "-r", req],
             capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=1800,
+            env=env,
         )
         ok = (r.returncode == 0)
         tail = (r.stdout or "")[-400:] + (r.stderr or "")[-800:]
@@ -200,7 +252,15 @@ def apply_fix_bundle(memomics_home: str, dry_run: bool = False) -> dict:
     except Exception:
         cur = ""
     if cur >= BUNDLE:
-        return {"ok": True, "up_to_date": True, "bundle": cur}
+        # 配置与依赖都可能在标记写入后被外部操作破坏（例如 uv venv 重建 .venv）。
+        # 因此即使 bundle 已是最新，也要做廉价的默认配置检查和真实关键包导入检查。
+        migrations = {"config": _migrate_config(memomics_home)}
+        try:
+            migrations["deps"] = _deps_sync(memomics_home)
+        except Exception as exc:
+            migrations["deps"] = f"跳过（{type(exc).__name__}: {exc}）"
+        return {"ok": True, "up_to_date": True, "bundle": cur,
+                "migrations": migrations}
     result = {"config": _migrate_config(memomics_home)}
     # 2026-10-10: 依赖自愈（老安装更新后功能要齐，必须把 requirements 补上）
     try:

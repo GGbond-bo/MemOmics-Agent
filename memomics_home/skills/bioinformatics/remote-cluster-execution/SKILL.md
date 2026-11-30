@@ -71,6 +71,39 @@ metadata:
   **`HOSTALIASES` 免 root 补解析实测无效**。→ 无 root/网络开通修不了；
   因此 `scheduler=none` + **setsid 是被迫的正确路径，不是降级**，且正好满足"htop 可见"的诉求。
 
+## 🔴 铁规 11.5：`pull` 落盘方向 + 后台投递写法（2026-11-18 一轮连踩四次）
+
+**A. `pull` 的 `local_path` 必须是"已经存在的目录"**
+不存在时 scp 会把远端文件**直接写成那个名字的文件**（无扩展名），两次 pull 互相覆盖 → 只剩最后一份，
+随后 `read_file` 报 `File not found`。
+→ 先建目录（`os.makedirs(..., exist_ok=True)`）再 pull；平台会拦删除，建新目录名比起改名更省事。
+
+**B. 通配符只命中一个，目录会多套一层**
+`remote_path = ".../figures/*.png"` 实测返回 `count=1`（只拿到一个文件）。
+要整批就**传目录**，但会在 `local_path` 下**再套一层同名目录**（`.../figures/figures/*.png`）。
+→ 拉完先 `search_files(target="files")` 确认真实层级再引用路径，不要凭回执里的 `local_paths` 猜。
+
+**C. 后台投递：`&` 必须包进子 shell**
+```bash
+# ❌ & 作用于整条 && 链：cd/export 也被后台化，后续 ls/tail 在原 cwd 执行 → 日志"空"、列错目录
+cd $DIR && export PATH=... && nohup Rscript x.R > x.log 2>&1 &
+
+# ✅ 只后台化 Rscript
+cd $DIR && export PATH=... && (nohup Rscript x.R > x.log 2>&1 &) && sleep 3 && tail -5 x.log
+```
+误判后果：看到"启动成功但没有日志"就以为作业没起来，实际在正常跑（浪费一轮轮询甚至重投）。
+
+**D. 接续前人作业：先读旧脚本拿路径，不要猜**
+实测坑：monocle2 的 `cds_ordered.rds` 在 `jupyter_zb/.../MuSC_monocle2/`，
+而 `Trajectory_monocle3/` 下放的是另一套 cds；Seurat 源对象又在 `Muscle_96_38/Umap/`。
+猜错 → `cannot open compressed file ... probable reason 'No such file or directory'`，白等一轮。
+→ 固定动作：`grep -n -E 'readRDS|saveRDS|OUT <-|SRC <-' 旧脚本.R` 抄输入/输出路径，再写新脚本。
+
+**E. 重型对象的中间产物先落盘**
+多根枚举/多次 `order_cells` 这类脚本，**在第一步算完就 `saveRDS`**，
+后面汇总/出图写成独立小脚本读该 RDS。本例主干跑 2.5 min 后崩在自写的汇总函数上，
+因为对象已存盘，第二版只花 1 min 接上；否则要把读 694 MB + 聚类 + 建图全部重跑。
+
 ## 🔴 铁规 12：集群体检（只读巡检）—— 固定四步 + 两处「账本不可信」
 
 用户问「还能连集群吗 / 看看集群的情况 / 集群怎么样」时，**不要凭记忆答、也不要在登录节点跑重活**，
@@ -957,3 +990,4 @@ if (requireNamespace("Seurat", quietly = TRUE)) {
 | human | example_tissue | aging+exercise | 2026-11-02 | large_cache list | - | - |  |
 | human | example_tissue | aging+exercise | 2026-11-02 | remote_cluster_nodes_check | - | - |  |
 | human | example_tissue | exercise | 2026-11-05 | probe_seurat_envs.sh | - | - |  |
+| human | example_tissue | aging | 2026-11-18 | remote_cluster_probe.ss | - | - |  |

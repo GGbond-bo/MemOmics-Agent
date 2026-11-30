@@ -23,6 +23,9 @@ from . import kernel_restart
 from . import debate_analysis
 from . import generate_report
 from . import skill_evolution
+from . import self_evolution
+from . import script_find_tool
+from . import self_evolve_tool
 from . import literature_search
 from . import query_geo
 from . import query_kegg
@@ -46,6 +49,7 @@ from . import cloud_connector
 # 真机事故：13-gsea 会话里模型自己推理出"工具列表里没有 ask_user"，导致铁律 28/35 的
 # 开工前意图确认流程整体失效（门禁还一直提示"开工前意图没确认"），agent 只能猜着做。
 from . import ask_user
+from . import weixin_session_investigate
 from . import evidence_table
 from . import prisma_flow
 # 2026-10-07：通道余额/套餐额度 + 本机用量台账（对标 DSH「使用统计」）。

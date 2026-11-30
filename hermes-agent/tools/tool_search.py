@@ -186,6 +186,45 @@ def is_deferrable_tool_name(name: str) -> bool:
         return False
 
 
+def reroute_deferred_calls(tool_calls: Iterable[Any], valid_names: Iterable[str]) -> int:
+    """把「直接按名调用延迟工具」改写成 ``tool_call(name=…, arguments=…)``。
+
+    2026-11-18：progressive disclosure 把插件工具换成三个桥之后，模型仍会凭
+    skills 文档里的名字直接调用（remote_cluster / skill_evolution…），旧行为是回
+    ``Unknown tool``，于是模型先 search 再 describe —— 每个工具白花 2–4 轮。
+    这里直接在原地改写，执行路径仍走 ``tool_call`` 桥（护栏/审批/截断照旧）。
+
+    返回改写条数。
+    """
+    import json as _json
+    valid = set(valid_names or ())
+    if TOOL_CALL_NAME not in valid:
+        return 0
+    n = 0
+    for tc in tool_calls or []:
+        fn = getattr(tc, "function", None)
+        name = getattr(fn, "name", "") if fn is not None else ""
+        if not name or name in valid or name in BRIDGE_TOOL_NAMES:
+            continue
+        try:
+            if not is_deferrable_tool_name(name):
+                continue
+        except Exception:
+            continue
+        raw_args = getattr(fn, "arguments", "") or "{}"
+        try:
+            args = _json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+        except Exception:
+            args = {}
+        if not isinstance(args, dict):
+            args = {}
+        fn.name = TOOL_CALL_NAME
+        fn.arguments = _json.dumps({"name": name, "arguments": args}, ensure_ascii=False)
+        logger.info("[tool_search] reroute deferred call: %s -> tool_call", name)
+        n += 1
+    return n
+
+
 def classify_tools(tool_defs: List[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
     """Split a tool-defs list into (visible, deferrable).
 
@@ -720,6 +759,7 @@ __all__ = [
     "AssemblyResult",
     "load_config",
     "is_deferrable_tool_name",
+    "reroute_deferred_calls",
     "classify_tools",
     "estimate_tokens_from_schemas",
     "should_activate",

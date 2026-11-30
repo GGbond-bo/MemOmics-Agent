@@ -69,9 +69,9 @@ def _call_model_vision(image_path, question, cfg):
     网关的 extra_headers）。任何失败抛异常——调用方负责回退本地管道。
     """
     Image = _load_pil()
-    img = Image.open(image_path)
-    img.load()
-    data = _resize_for_vision(img)
+    with Image.open(image_path) as img:
+        img.load()
+        data = _resize_for_vision(img)
     b64 = base64.b64encode(data).decode("ascii")
     try:
         from memomics.bio_tools.debate_analysis import _provider_extra_headers
@@ -223,7 +223,8 @@ def _get_ocr_engine():
 
 
 def _ocr_text(img):
-    """RapidOCR 文本提取（懒加载+缓存；失败返回空列表）。"""
+    """RapidOCR 文本提取（懒加载+缓存；临时 PNG 无论成败都立即清理）。"""
+    tmp = None
     try:
         engine = _get_ocr_engine()
         if engine is None:
@@ -233,7 +234,6 @@ def _ocr_text(img):
         os.close(fd)
         img.convert("RGB").save(tmp)
         result, _ = engine(tmp)
-        os.remove(tmp)
         out = []
         if result:
             for box, text, conf in result:
@@ -250,26 +250,34 @@ def _ocr_text(img):
     except Exception as e:
         logger.warning("OCR unavailable: %s", e)
         return []
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except FileNotFoundError:
+                pass
+            except OSError as e:
+                logger.warning("OCR temporary image cleanup failed: %s", e)
 
 
 def _local_describe(image_path):
-    """本地图像分析（不调用任何模型/API）。"""
+    """本地图像分析（不调用任何模型/API），返回前关闭图片句柄。"""
     Image = _load_pil()
-    img = Image.open(image_path)
-    img.load()
-    w, h = img.size
-    desc = {
-        "ok": True,
-        "mode": "local",
-        "file": os.path.basename(image_path),
-        "size": f"{w}x{h}",
-        "format": (img.format or "").upper(),
-        "colors": _dominant_colors(img),
-        "ocr": _ocr_text(img),
-        "chart": _detect_chart_elements(img),
-        "ascii": _ascii_art(img),
-    }
-    return desc
+    with Image.open(image_path) as img:
+        img.load()
+        w, h = img.size
+        desc = {
+            "ok": True,
+            "mode": "local",
+            "file": os.path.basename(image_path),
+            "size": f"{w}x{h}",
+            "format": (img.format or "").upper(),
+            "colors": _dominant_colors(img),
+            "ocr": _ocr_text(img),
+            "chart": _detect_chart_elements(img),
+            "ascii": _ascii_art(img),
+        }
+        return desc
 
 
 def _format_describe(desc):
@@ -301,12 +309,35 @@ def _format_describe(desc):
     return "\n".join(lines)
 
 
+def _successful_response(image_path, cleanup_after, payload):
+    """返回成功结果前清理确认用临时图；清理失败不掩盖已完成的识别结果。"""
+    cleanup_meta = {}
+    if cleanup_after:
+        try:
+            os.remove(image_path)
+            cleanup_meta["confirmation_image_deleted"] = True
+        except FileNotFoundError:
+            cleanup_meta["confirmation_image_deleted"] = False
+            cleanup_meta["cleanup_error"] = "确认图片已不存在"
+        except OSError as e:
+            cleanup_meta["confirmation_image_deleted"] = False
+            cleanup_meta["cleanup_error"] = f"确认图片清理失败: {e}"
+            logger.warning("confirmation image cleanup failed: %s", e)
+    if cleanup_meta:
+        # 放在长 describe_text 前面，避免工具结果截断后丢失清理状态。
+        payload = {**cleanup_meta, **payload}
+    return json.dumps(payload, ensure_ascii=False)
+
+
 def vision_describe(image_path: str = "", question: str = "描述这张图片的内容",
-                    max_tokens: int = 800, mode: str = "auto") -> str:
+                    max_tokens: int = 800, mode: str = "auto",
+                    cleanup_after: bool = False) -> str:
     """看图路由：模型有视觉 → 模型自己读；没有/失败 → 本地 OCR 管道。
 
     mode: "auto"（默认，按模型能力自动选路）| "model"（强制模型视觉，失败报错）
           | "local"（强制本地管道——门禁/核验要机器判据时用这个）。
+    cleanup_after: 仅用于 Agent 自己生成、仅作效果确认的临时截图。识别成功后立即
+          删除；识别失败保留供重试。默认 False，保护用户原图与正式交付图。
     """
     if not image_path:
         return json.dumps({"ok": False, "error": "image_path 必填（本地绝对路径）"}, ensure_ascii=False)
@@ -329,22 +360,22 @@ def vision_describe(image_path: str = "", question: str = "描述这张图片的
             answer = _call_model_vision(image_path, question, cfg)
             # 附精简本地事实（核验锚点：尺寸 + 主色）；全量机器判据走 mode="local"
             Image = _load_pil()
-            img = Image.open(image_path)
-            img.load()
-            w, h = img.size
-            colors = _dominant_colors(img)
+            with Image.open(image_path) as img:
+                img.load()
+                w, h = img.size
+                colors = _dominant_colors(img)
             _c = ", ".join(f"{x['color']} {x['percent']}%" for x in colors[:5]) if colors else "（取色失败）"
             text = (f"[模型视觉 · {cfg.get('model', '?')}]\n{answer}\n\n"
                     f"[本地事实] 尺寸 {w}x{h}；主色：{_c}\n"
                     "（需要 OCR 条数/颜色数/ASCII 图等机器判据时，用 mode=\"local\" 取全量本地管道）")
-            return json.dumps({
+            return _successful_response(image_path, cleanup_after, {
                 "ok": True,
                 "mode": "model",
                 "model": cfg.get("model", ""),
                 "describe_text": text,
                 "note": "以上正文是当前模型用自己的视觉能力读图的结果（可以据此声称看到了图片内容）；"
                         "本地事实仅供核验锚点。",
-            }, ensure_ascii=False)
+            })
         except Exception as e:
             model_err = f"{type(e).__name__}: {e}"
             logger.warning("模型视觉调用失败，回退本地管道: %s", model_err)
@@ -365,7 +396,7 @@ def vision_describe(image_path: str = "", question: str = "描述这张图片的
     }
     if model_err:
         out["model_fallback"] = f"模型视觉不可用（{model_err}），已回退本地管道"
-    return json.dumps(out, ensure_ascii=False)
+    return _successful_response(image_path, cleanup_after, out)
 
 
 SCHEMA = {
@@ -377,6 +408,8 @@ SCHEMA = {
         "示意图内容时必须调用，基于返回内容回答，禁止凭空描述图片内容。"
         "mode 参数平时省略即可（默认 auto 自动选路）；仅当门禁/核验必须要 OCR 条数等"
         "机器判据时才传 \"local\"；强制模型视觉传 \"model\"。image_path 为本地绝对路径。"
+        "Agent 自己生成且只用于确认效果的临时截图必须传 cleanup_after=true：识别成功后立即删除，"
+        "失败则保留重试；用户原图、交付图及需要留存/发送的截图禁止启用。"
     ),
     "parameters": {
         "type": "object",
@@ -386,6 +419,8 @@ SCHEMA = {
             "max_tokens": {"type": "integer", "default": 800, "description": "保留（接口兼容）"},
             "mode": {"type": "string", "default": "auto",
                      "description": "平时省略（=auto 自动选路）；local=强制本地管道（仅门禁/核验要机器判据时）；model=强制模型视觉"},
+            "cleanup_after": {"type": "boolean", "default": False,
+                              "description": "仅确认用临时截图设 true：识别成功后立即删除，失败保留；用户原图/交付图/需留存发送图保持 false"},
         },
         "required": ["image_path"],
     },
@@ -404,6 +439,7 @@ def _register():
                 args.get("question", "描述这张图片的内容"),
                 args.get("max_tokens", 800),
                 args.get("mode", "auto"),
+                args.get("cleanup_after", False),
             ),
             emoji="👁️",
             max_result_size_chars=12_000,

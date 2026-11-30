@@ -62,9 +62,60 @@ def _write(delegation_id: str, data: Dict[str, Any]) -> bool:
         return False
 
 
+def try_claim(delegation_id: str):
+    """跨进程非阻塞执行锁；返回句柄，已被其他进程持有时返回 None。"""
+    os.makedirs(root_dir(), exist_ok=True)
+    path = _path(delegation_id) + ".claim"
+    handle = open(path, "a+b")
+    try:
+        handle.seek(0)
+        handle.write(b"\0")
+        handle.flush()
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        return handle
+    except Exception:
+        handle.close()
+        return None
+
+
+def release_claim(handle) -> None:
+    """释放 try_claim 的 OS 锁；进程崩溃时由操作系统自动释放。"""
+    if handle is None:
+        return
+    try:
+        handle.seek(0)
+        if os.name == "nt":
+            import msvcrt
+
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    except Exception:
+        pass
+    try:
+        handle.close()
+    except Exception:
+        pass
+
+
 def save_child(delegation_id: str, *, goal: str = "", messages: Optional[List[Dict[str, Any]]] = None,
-               model: str = "", session_id: str = "", summary: str = "") -> bool:
-    """保存/更新一个子 agent 的会话记录（messages 会被整体覆盖）。"""
+               model: str = "", session_id: str = "", summary: str = "",
+               metadata: Optional[Dict[str, Any]] = None) -> bool:
+    """保存/更新一个子 agent 的会话记录（messages 会被整体覆盖）。
+
+    ``session_id`` 是父会话 ID；``metadata`` 只接受恢复所需的非敏感字段。
+    API Key、token、secret 等凭证永不写入邮箱，恢复时从当前父 Agent/配置重解析。
+    """
     if not delegation_id:
         return False
     with _LOCK:
@@ -81,6 +132,14 @@ def save_child(delegation_id: str, *, goal: str = "", messages: Optional[List[Di
             data["messages"] = list(messages)
         data.setdefault("created_at", time.time())
         data.setdefault("mailbox", [])
+        allowed = {
+            "context", "child_session_id", "parent_provider", "parent_base_url", "parent_api_mode",
+            "toolsets", "disabled_toolsets", "max_iterations", "role", "route",
+            "inherited_route", "status", "task_index", "resume_mode", "route_request",
+        }
+        for key, value in (metadata or {}).items():
+            if key in allowed:
+                data[key] = value
         return _write(delegation_id, data)
 
 
@@ -101,10 +160,42 @@ def queue_message(delegation_id: str, text: str) -> bool:
         box = data.get("mailbox")
         if not isinstance(box, list):
             box = []
+        if any(isinstance(item, dict) and item.get("state") == "pending" and str(item.get("text") or "") == text for item in box):
+            return True  # 网络重试/重复点击不会把同一 pending 指令执行两次。
         box.append({"text": text, "ts": time.time(), "state": "pending"})
         data["mailbox"] = box[-_MAX_MAILBOX:]
         data["updated_at"] = time.time()
         return _write(delegation_id, data)
+
+
+def pending_messages(delegation_id: str) -> List[str]:
+    """只读 pending 文本；成功续聊后才由 mark_delivered 确认。"""
+    with _LOCK:
+        data = _read(delegation_id)
+        return [
+            str(item.get("text") or "")
+            for item in (data.get("mailbox") or [])
+            if isinstance(item, dict) and item.get("state") == "pending" and item.get("text")
+        ]
+
+
+def mark_delivered(delegation_id: str, texts: List[str]) -> bool:
+    """将成功消费的 pending 消息标为 delivered；失败重试不会重复入队。"""
+    wanted = {str(text) for text in (texts or []) if str(text)}
+    if not wanted:
+        return True
+    with _LOCK:
+        data = _read(delegation_id)
+        changed = False
+        for item in data.get("mailbox") or []:
+            if isinstance(item, dict) and item.get("state") == "pending" and str(item.get("text") or "") in wanted:
+                item["state"] = "delivered"
+                item["delivered_at"] = time.time()
+                changed = True
+        if changed:
+            data["updated_at"] = time.time()
+            return _write(delegation_id, data)
+        return True
 
 
 def take_pending(delegation_id: str) -> List[str]:
@@ -145,7 +236,12 @@ def list_children(session_id: str = "", limit: int = 20) -> List[Dict[str, Any]]
         box = data.get("mailbox") or []
         out.append({
             "delegation_id": data.get("delegation_id") or n[:-5],
+            "subagent_id": data.get("delegation_id") or n[:-5],
             "goal": (data.get("goal") or "")[:120],
+            "model": data.get("model") or "",
+            "status": data.get("status") or "completed",
+            "child_session_id": data.get("child_session_id") or "",
+            "resume_mode": data.get("resume_mode") or "MANUAL_CONTINUE",
             "updated_at": data.get("updated_at", 0),
             "messages": len(data.get("messages") or []),
             "pending": sum(1 for m in box if isinstance(m, dict) and m.get("state") == "pending"),

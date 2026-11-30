@@ -161,6 +161,25 @@ def append_notes_to_multimodal_content(content: Any, notes: str) -> bool:
         return False
 
 
+def active_todo_turn_reminder(agent) -> str:
+    """Return this turn's live unfinished-todo reminder without mutating history.
+
+    The reminder is appended to the local ``active_system_prompt`` rather than
+    ``agent._cached_system_prompt`` or a chat message. It is therefore present
+    on every provider call for this turn, rebuilt from the latest TodoStore on
+    the next turn, and never accumulated as synthetic user/system messages.
+    """
+    try:
+        store = getattr(agent, "_todo_store", None)
+        formatter = getattr(store, "format_turn_reminder", None)
+        if not callable(formatter):
+            return ""
+        value = formatter()
+        return str(value).strip() if value else ""
+    except Exception:
+        return ""
+
+
 def reanchor_current_turn_user_idx(messages: List[Any], user_message: Any) -> int:
     """Locate this turn's user message after compaction rebuilt ``messages``.
 
@@ -764,6 +783,16 @@ def build_turn_context(
                 if plugin_user_context
                 else _gateway_notes
             )
+
+    # Live unfinished todos are a per-turn ephemeral system tail, not a
+    # compression-only snapshot. This keeps earlier work visible on ordinary
+    # turns too, without adding reminder messages to the durable transcript.
+    _todo_turn_reminder = active_todo_turn_reminder(agent)
+    if _todo_turn_reminder:
+        active_system_prompt = (
+            (active_system_prompt + "\n\n" + _todo_turn_reminder)
+            if active_system_prompt else _todo_turn_reminder
+        )
 
     # Per-turn file-mutation verifier state.
     agent._turn_failed_file_mutations = {}

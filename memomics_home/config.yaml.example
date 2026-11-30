@@ -12,8 +12,8 @@ memory:
   provider: holographic
   memory_enabled: true
   user_profile_enabled: true
-  memory_char_limit: 10000
-  user_char_limit: 10000
+  memory_char_limit: 30000
+  user_char_limit: 30000
   nudge_interval: 10
   flush_min_turns: 6
 plugins:

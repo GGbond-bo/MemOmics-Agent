@@ -409,6 +409,92 @@ logger = logging.getLogger("memomics")
 # === 启动预热：预构建 skills snapshot（避免首次分析请求冷扫描 355 个 SKILL.md） ===
 _SKILLS_WARMED = False
 
+# ── 自进化（沉淀 + 同步）──────────────────
+_EVO_STATE = {"running": False, "last": None}
+
+
+def _self_evolve_autostart() -> None:
+    """启动时在后台跑一次自进化（默认 6 小时一次）。
+
+    必须在线程里跑：distill 要读 5MB+ 日志，同步执行会堵事件循环。
+    """
+    import threading
+
+    def _run():
+        try:
+            import time as _t
+            _t.sleep(20)  # 避开启动峰值
+            from memomics import self_evolve as _se
+            if not _se.should_auto_run(MEMOMICS_HOME_DIR):
+                return
+            _EVO_STATE["running"] = True
+            _EVO_STATE["last"] = _se.run_all(MEMOMICS_HOME_DIR)
+            print("[evo] 自进化已跑完", flush=True)
+        except Exception as _e:  # noqa: BLE001
+            print("[evo] 自进化跑失败: %r" % (_e,), flush=True)
+        finally:
+            _EVO_STATE["running"] = False
+
+    threading.Thread(target=_run, name="self-evolve", daemon=True).start()
+
+
+@app.get("/api/self-evolve/status")
+async def self_evolve_status():
+    """自进化现状：沉淀了什么、放在哪、多少没被用上。"""
+    try:
+        from memomics import self_evolve as _se
+        return {"ok": True, "running": _EVO_STATE["running"],
+                "status": _se.status(MEMOMICS_HOME_DIR),
+                "report": _se.render_report(_se.status(MEMOMICS_HOME_DIR))}
+    except Exception as _e:  # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (_e.__class__.__name__, _e)}
+
+
+@app.post("/api/self-evolve/run")
+async def self_evolve_run(do_distill: bool = True):
+    """手动跑一次自进化（幂等、可重复）。"""
+    def _go():
+        from memomics import self_evolve as _se
+        return _se.run_all(MEMOMICS_HOME_DIR, do_distill=do_distill)
+    try:
+        _EVO_STATE["running"] = True
+        res = await asyncio.get_event_loop().run_in_executor(None, _go)
+        _EVO_STATE["last"] = res
+        return {"ok": True, "result": res}
+    except Exception as _e:  # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (_e.__class__.__name__, _e)}
+    finally:
+        _EVO_STATE["running"] = False
+
+
+def _schedule_evolution_sweep(session, before_count: int = 0) -> None:
+    """回合末后台扫描新增消息；候选沉淀失败绝不影响用户回复。"""
+    try:
+        sid = str(session.get("id") or "")
+        if not sid:
+            return
+        messages = list(session.get("messages") or [])
+        start = max(0, min(int(before_count or 0), len(messages)))
+        delta = messages[start:]
+        if not delta:
+            return
+        import threading
+
+        def _run():
+            try:
+                from memomics.self_evolve import sweep_session
+                result = sweep_session(delta, sid, MEMOMICS_HOME_DIR, source="turn_end")
+                if result.get("candidate_count"):
+                    logger.info("[evo] session %s captured %d candidates",
+                                sid[:12], result["candidate_count"])
+            except Exception as exc:
+                logger.info("[evo] turn-end sweep skipped: %r", exc)
+
+        threading.Thread(target=_run, name="evolution-sweep", daemon=True).start()
+    except Exception as exc:
+        logger.info("[evo] turn-end sweep schedule skipped: %r", exc)
+
+
 @app.on_event("startup")
 async def _start_runtime_maintenance():
     """启动时挂上「慢循环看门狗」与「SQLite 保养」（2026-10-13）。
@@ -437,6 +523,13 @@ async def _start_runtime_maintenance():
         _kb_boot_migrate()
     except Exception as _e:  # noqa: BLE001
         print("[KB] 启动自愈跳过: %r" % (_e,), flush=True)
+    # 2026-11-22（用户要求）：自进化自动跑。
+    # 闭环 = 日志 -> 证据链 -> 技能侧车重生成 -> 脚本目录；幂等且可重复跑。
+    # 默认 6 小时一次，不阻塞启动。
+    try:
+        _self_evolve_autostart()
+    except Exception as _e:  # noqa: BLE001
+        print("[evo] 自进化启动跳过: %r" % (_e,), flush=True)
 
 
 async def _slow_loop_heartbeat(_wd) -> None:
@@ -3094,6 +3187,10 @@ def _schedule_self_check(session, agent, loop, trigger="turn_end"):
       fallback   — 兜底重排：唤醒前先做便宜检查（外部工作在跑且无新进展 →
                     跳过 LLM 唤醒，只重排兜底——轮询文件系统而非轮询 LLM）
     """
+    # 跨日/超时后已换到新微信会话：旧会话不再自动唤醒，外部进程本身不受影响。
+    if session.get("_wx_retired"):
+        logger.info(f"[SelfCheck] session {session.get('id', '')[:12]}: 微信旧会话已退休 → 停止自动唤醒")
+        return
     # agent 允许暂时为 None：恢复 pending 待办时由 _trigger_agent_turn 按需重建。
     # 没有事件循环才真正失去调度能力。
     if not loop:
@@ -3399,7 +3496,8 @@ def _schedule_self_check(session, agent, loop, trigger="turn_end"):
             s = _sessions[sid]
             # 当前 timer 已开始执行；后续重排/状态事件可安全登记下一枚。
             s["_self_check_future"] = None
-            if s.get("running_agent") or s.get("running_task") or s.get("_user_turn_active"):
+            if (s.get("running_agent") or s.get("running_task")
+                    or s.get("_user_turn_active") or s.get("_stop_epoch")):
                 # 2026-08-16: 冻结分支已直接武装诊断回合 → 本唤醒不重排（防双发）
                 # 2026-08-20: 用户回合进行中(_user_turn_active)同等视为忙——避免自检
                 # 唤醒与用户回合在同一 agent 上并发交错流, 把工具参数流截断成空
@@ -3718,8 +3816,16 @@ async def _trigger_agent_turn(session, message):
     误杀且 executor 线程继续跑成孤儿。回合生命周期交给 stall watchdog
     （无工具在飞 5 分钟才中断）与工具自身超时（terminal 180s / kernel 1800s）兜底。
     """
+    # 自动回合没有跨会话调查授权；退休微信会话直接拒绝自动执行。
+    if session.get("_wx_retired"):
+        return
     # 惰性加载兜底：自检唤醒也会读/写 session['messages']
     _ensure_session_messages_loaded(session)
+    # 2026-11-18：用户按过停止后，自动唤醒/后台续跑不得再拉起回合
+    if session.get("_stop_epoch") and not session.get("_user_turn_active"):
+        logger.info("[SelfCheck] session %s: 用户已停止，拒绝自动回合",
+                    str(session.get("id") or "")[:12])
+        return
     agent = session.get("agent")
     if not agent:
         # 2026-08-14 P0: agent 为 None 时重建（会话恢复后 agent 可能被清理）
@@ -3768,9 +3874,17 @@ async def _trigger_agent_turn(session, message):
             except Exception:
                 pass
             _wake_msg = ("[系统唤醒] " + str(message or "")).strip()
-            return agent.run_conversation(_wake_msg, conversation_history=_whist or None, task_id=session["id"])
+            try:
+                return agent.run_conversation(_wake_msg, conversation_history=_whist or None, task_id=session["id"])
+            except TypeError as _te:
+                # 2026-11-18：用户中断后 agent 内部收尾可能拿到 None（result/messages），
+                # 这类异常不该冒成「自动续跑本轮失败」，记一行就够。
+                if getattr(agent, "_interrupt_requested", False) or session.get("_stop_epoch"):
+                    logger.info("[SelfCheck] 中断后收尾异常（已忽略）: %s", _te)
+                    return {"final_response": ""}
+                raise
         # 2026-08-16: 去 wait_for —— 让长工具自然跑完；网关挂起由 stall watchdog 中断
-        result = await loop.run_in_executor(None, _run)
+        result = await _WEIXIN_EXECUTION.run(session, lambda: loop.run_in_executor(None, _run))
         final = result.get("final_response", "") if isinstance(result, dict) else str(result)
         # 2026-08-31: 自检回合输出加 [系统唤醒] 前缀 → 前端按注入消息过滤，不再刷屏成“重复回答”；
         # 关键信息仍由 _build_memory_digest 以 system 尾注入（不会丢）。
@@ -3791,7 +3905,8 @@ async def _trigger_agent_turn(session, message):
         _session_emit(session, {"type": "timeout", "content": "自检超时(5分钟)", "session_id": session["id"]})
     except Exception as e:
         # 异常必须可见；finally 的重排会使用待办状态退避，不再静默高速重放。
-        logger.warning(f"[SelfCheck] Agent 回合执行失败: {type(e).__name__}: {e}")
+        logger.warning(f"[SelfCheck] Agent 回合执行失败: {type(e).__name__}: {e}",
+                       exc_info=True)
         _session_emit(session, {"type": "error", "code": "self_check_turn_failed",
                                 "content": f"自动续跑本轮失败：{type(e).__name__}。将按待办状态退避后重试。",
                                 "session_id": session.get("id", "")})
@@ -4272,6 +4387,53 @@ def _clear_session_running(sid, request_id: str = "", task=None):
                 s.pop("_running_request_id", None)
         _release_session_user_turn(s, request_id)
         _apply_deferred_model_update(s)
+
+
+def _track_agent(session, agent):
+    """登记本会话用过的 agent 实例（停止时要逐个打断，见 _interrupt_all_agents）。"""
+    if session is None or agent is None:
+        return
+    try:
+        refs = session.setdefault("_agent_refs", [])
+        if all(r is not agent for r in refs):
+            refs.append(agent)
+            del refs[:-4]
+    except Exception:
+        pass
+
+
+def _interrupt_all_agents(session, reason=""):
+    """对本会话所有 agent 实例发中断：后台线程不会因 task.cancel() 退出。"""
+    n = 0
+    refs = list((session or {}).get("_agent_refs") or [])
+    cur = (session or {}).get("running_agent")
+    if cur is not None:
+        refs.append(cur)
+    for a in refs:
+        try:
+            if hasattr(a, "interrupt"):
+                a.interrupt()
+                n += 1
+        except Exception:
+            pass
+    try:
+        logger.info("[cancel] interrupt fan-out -> %d agent(s) %s", n, reason)
+    except Exception:
+        pass
+    return n
+
+
+async def _interrupt_watchdog(session, seconds=120, every=2.0):
+    """停止后持续打断，直到后台线程真的结束（2026-11-18）。"""
+    deadline = time.time() + float(seconds)
+    while time.time() < deadline:
+        try:
+            if not _session_run_flags(session):
+                break
+            _interrupt_all_agents(session, "watchdog")
+        except Exception:
+            break
+        await asyncio.sleep(every)
 
 
 def _session_run_flags(s) -> bool:
@@ -4822,7 +4984,11 @@ def _provider_ids_for_base_url(base_url, provider_keys, index) -> list:
 def _is_local_model_config(cfg) -> bool:
     """Keyless mode is allowed only for explicitly-local or loopback providers."""
     cfg = cfg if isinstance(cfg, dict) else {}
-    return bool(cfg.get("local")) or _is_loopback_model_url(cfg.get("base_url"))
+    if cfg.get("local") or _is_loopback_model_url(cfg.get("base_url")):
+        return True
+    provider_id = str(cfg.get("provider_id") or cfg.get("provider") or "").strip()
+    row = (_provider_keys or {}).get(provider_id) if provider_id else None
+    return bool(isinstance(row, dict) and row.get("local")) or _is_local_model_route(cfg.get("base_url"))
 
 
 def _model_config_ready(cfg) -> bool:
@@ -7801,6 +7967,20 @@ def _scan_results_dir_for_session(sid, fallback_dir):
     return fallback_dir
 
 
+def _session_fork_lineage(row):
+    """从 SessionDB 行恢复分叉父会话与消息边界（兼容旧记录）。"""
+    parent = row.get("parent_session_id")
+    through = None
+    raw = row.get("model_config")
+    try:
+        cfg = json.loads(raw) if isinstance(raw, str) else (raw or {})
+        fork = cfg.get("_fork") or {}
+        through = fork.get("through_message_id")
+    except Exception:
+        pass
+    return parent, through
+
+
 def _restore_single_session(sid):
     """从 state.db 恢复单个会话到内存（用于 HTTP API 按需加载）"""
     db = _get_session_db()
@@ -7877,6 +8057,8 @@ def _restore_single_session(sid):
                 "_msg_count": _msg_count,
                 "_first_msg": _first_msg,
                 "_last_msg": "",
+                "parent_session_id": _session_fork_lineage(s)[0],
+                "forked_from_message_id": _session_fork_lineage(s)[1],
             }
             _sessions[sid] = session
             if _mc_locked:
@@ -7968,6 +8150,8 @@ def _restore_one_persisted_session(db, s):
         "_msg_count": _msg_count,
         "_first_msg": _first_msg,
         "_last_msg": "",
+        "parent_session_id": _session_fork_lineage(s)[0],
+        "forked_from_message_id": _session_fork_lineage(s)[1],
     }
     _sessions[sid] = session
     if _mc_locked:
@@ -8260,11 +8444,12 @@ _EXECUTION_POLICY = """
 问清目的 → 规划 → 执行 → 报错就解决，循环；用户打断才停，用户回答后继续。
 拿不准用户要什么时，回到第 5 条：问。
 
-### 7. 待办清单随需求走
-- 待办清单就是 task_plan：必须与当前任务严格对应，不相关的清单没有意义。
-- 用户新消息改变需求/方向时，先对清单做取舍再执行：过时的项标 cancelled，
-  或直接 todo（merge=false）按新需求重写一份；**不要带着旧清单继续跑**。
-- 交付后清单由系统自动清理，不用手动收尾；但中途改向要立刻对齐。
+### 7. 待办清单驱动执行（不是装饰）
+- 凡需要 2 个及以上真实动作、多个交付件或包含多个子请求的任务，**开工前必须调用 todo 拆分清单**；简单一步问答不建清单。清单就是 task_plan，必须与当前任务严格对应。
+- 按清单顺序执行，任何时候只能有一项 `in_progress`：开始某项先标 `in_progress`，实际工具执行并验证产物后**立刻把该项标 `completed`**，再把下一项标 `in_progress`；禁止最后一次性补勾全部事项。
+- 用户新消息改变需求/方向时，先对清单做取舍再执行：过时的项标 cancelled，或直接 todo（merge=false）按新需求重写；不要带着旧清单继续跑。
+- 每回合系统都会从实时 TodoStore 重新注入未完成清单。不得因上下文变长、压缩或聊到别的话题而遗忘；未完成项仍在时不得宣布“全部完成”。
+- 完成项会在界面逐项划掉；全部完成/取消后界面自动隐藏，后台仍保留完成记录用于核对，不需要手动清空。
 """
 
 _PLANNING_PROMPT = """
@@ -9892,12 +10077,27 @@ def _create_agent(model_config=None, session_id=None, session=None):
         agent.tool_complete_callback = cbs["tool_complete_callback"]
         if not agent.tool_progress_callback:
             agent.tool_progress_callback = cbs.get("tool_progress_callback")
+    # 微信会话工具级硬隔离：普通/自检/微信入口共用这一道，防止用通用工具绕过只读调查边界。
+    if session and is_weixin_session(session) and not getattr(agent, "_weixin_tool_guard_wrapped", False):
+        _base_tool_start = agent.tool_start_callback
+
+        def _weixin_guarded_tool_start(tool_call_id, tool_name, args):
+            _iso_block = weixin_tool_isolation_guard(session, tool_name, args, _sessions)
+            if _iso_block:
+                return _iso_block
+            if callable(_base_tool_start):
+                return _base_tool_start(tool_call_id, tool_name, args)
+            return None
+
+        agent.tool_start_callback = _weixin_guarded_tool_start
+        agent._weixin_tool_guard_wrapped = True
     # 注：不注入 CPU/内存 Job 限制（方案 A，2026-08-13）：
     # windows_job.py 的 Job Object 限制因 task_id 断链从未生效，且用户要求
     # “不管 CPU”——单细胞多核任务（plan(multisession)）需要整机算力自由。
     # 执行侧 TodoStore 从会话权威副本恢复；不能只靠已过滤 tool 消息的聊天历史。
     if session:
         _restore_agent_todos_from_session(session, agent)
+    _track_agent(session, agent)
     return agent
 
 @app.get("/api/sessions")
@@ -9930,6 +10130,7 @@ async def list_sessions():
         _meta = _metadata_by_sid.get(s["id"], {"project_id": None, "cluster_server_id": None})
         result.append({
             "id": s["id"], "title": s["title"], "created": s["created"],
+            "title_source": s.get("title_source", "auto"),
             "bg_running": s.get("bg_running", False),
             "is_running": _session_run_flags(s),
             "restored": s.get("restored", False),
@@ -9942,6 +10143,8 @@ async def list_sessions():
             # Additive metadata; legacy clients may ignore these keys.
             "project_id": _meta.get("project_id"),
             "cluster_server_id": _meta.get("cluster_server_id"),
+            "parent_session_id": s.get("parent_session_id"),
+            "forked_from_message_id": s.get("forked_from_message_id"),
         })
     return {"sessions": result}
 
@@ -10216,6 +10419,64 @@ async def new_session(request: Request, title: str = "新会话"):
         # use the exact known requested ownership instead.
         meta = {"project_id": requested_project, "cluster_server_id": None}
     return _new_session_payload(s, metadata=meta, reused=reused)
+
+
+@app.post("/api/sessions/{sid}/fork")
+async def fork_session(sid: str, request: Request):
+    """从父会话的已落盘消息前缀创建独立分叉，父任务继续运行。"""
+    try:
+        body = await request.json() if await request.body() else {}
+    except Exception:
+        body = {}
+    if not isinstance(body, dict):
+        return JSONResponse({"ok": False, "error": "request body must be an object"}, status_code=400)
+    parent = _sessions.get(sid) or _restore_single_session(sid)
+    if parent is None:
+        return JSONResponse({"ok": False, "error": "parent session not found"}, status_code=404)
+    parent_running = _session_run_flags(parent)
+    try:
+        from webui.session_fork import SessionForkError, create_session_fork
+
+        with _SESSION_CREATE_LOCK:
+            result = create_session_fork(
+                parent,
+                db=_get_session_db(),
+                results_root=RESULTS_DIR,
+                metadata_store=_session_metadata(),
+                pinned_get=_pinned_skills_get,
+                pinned_set=_pinned_skills_set,
+                kv_get=_kv_get,
+                kv_set=_kv_set,
+                title=body.get("title"),
+                through_message_id=body.get("through_message_id"),
+                idempotency_key=body.get("idempotency_key"),
+            )
+        if result.get("reused"):
+            child = _get_or_create_session(result["id"])
+        else:
+            child = result["session"]
+            _sessions[child["id"]] = child
+        child["title_source"] = _resolve_title_source(
+            child["id"], child.get("_lineage_root_id") or result["parent_id"]
+        )
+        meta = result.get("metadata") or {"project_id": None, "cluster_server_id": None}
+        payload = _new_session_payload(child, metadata=meta, reused=bool(result.get("reused")))
+        payload.update({
+            "ok": True,
+            "parent_session_id": result["parent_id"],
+            "through_message_id": result["through_message_id"],
+            "requested_through_message_id": result.get("requested_through_message_id", result["through_message_id"]),
+            "copied_messages": result["copied_messages"],
+            "parent_running": bool(parent_running),
+        })
+        if result.get("idempotency_warning"):
+            payload["idempotency_warning"] = result["idempotency_warning"]
+        return JSONResponse(payload, status_code=200 if result.get("reused") else 201)
+    except SessionForkError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=exc.status_code)
+    except Exception as exc:
+        logger.exception("[sessions] fork failed for %s", sid)
+        return JSONResponse({"ok": False, "error": f"fork failed: {exc}"}, status_code=500)
 
 
 @app.get("/api/projects")
@@ -10697,6 +10958,11 @@ def _resolve_title_source(sid, lineage_root_id=""):
     src = _load_title_source(sid)
     if src == "manual":
         return src
+    # Keep the explicit root marker for older/test SessionDB projections, then
+    # let the complete compression lineage check cover a manually renamed mid-tip.
+    if lineage_root_id and _load_title_source(lineage_root_id) == "manual":
+        _persist_title_source(sid, "manual")
+        return "manual"
     try:
         if _lineage_has_manual_title_source(sid):
             _persist_title_source(sid, "manual")  # 继承并落库，防后续自动覆盖
@@ -10721,7 +10987,8 @@ def _schedule_title_summary(sid):
                 s["title_source"] = "manual"
                 return  # 用户手动改过名 → 尊重用户，永不自动覆盖
             # 中间压缩 tip 也可能是用户手动改名的位置，不能只看 root。
-            if _lineage_has_manual_title_source(sid):
+            _root_tid = ((s.get("_lineage_root_id") or "").strip())
+            if (_root_tid and _load_title_source(_root_tid) == "manual") or _lineage_has_manual_title_source(sid):
                 s["title_source"] = "manual"
                 _persist_title_source(sid, "manual")
                 return
@@ -10752,7 +11019,8 @@ def _auto_summarize_title(sid):
             s = _sessions.get(sid)
             if not s or s.get("title_source") == "manual" or _load_title_source(sid) == "manual":
                 return
-            if _lineage_has_manual_title_source(sid):
+            _root_tid2 = ((s.get("_lineage_root_id") or "").strip())
+            if (_root_tid2 and _load_title_source(_root_tid2) == "manual") or _lineage_has_manual_title_source(sid):
                 s["title_source"] = "manual"
                 return
             msgs = [
@@ -11709,12 +11977,10 @@ async def _apply_final_answer_gate(session, result, tool_calls, user_text, agent
                         "source": "final_answer_nudge"})
                 except Exception:
                     pass
-                _retry_res = await asyncio.wait_for(
-                    loop.run_in_executor(
-                        None,
-                        lambda: agent.run_conversation(
-                            _nudge_text, task_id=session.get("id", ""))),
-                    timeout=420)
+                _retry_res = await _WEIXIN_EXECUTION.run(session, lambda: loop.run_in_executor(
+                    None,
+                    lambda: agent.run_conversation(
+                        _nudge_text, task_id=session.get("id", ""))))
                 _retry_final = (""
                                 if _retry_res is None else
                                 (_retry_res.get("final_response", "")
@@ -13452,6 +13718,23 @@ async def usage_overview(fresh: int = 0, days: int = 30):
     except Exception as exc:
         return JSONResponse({"error": f"用量查询失败: {exc}"}, status_code=500)
     return _mask_keys_deep(data)
+
+
+@app.get("/api/context/insights")
+async def context_insights_overview(range: str = "30d"):
+    """上下文洞察：全部会话在今天 / 近 7 天 / 近 30 天的 Token 消耗。
+
+    只读本机回合流水与 state.db，不请求厂商余额接口；精确流水与早期会话
+    估算由 usage_quota.context_insights 统一去重、归日并标注。
+    """
+    try:
+        from memomics import usage_quota
+        return await asyncio.to_thread(usage_quota.context_insights, range)
+    except ValueError as exc:
+        return JSONResponse({"error": str(exc)}, status_code=400)
+    except Exception as exc:
+        logger.exception("Context insights failed")
+        return JSONResponse({"error": f"上下文洞察查询失败: {exc}"}, status_code=500)
 
 
 @app.post("/api/imagej/upload")
@@ -15465,10 +15748,20 @@ def _is_keep_path(rel: str, allow_skills: bool = True, allow_version: bool = Tru
     if parts[0] in ("MemOmics", "MemOmics-Windows") and parts[-1] == "VERSION":
         return False
     top = parts[0]
+    # 2026-11-22（用户要求）：技能目录里的经验文件不能被更新覆盖。
+    # logs/ 是技能自己沉淀的报错与经验，EVOLVED.md 是脉本侧车；
+    # 这些既不进打包，也不该被覆盖（防包里误带）。
+    if top == "memomics_home" and len(parts) > 1 and parts[1] == "skills":
+        try:
+            from memomics.skill_state import is_protected_relpath as _is_protected
+            if _is_protected(rel):
+                return True
+        except Exception:
+            if "logs" in parts or parts[-1] in ("EVOLVED.md", "errors.jsonl",
+                                                "error_log.md", "env_profile.md"):
+                return True
+        return False
     if top in _KEEP_TOP_LEVEL:
-        # 例外 1: memomics_home/skills 技能库随版本更新
-        if top == "memomics_home" and len(parts) > 1 and parts[1] == "skills":
-            return False
         return True
     # 路径任何段命中保留目录 → 保留（覆盖 hermes-agent/node_modules、memomics/vendor 等）
     if any(seg in _KEEP_DIRS for seg in parts):
@@ -15620,6 +15913,12 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
     MemOmics-Windows/ 子目录），tops 传入该子目录名 → 直接覆盖其内容。
     """
     import shutil as _sh
+    # 2026-11-22：单独 exec 出来的场景也要能跑，所以在函数内 import
+    try:
+        from memomics.skill_state import merge_skill_json_file as _merge_sj
+    except Exception:
+        _merge_sj = None
+    merged_skills = []
     _UPDATE_TASK["stage"] = "apply"
     copied = 0
     skipped = 0
@@ -15672,6 +15971,18 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
                     pass
                 try:
                     os.makedirs(os.path.dirname(d), exist_ok=True)
+                    # 2026-11-22：skill.json 里装着学到的经验（success_count / proven_params /
+                    # errors 等），整个覆盖会把经验清零。改为字段级合并：
+                    # 产品字段用包里的，经验字段用本机已有的。
+                    if fn == "skill.json" and os.path.isfile(d) and _merge_sj is not None:
+                        try:
+                            _did, _kept = _merge_sj(s, d)
+                        except Exception:
+                            _did, _kept = False, []
+                        if _did:
+                            copied += 1
+                            merged_skills.append({"skill": rel, "kept": _kept})
+                            continue
                     _sh.copy2(s, d)
                     copied += 1
                 except Exception as _ce:
@@ -15683,7 +15994,8 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
         # 全军覆没 = 明显异常（例如把内容根当成了新目录），直接报错而不是"成功"
         raise RuntimeError("覆盖失败：%d 个文件全部无法写入（%s）"
                            % (failed, "; ".join(errors[:3])))
-    return {"copied": copied, "skipped": skipped, "failed": failed, "errors": errors}
+    return {"copied": copied, "skipped": skipped, "failed": failed, "errors": errors,
+            "skill_json_merged": merged_skills}
 
 
 @app.get("/api/update/check")
@@ -16532,7 +16844,7 @@ async def weixin_disconnect():
     return {"ok": True}
 
 
-async def _send_weixin_progress(message: str) -> bool:
+async def _send_weixin_progress(message: str, chat_id_override: str = None) -> bool:
     """向微信发送进度消息 — 使用 MemOmics 原生 WeixinAdapter.send()（带节流+熔断）"""
     if _weixin_adapter is None:
         return False
@@ -16540,7 +16852,7 @@ async def _send_weixin_progress(message: str) -> bool:
         _WEIXIN_SEND_GATE["dropped"] += 1
         return False
     try:
-        chat_id = _weixin_state.get("chat_id") or _weixin_last_user_id or _weixin_state["account_id"]
+        chat_id = chat_id_override or _weixin_state.get("chat_id") or _weixin_last_user_id or _weixin_state["account_id"]
         # Ensure @im.wechat suffix for user IDs
         if chat_id and "@" not in chat_id:
             chat_id = chat_id + "@im.wechat"
@@ -16564,7 +16876,7 @@ async def _send_weixin_progress(message: str) -> bool:
         return False
 
 
-async def _send_weixin_image(image_path: str, caption: str = "") -> bool:
+async def _send_weixin_image(image_path: str, caption: str = "", chat_id_override: str = None) -> bool:
     """向微信发送本地图片 — 使用 MemOmics 原生 WeixinAdapter.send_image_file()"""
     if _weixin_adapter is None:
         return False
@@ -16574,7 +16886,7 @@ async def _send_weixin_image(image_path: str, caption: str = "") -> bool:
     if not _gate_weixin_send(image_path, min_interval=5.0, dedup_window=60.0):
         return False
     try:
-        chat_id = _weixin_state.get("chat_id") or _weixin_last_user_id or _weixin_state["account_id"]
+        chat_id = chat_id_override or _weixin_state.get("chat_id") or _weixin_last_user_id or _weixin_state["account_id"]
         if chat_id and "@" not in chat_id:
             chat_id = chat_id + "@im.wechat"
         result = await _weixin_adapter.send_image_file(chat_id, image_path, caption=caption)
@@ -16591,7 +16903,7 @@ async def _send_weixin_image(image_path: str, caption: str = "") -> bool:
         return False
 
 
-async def _send_weixin_document(file_path: str, caption: str = "") -> bool:
+async def _send_weixin_document(file_path: str, caption: str = "", chat_id_override: str = None) -> bool:
     """向微信发送文件 — 使用 MemOmics 原生 WeixinAdapter.send_document()"""
     if _weixin_adapter is None:
         return False
@@ -16601,7 +16913,7 @@ async def _send_weixin_document(file_path: str, caption: str = "") -> bool:
     if not _gate_weixin_send(file_path, min_interval=5.0, dedup_window=60.0):
         return False
     try:
-        chat_id = _weixin_state.get("chat_id") or _weixin_last_user_id or _weixin_state["account_id"]
+        chat_id = chat_id_override or _weixin_state.get("chat_id") or _weixin_last_user_id or _weixin_state["account_id"]
         if chat_id and "@" not in chat_id:
             chat_id = chat_id + "@im.wechat"
         result = await _weixin_adapter.send_document(chat_id, file_path, caption=caption)
@@ -16650,34 +16962,34 @@ async def _send_weixin_important(message: str, chat_id_override: str = None, max
         return False
 
 
-def _weixin_push_image(image_path: str, caption: str = "", loop=None):
-    """线程安全地向微信推送图片"""
+def _weixin_push_image(image_path: str, caption: str = "", loop=None, chat_id_override=None):
+    """线程安全地向指定微信会话推送图片；不再默认借用最近发信人。"""
     if not _weixin_state.get("connected") or not _weixin_state.get("token"):
         return
     try:
         if loop is not None:
-            asyncio.run_coroutine_threadsafe(_send_weixin_image(image_path, caption), loop)
+            asyncio.run_coroutine_threadsafe(_send_weixin_image(image_path, caption, chat_id_override), loop)
         else:
             try:
                 l = asyncio.get_running_loop()
-                asyncio.run_coroutine_threadsafe(_send_weixin_image(image_path, caption), l)
+                asyncio.run_coroutine_threadsafe(_send_weixin_image(image_path, caption, chat_id_override), l)
             except RuntimeError:
                 pass
     except Exception:
         pass
 
 
-def _weixin_push_document(file_path: str, caption: str = "", loop=None):
-    """线程安全地向微信推送文件"""
+def _weixin_push_document(file_path: str, caption: str = "", loop=None, chat_id_override=None):
+    """线程安全地向指定微信会话推送文件；不再默认借用最近发信人。"""
     if not _weixin_state.get("connected") or not _weixin_state.get("token"):
         return
     try:
         if loop is not None:
-            asyncio.run_coroutine_threadsafe(_send_weixin_document(file_path, caption), loop)
+            asyncio.run_coroutine_threadsafe(_send_weixin_document(file_path, caption, chat_id_override), loop)
         else:
             try:
                 l = asyncio.get_running_loop()
-                asyncio.run_coroutine_threadsafe(_send_weixin_document(file_path, caption), l)
+                asyncio.run_coroutine_threadsafe(_send_weixin_document(file_path, caption, chat_id_override), l)
             except RuntimeError:
                 pass
     except Exception:
@@ -16721,6 +17033,64 @@ def _normalize_weixin_sender(sender_id: str) -> str:
     if sid and "@" not in sid:
         sid = sid + "@im.wechat"
     return sid
+
+
+def _day_of_session_created(session: dict) -> str:
+    value = str((session or {}).get("created") or "")
+    return value[:10] if len(value) >= 10 else ""
+
+
+def _prepare_weixin_media(session: dict, message_id: str, media_paths) -> list:
+    """把微信附件复制到本会话目录，避免共享缓存路径成为跨会话资源。"""
+    copied = []
+    if not media_paths:
+        return copied
+    _ensure_results_dir(session)
+    root = os.path.abspath(session.get("results_dir") or "")
+    target_dir = os.path.join(root, "uploads", "weixin")
+    try:
+        os.makedirs(target_dir, exist_ok=True)
+    except OSError:
+        return [str(p) for p in media_paths if os.path.isfile(str(p))]
+    safe_msg = re.sub(r"[^A-Za-z0-9_-]", "", str(message_id or ""))[:48] or uuid.uuid4().hex[:12]
+    for index, raw in enumerate(media_paths, 1):
+        source = os.path.abspath(str(raw or ""))
+        if not os.path.isfile(source):
+            continue
+        ext = re.sub(r"[^A-Za-z0-9.]", "", Path(source).suffix)[:12] or ".bin"
+        target = os.path.join(target_dir, f"{safe_msg}_{index:02d}{ext}")
+        try:
+            if os.path.normcase(source) != os.path.normcase(target):
+                shutil.copy2(source, target)
+            copied.append(target)
+        except OSError as exc:
+            logger.warning("[weixin] attachment copy failed; use read-only cache path: %s", exc)
+            copied.append(source)
+    return copied
+
+
+def _build_weixin_task_text(text: str, media_paths) -> str:
+    """微信文本/图片统一成当前独立会话可执行的任务输入。"""
+    base = str(text or "").strip()
+    paths = [str(p) for p in (media_paths or []) if p]
+    if not paths:
+        return base
+    lines = [base or "请理解这张微信图片/附件的内容，并在当前微信会话独立完成对应任务。"]
+    lines.append("\n[本会话微信附件——不属于任何其他会话]")
+    for path in paths:
+        lines.append(f"- {path}")
+    lines.append("图片先用 vision_describe，文档用 read_file；需要执行时在当前会话创建/更新待办并逐项完成。")
+    return "\n".join(lines)
+
+
+def _weixin_reply_still_owned(session: dict, sender_id: str) -> bool:
+    """发送前再次校验退休/归属，避免排队中的旧回合把结果发进新微信会话。"""
+    if not is_weixin_session(session) or session.get("_wx_retired"):
+        return False
+    sender = _normalize_weixin_sender(sender_id)
+    entry = _weixin_session_map.get(sender) or {}
+    return (str(entry.get("session_id") or "") == str(session.get("id") or "")
+            and _normalize_weixin_sender(session.get("wx_sender_id") or "") == sender)
 
 
 def _append_weixin_msg(wx_msg: dict):
@@ -17090,7 +17460,22 @@ def _wx_fail_backoff(err_text: str, now: float) -> None:
 _WEIXIN_WS_CLIENTS: set = set()  # 已订阅微信消息的 WebSocket 连接
 _weixin_agent_enabled = True     # Agent 自动回复开关
 _weixin_session_map: dict = {}    # {wx_user_id: {"session_id": ..., "last_ts": ...}}
-_WEIXIN_SESSION_TTL = 43200       # 12 小时无消息自动新建会话
+_WEIXIN_SESSION_TTL = 43200       # 12 小时无消息自动新建会话；同时受自然日边界约束
+from webui.weixin_runtime import (  # 2026-11-28：微信独立执行与显式调查授权
+    WeixinExecutionCoordinator, is_weixin_session, is_investigation_request,
+    weixin_tool_isolation_guard,
+)
+_WEIXIN_EXECUTION = WeixinExecutionCoordinator()
+
+_WEIXIN_SESSION_POLICY = """
+
+## 微信会话隔离与任务规则（强制）
+- 当前微信会话是独立项目：只能使用本会话消息、图片、待办和结果目录。新消息优先，不能把旧待办或其他会话任务当成本次消息执行。
+- 默认不得读取、注入或续跑其他会话。只有用户当前这条微信消息明确要求查看其他项目/会话时，才可调用 `weixin_session_investigate`，且仅限当日运行状态元数据。
+- 跨会话调查不等于接入上下文：不得读取其他会话消息、模型配置或密钥，不得控制、修改或续跑其他项目。
+- 用户直接从微信发来的图片/文件路径已复制到本会话目录；先用 vision_describe/read_file 理解，再在本会话独立完成用户任务。
+- 微信任务与其他会话的 Agent 回合由系统全局互斥；不得通过子任务/自动唤醒绕过。
+"""
 
 
 def _extract_text_from_weixin_msg(msg: dict) -> str:
@@ -17111,28 +17496,48 @@ def _extract_text_from_weixin_msg(msg: dict) -> str:
 
 
 def _get_or_create_weixin_session(sender_id: str, sender_name: str) -> dict:
-    """获取或创建微信用户关联的 MemOmics 会话（12h 超时自动新建）"""
+    """微信会话按 sender + 当日归属隔离；12h 超时或跨日均新建。"""
     global _weixin_session_map
     sender_id = _normalize_weixin_sender(sender_id)
     now = time.time()
+    today = datetime.now().strftime("%Y-%m-%d")
     entry = _weixin_session_map.get(sender_id)
 
     if entry:
         elapsed = now - entry.get("last_ts", 0)
-        sid = entry["session_id"]
-        if sid in _sessions and elapsed < _WEIXIN_SESSION_TTL:
-            _weixin_session_map[sender_id]["last_ts"] = now
-            _save_weixin_session_map()
-            return _sessions[sid]
+        sid = str(entry.get("session_id") or "")
+        candidate = _sessions.get(sid)
+        if candidate is not None:
+            candidate_day = str(candidate.get("wx_day") or _day_of_session_created(candidate))
+            entry_day = str(entry.get("day") or candidate_day)
+            owner = str(candidate.get("wx_sender_id") or "")
+            valid_owner = (not owner or _normalize_weixin_sender(owner) == sender_id)
+            valid_source = str(candidate.get("source") or "") in ("", "weixin")
+            if elapsed < _WEIXIN_SESSION_TTL and valid_owner and valid_source \
+                    and candidate_day == today and entry_day == today \
+                    and not candidate.get("_wx_retired"):
+                candidate["wx_sender_id"] = sender_id
+                candidate["source"] = "weixin"
+                candidate["wx_day"] = today
+                entry["last_ts"] = now
+                entry["day"] = today
+                _save_weixin_session_map()
+                return candidate
+        # 映射换到新会话后，旧会话不再自动续跑或向微信推送；已有外部进程不杀。
+        if candidate is not None:
+            candidate["_wx_retired"] = True
 
     date_str = datetime.now().strftime("%m-%d")
     title = f"📱 {date_str} {sender_name or sender_id[:12]}"
     session = _create_session(title)
-    _weixin_session_map[sender_id] = {"session_id": session["id"], "last_ts": now}
     session["wx_sender_id"] = sender_id
+    session["wx_day"] = today
     session["source"] = "weixin"
+    session["session_kind"] = "weixin"
+    session["_wx_retired"] = False
+    _weixin_session_map[sender_id] = {"session_id": session["id"], "last_ts": now, "day": today}
     _save_weixin_session_map()
-    print(f"[MemOmics] 微信新会话: {sender_name} → {session['id']}", flush=True)
+    print(f"[MemOmics] 微信新会话: {sender_name} → {session['id']} day={today}", flush=True)
     return session
 
 
@@ -17164,41 +17569,67 @@ def _rebuild_weixin_session_map():
             if row:
                 stored = _json.loads(row[0])
                 cleaned = {}
+                used_sids = set()
                 for uid, entry in stored.items():
-                    sid = entry.get("session_id", "")
-                    if sid in _sessions:
-                        cleaned[_normalize_weixin_sender(uid)] = entry
-                    else:
-                        print(f"[MemOmics] 微信映射清理: {uid} → {sid} 会话不存在", flush=True)
+                    sid = str(entry.get("session_id") or "")
+                    uid = _normalize_weixin_sender(uid)
+                    candidate = _sessions.get(sid)
+                    if candidate is None or sid in used_sids:
+                        print(f"[MemOmics] 微信映射清理: {uid} → {sid} 会话不存在或重复归属", flush=True)
+                        continue
+                    owner = str(candidate.get("wx_sender_id") or "")
+                    source = str(candidate.get("source") or "")
+                    if (owner and _normalize_weixin_sender(owner) != uid) or source not in ("", "weixin"):
+                        print(f"[MemOmics] 微信映射拒绝跨归属: {uid} → {sid}", flush=True)
+                        continue
+                    day = str(entry.get("day") or candidate.get("wx_day") or _day_of_session_created(candidate))
+                    entry["day"] = day
+                    cleaned[uid] = entry
+                    used_sids.add(sid)
                 _weixin_session_map = cleaned
-                # Mark weixin sessions with source tag
+                # Mark weixin sessions with source tag and immutable ownership metadata
                 for uid, entry in cleaned.items():
                     sid = entry.get("session_id", "")
                     if sid in _sessions:
                         _sessions[sid]["source"] = "weixin"
+                        _sessions[sid]["session_kind"] = "weixin"
                         _sessions[sid]["wx_sender_id"] = uid
+                        _sessions[sid]["wx_day"] = entry.get("day") or _day_of_session_created(_sessions[sid])
+                        # 重启后显式复位生命周期标记：恢复的会话不继承上个进程的退休/回合状态。
+                        _sessions[sid]["_wx_retired"] = False
+                        _sessions[sid]["_wx_active_turn"] = None
                 print(f"[MemOmics] 微信会话映射已恢复 ({len(cleaned)} 个)", flush=True)
     except Exception as e:
         print(f"[MemOmics] 恢复微信会话映射失败: {e}", flush=True)
         _weixin_session_map = {}
 
 
-async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: str, context_token: str = ""):
-    """用 MemOmics Agent 处理微信消息并自动回复（关联 MemOmics 会话，12h 超时自动新建）
-    
-    双通道展示：
-    - 中间交互框：完整思考/分析过程（等同手动输入）
-    - 右侧微信面板：简短阶段性汇报
-    - 不限时，支持长任务
-    - 离线继续跑（WebSocket断开不影响Agent执行）
+async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: str, context_token: str = "",
+                                      media_paths=None, message_id: str = ""):
+    """微信独立会话处理文本/图片任务；默认不读取或续跑其他会话。
+
+    双通道展示：中间交互框保留完整过程，微信侧回复最终结果。
+    支持长任务与离线运行；执行与其他会话通过全局协调器互斥。
     """
     global _weixin_msg_store, _WEIXIN_WS_CLIENTS
 
-    # 获取或创建关联的 MemOmics 会话
+    raw_text = str(text or "")
+    investigate_requested = is_investigation_request(raw_text)
+    # 获取或创建关联的 MemOmics 会话，并在执行前做强归属断言。
     session = _get_or_create_weixin_session(sender_id, sender_name)
     sid = session["id"]
+    today = datetime.now().strftime("%Y-%m-%d")
+    if (not is_weixin_session(session) or session.get("_wx_retired")
+            or _normalize_weixin_sender(session.get("wx_sender_id", "")) != _normalize_weixin_sender(sender_id)
+            or str(session.get("wx_day") or "") != today):
+        raise RuntimeError("微信会话归属校验失败，已阻止跨会话执行")
+    media_paths = _prepare_weixin_media(session, message_id, media_paths)
+    text = _build_weixin_task_text(raw_text, media_paths)
+    session["_wx_latest_message_id"] = str(message_id or "")
+    turn_token = uuid.uuid4().hex
+    session["_wx_active_turn"] = turn_token
 
-    # 把用户消息追加到会话
+    # 把用户消息追加到本会话
     session.setdefault("messages", []).append({"role": "user", "content": text, "time": datetime.now().strftime("%H:%M:%S"), "source": "weixin"})
     if len(session["messages"]) > 200:
         session["messages"] = session["messages"][-200:]
@@ -17208,7 +17639,7 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
     # 更新会话标题（首次消息）
     phone_icon = "\U0001f4f1"
     if session.get("title", "").startswith(phone_icon) and len(session["messages"]) <= 2:
-        short_text = text[:30].replace("\n", " ").strip()
+        short_text = (raw_text[:30] if raw_text.strip() else "图片/附件任务").replace("\n", " ").strip()
         _set_session_title_with_source(
             sid,
             f"{phone_icon} {datetime.now().strftime('%m-%d')} {sender_name}: {short_text}",
@@ -17258,8 +17689,21 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
         
         # 用 WebUI 同款的 _create_agent 工厂函数
         agent = _create_agent(session_id=sid, session=session)
+        session["agent"] = agent
+        agent.ephemeral_system_prompt = (getattr(agent, "ephemeral_system_prompt", "") or "") + _WEIXIN_SESSION_POLICY
+        def _wx_schedule_send(coro):
+            """工具线程只能向入口捕获的主 loop 投递，失败保留日志便于定位。"""
+            if not _weixin_reply_still_owned(session, sender_id):
+                coro.close()
+                return False
+            try:
+                asyncio.run_coroutine_threadsafe(coro, loop)
+                return True
+            except Exception as exc:
+                coro.close()
+                logger.warning("[weixin] progress/media scheduling failed: %s", exc)
+                return False
 
-        # === 注册完整回调：中间框显示全过程 ===
         def _wx_tool_progress_cb(event_type, **kwargs):
             msg_text = kwargs.get("message", kwargs.get("text", ""))
             tool_name = kwargs.get("tool", "")
@@ -17270,7 +17714,7 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
                     short_msg = "\u26a1 {}{}".format(f"{tool_name}: " if tool_name else "", msg_text[:80])
                     # 同步预检：熔断期/节流期直接丢弃，不再堆积 create_task（不预占时间槽）
                     if _gate_weixin_send(short_msg, min_interval=2.0, reserve=False):
-                        asyncio.get_event_loop().create_task(_send_weixin_progress(short_msg))
+                        _wx_schedule_send(_send_weixin_progress(short_msg, chat_id_override=sender_id))
                 except Exception:
                     pass
 
@@ -17284,7 +17728,7 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
 
         def _wx_tool_complete_cb(tool_name, result_str=""):
             _ev_wx = {"type": "tool_complete", "tool": tool_name, "result": result_str[:500], "ts": datetime.now().strftime("%H:%M:%S"), "session_id": sid}
-            if tool_name == "debate_analysis":  # 2026-09-18: 附完整辩论归档，前端渲染过程表格
+            if tool_name in ("debate_analysis", "evidence_ledger"):  # 2026-09-18: 附完整辩论归档，前端渲染过程表格
                 try:
                     _deb_wx = _load_latest_debate(sid)
                     if _deb_wx.get("ok"):
@@ -17309,12 +17753,12 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
                             if key not in getattr(_wx_tool_complete_cb, '_known', set()):
                                 _wx_tool_complete_cb._known = getattr(_wx_tool_complete_cb, '_known', set()) | {key}
                                 rel = str(p.relative_to(base)).replace(chr(92), "/")
-                                fig = {"name": p.name, "rel_path": rel, "url": f"/api/results/{sid}/figure?path={rel}", "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%H:%M:%S")}
+                                fig = {"name": p.name, "rel_path": rel, "url": _result_figure_url(sid, rel), "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%H:%M:%S")}
                                 _session_emit(session, {"type": "new_figure", "figure": fig, "ts": datetime.now().strftime("%H:%M:%S"), "session_id": sid})
                                 # 📱 微信路径：新图片直接发微信
                                 try:
                                     if _gate_weixin_send(str(p), min_interval=5.0, dedup_window=60.0, reserve=False):
-                                        asyncio.get_event_loop().create_task(_send_weixin_image(str(p), f"🖼️ {p.name}"))
+                                        _wx_schedule_send(_send_weixin_image(str(p), f"🖼️ {p.name}", chat_id_override=sender_id))
                                 except Exception:
                                     pass
             except Exception:
@@ -17323,7 +17767,7 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
                 try:
                     # 同步预检：熔断期/节流期直接丢弃（不预占时间槽）
                     if _gate_weixin_send("\u2705 {} 完成".format(tool_name), min_interval=3.0, reserve=False):
-                        asyncio.get_event_loop().create_task(_send_weixin_progress("\u2705 {} 完成".format(tool_name)))
+                        _wx_schedule_send(_send_weixin_progress("\u2705 {} 完成".format(tool_name), chat_id_override=sender_id))
                 except Exception:
                     pass
 
@@ -17371,8 +17815,14 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
         agent.reasoning_callback = _wx_reasoning_cb
 
         # 构建对话历史（最近 20 条）
+        # 当前这条用户消息已由上方的 append 写入 session["messages"]，而它同时作为
+        # run_conversation(text=...) 的新输入传入。若不剔除，模型会把同一条消息看到两次。
         history = []
-        for m in session.get("messages", [])[-20:]:
+        _hist_msgs = list(session.get("messages", []))
+        if (_hist_msgs and _hist_msgs[-1].get("role") == "user"
+                and str(_hist_msgs[-1].get("content", _hist_msgs[-1].get("text", ""))) == text):
+            _hist_msgs = _hist_msgs[:-1]
+        for m in _hist_msgs[-20:]:
             if m.get("role") in ("user", "assistant"):
                 history.append({"role": m["role"], "content": m.get("content", m.get("text", ""))})
                 # 2026-10-21：短回答自动锚定到上一条提问的具体项
@@ -17389,10 +17839,19 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
                 _set_debate_session_context(session)
             except Exception:
                 pass
-            result = agent.run_conversation(text, conversation_history=history if history else None, task_id=session["id"])
+            # 授权使用本回合 ContextVar + 请求日；排队/其他回合不能清除或共享它。
+            from memomics.bio_tools.weixin_session_investigate import (
+                set_investigation_permission, reset_investigation_permission,
+            )
+            _investigation_token = set_investigation_permission(investigate_requested, today)
+            try:
+                result = agent.run_conversation(text, conversation_history=history if history else None, task_id=session["id"])
+            finally:
+                reset_investigation_permission(_investigation_token)
             return result.get("final_response") or "" if isinstance(result, dict) else str(result)
 
-        result_text = await loop.run_in_executor(None, _do_run)
+        result_text = await _WEIXIN_EXECUTION.run(
+            session, lambda: loop.run_in_executor(None, _do_run))
 
         if result_text and result_text.strip():
             session["messages"].append({"role": "assistant", "content": result_text.strip(), "time": datetime.now().strftime("%H:%M:%S"), "source": "weixin-agent"})
@@ -17404,21 +17863,22 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
             _session_emit(session, {"type": "complete", "session_id": sid})
             _session_emit(session, {"type": "progress", "step": "complete", "status": "done", "detail": "回复已生成", "ts": datetime.now().strftime("%H:%M:%S"), "session_id": sid})
 
-            wx_msg = {"id": str(int(time.time() * 1000)), "sender_id": _weixin_state["account_id"], "sender_name": "Agent", "text": result_text.strip(), "context_token": "", "ts": int(time.time()), "direction": "out"}
-            _append_weixin_msg(wx_msg)
-            # 2026-08-14: 先推前端（回复即时可见），微信发送/熔断等待不再阻塞 UI
-            for ws_client in list(_WEIXIN_WS_CLIENTS):
-                try:
-                    await ws_client.send_text(json.dumps({"type": "weixin_message", "message": wx_msg}, ensure_ascii=False))
-                except Exception:
-                    pass
+            if _weixin_reply_still_owned(session, sender_id):
+                wx_msg = {"id": str(int(time.time() * 1000)), "sender_id": _weixin_state["account_id"], "sender_name": "Agent", "text": result_text.strip(), "context_token": "", "ts": int(time.time()), "direction": "out"}
+                _append_weixin_msg(wx_msg)
+                # 先推前端（回复即时可见），微信发送/熔断等待不再阻塞 UI
+                for ws_client in list(_WEIXIN_WS_CLIENTS):
+                    try:
+                        await ws_client.send_text(json.dumps({"type": "weixin_message", "message": wx_msg}, ensure_ascii=False))
+                    except Exception:
+                        pass
 
-            if _weixin_adapter:
-                try:
-                    send_result = await _send_weixin_important(result_text.strip(), chat_id_override=sender_id)
-                    print(f"[MemOmics] 微信Agent回复: success={send_result}", flush=True)
-                except Exception as e:
-                    print(f"[MemOmics] 微信Agent回复发送失败: {e}", flush=True)
+                if _weixin_adapter:
+                    try:
+                        send_result = await _send_weixin_important(result_text.strip(), chat_id_override=sender_id)
+                        print(f"[MemOmics] 微信Agent回复: success={send_result}", flush=True)
+                    except Exception as e:
+                        print(f"[MemOmics] 微信Agent回复发送失败: {e}", flush=True)
 
             # 注意：不再发送 type=chat 消息 — delta 已实时流式渲染全部文本
             # state.db 中已持久化，重连后通过消息历史加载
@@ -17429,24 +17889,27 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
         import traceback
         traceback.print_exc()
         _session_emit(session, {"type": "error", "session_id": sid, "message": str(e)})
-        if _weixin_adapter:
+        if _weixin_adapter and _weixin_reply_still_owned(session, sender_id):
             try:
                 await _send_weixin_important(f"处理出错: {str(e)[:200]}", chat_id_override=sender_id, max_wait=60.0)
             except Exception:
                 pass
 
     finally:
-        session["running_agent"] = None
-        session["running_task"] = None
-        session["ws_attached"] = False
-        session["ws_ref"] = None
-        session["loop_ref"] = None
-        session_update_msg = json.dumps({"type": "session_update", "session_id": sid, "is_running": False, "last_active": session["last_active"]}, ensure_ascii=False)
-        for ws_cli in list(_WEIXIN_WS_CLIENTS):
-            try:
-                await ws_cli.send_text(session_update_msg)
-            except Exception:
-                pass
+        # 只有当前回合自己能清运行状态；旧回合收尾不得把新排队回合误报为停止。
+        if session.get("_wx_active_turn") == turn_token:
+            session["_wx_active_turn"] = None
+            session["running_agent"] = None
+            session["running_task"] = None
+            session["ws_attached"] = False
+            session["ws_ref"] = None
+            session["loop_ref"] = None
+            session_update_msg = json.dumps({"type": "session_update", "session_id": sid, "is_running": False, "last_active": session["last_active"]}, ensure_ascii=False)
+            for ws_cli in list(_WEIXIN_WS_CLIENTS):
+                try:
+                    await ws_cli.send_text(session_update_msg)
+                except Exception:
+                    pass
 
 
 async def _weixin_poll_loop():
@@ -17606,15 +18069,24 @@ def _build_weixin_platform_config():
 async def _memomics_weixin_message_handler(event):
     """MemOmics 消息回调 — 存储、推送、自动回复"""
     global _weixin_msg_store, _WEIXIN_WS_CLIENTS
+    msg_id = str(getattr(event, "message_id", "") or int(time.time() * 1000))
+    sender_id = str(getattr(getattr(event, "source", None), "user_id", "") or "")
+    adapter = _weixin_adapter
+    adapter_claimed = False
+    if adapter is not None and hasattr(adapter, "_dedup"):
+        # 适配器已登记本层消息指纹时，处理器使用同一 claim，不再另建第二层 ID 去重。
+        if adapter._dedup.contains(msg_id):
+            adapter_claimed = True
+        elif adapter._dedup.is_duplicate(msg_id):
+            return None
+    elif not _weixin_mark_seen(msg_id):
+        return None
     try:
-        msg_id = event.message_id or str(int(time.time() * 1000))
         # 2026-08-14: 共享去重 — 轮询路径已处理过则跳过（防双会话/双回复）
-        if not _weixin_mark_seen(msg_id):
-            return
-        sender_id = event.source.user_id or ""
         _weixin_last_user_id = sender_id
         sender_name = event.source.user_name or sender_id
         text = event.text or ""
+        media_paths = [str(p) for p in (getattr(event, "media_urls", None) or []) if p]
         ctx_token = ""
         if event.raw_message and isinstance(event.raw_message, dict):
             ctx_token = event.raw_message.get("context_token", "")
@@ -17632,7 +18104,8 @@ async def _memomics_weixin_message_handler(event):
             "id": msg_id,
             "sender_id": sender_id,
             "sender_name": sender_name[:60] if sender_name else "",
-            "text": text,
+            "text": text or (f"[图片/附件 {len(media_paths)} 个]" if media_paths else ""),
+            "media_paths": media_paths,
             "context_token": ctx_token,
             "ts": ts,
             "direction": "in",
@@ -17660,7 +18133,8 @@ async def _memomics_weixin_message_handler(event):
             _session_emit(session, {
                 "type": "chat",
                 "session_id": session["id"],
-                "message": {"role": "user", "content": text, "source": "weixin"}
+                "message": {"role": "user", "content": text or f"[图片/附件 {len(media_paths)} 个]",
+                            "source": "weixin", "media_paths": media_paths}
             })
             # 2) 通过微信 WS 广播 session_update（让前端刷新会话列表）
             session_update = json.dumps({
@@ -17682,15 +18156,24 @@ async def _memomics_weixin_message_handler(event):
             session["last_active"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             # state.db 由 MemOmics 框架 _persist_session 自动写（双写修复：2026-08-13）
 
-        print(f"[MemOmics] 微信消息 from={sender_name}: {text[:80]}", flush=True)
+        print(f"[MemOmics] 微信消息 from={sender_name}: {(text or '[媒体消息]')[:80]} media={len(media_paths)}", flush=True)
 
-        if _weixin_agent_enabled and text.strip():
+        if _weixin_agent_enabled and (text.strip() or media_paths):
             asyncio.create_task(_process_weixin_agent_reply(
-                sender_id, sender_name, text, ctx_token
+                sender_id, sender_name, text, ctx_token,
+                media_paths=media_paths, message_id=msg_id
             ))
     except Exception:
-        import traceback
-        traceback.print_exc()
+        # 任务尚未创建/入队：释放两层 claim，让同一消息可重试；成功启动后由 Agent 生命周期接管。
+        if adapter is not None and hasattr(adapter, "_dedup"):
+            adapter._dedup.discard(msg_id)
+            text_for_dedup = str(getattr(event, "text", "") or "")
+            if text_for_dedup:
+                import hashlib as _hashlib
+                adapter._dedup.discard("content:%s:%s" % (sender_id, _hashlib.md5(text_for_dedup.encode()).hexdigest()))
+        _WEIXIN_SHARED_SEEN.discard(msg_id)
+        logger.exception("[weixin] inbound handling failed before task confirmation: %s", msg_id)
+        raise
     return None
 
 
@@ -19642,6 +20125,90 @@ async def mark_result_viewed(sid: str, req: ResultViewedRequest):
 
 class ResultDeleteRequest(BaseModel):
     paths: list = []            # 结果目录内的相对路径（也容忍绝对路径，但必须在结果目录内）
+    token: str = ""             # 2026-11-18：必须带 /delete/prepare 发的一次性令牌
+
+
+# 2026-11-18：结果删除的一次性令牌（prepare -> 用户确认 -> delete）。
+# 目的：agent 直接 curl 这个端点时必须先「拿到令牌」，而令牌只在界面上点击确认后才会被取用；
+# 令牌绑定路径集合、120 秒过期、用后作废。
+_RESULT_DELETE_TOKENS = {}
+
+
+def _result_delete_token_issue(sid: str, paths):
+    import hashlib as _hl
+    import time as _t
+    import uuid as _u
+    _key = _hl.sha256("\u0000".join(sorted(str(p) for p in paths)).encode("utf-8")).hexdigest()
+    tok = _u.uuid4().hex
+    now = _t.time()
+    _RESULT_DELETE_TOKENS[tok] = {"sid": sid, "key": _key, "exp": now + 120, "used": False}
+    # 顺手清过期（表很小，线性扫即可）
+    for k, v in list(_RESULT_DELETE_TOKENS.items()):
+        if v.get("exp", 0) < now - 300:
+            _RESULT_DELETE_TOKENS.pop(k, None)
+    return tok, now + 120
+
+
+def _result_delete_token_check(sid: str, paths, token: str):
+    import hashlib as _hl
+    import time as _t
+    rec = _RESULT_DELETE_TOKENS.get(str(token or ""))
+    if not rec:
+        return False, "缺少或无效的删除令牌：请先在界面上确认"
+    if rec.get("sid") != sid:
+        return False, "删除令牌不属于该会话"
+    if rec.get("used"):
+        return False, "删除令牌已使用"
+    if rec.get("exp", 0) < _t.time():
+        return False, "删除令牌已过期（120 秒）"
+    key = _hl.sha256("\u0000".join(sorted(str(p) for p in paths)).encode("utf-8")).hexdigest()
+    if key != rec.get("key"):
+        return False, "删除令牌与本次路径不一致"
+    return True, ""
+
+
+@app.post("/api/results/{sid}/delete/prepare")
+async def prepare_result_delete(sid: str, req: ResultDeleteRequest):
+    """删除前取一次性令牌：返回要删的条目摘要，供界面二次确认。"""
+    base = _find_best_results_dir(sid)
+    if not base and sid in _sessions:
+        base = _sessions[sid]["results_dir"]
+    if not base:
+        base = os.path.join(RESULTS_DIR, sid)
+    if not os.path.isdir(base):
+        return JSONResponse({"error": "No results directory for this session"}, status_code=404)
+    root = os.path.abspath(base)
+    paths = [str(x).strip() for x in (req.paths if isinstance(req.paths, list) else []) if str(x or "").strip()][:200]
+    if not paths:
+        return JSONResponse({"error": "paths is required"}, status_code=400)
+    files = dirs = total = 0
+    outside = []
+    for raw in paths:
+        full = os.path.abspath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+        if full == root or not full.startswith(root + os.sep):
+            outside.append(raw)
+            continue
+        if os.path.isdir(full) and not os.path.islink(full):
+            dirs += 1
+            for dp, _dn, fs in os.walk(full):
+                for f in fs:
+                    files += 1
+                    try:
+                        total += os.path.getsize(os.path.join(dp, f))
+                    except OSError:
+                        pass
+        elif os.path.lexists(full):
+            files += 1
+            try:
+                total += os.path.getsize(full)
+            except OSError:
+                pass
+    if outside:
+        return JSONResponse({"error": "路径越界，拒绝准备删除", "outside": outside[:20]}, status_code=403)
+    tok, exp = _result_delete_token_issue(sid, paths)
+    logger.info("[results.delete] prepare sid=%s files=%d dirs=%d bytes=%d", sid, files, dirs, total)
+    return {"ok": True, "token": tok, "expires_at": exp,
+            "summary": {"paths": len(paths), "files": files, "dirs": dirs, "bytes": total}}
 
 
 @app.post("/api/results/{sid}/delete")
@@ -19666,6 +20233,12 @@ async def delete_result_items(sid: str, req: ResultDeleteRequest):
     raw_paths = [str(x).strip() for x in raw_paths if str(x or "").strip()][:200]
     if not raw_paths:
         return JSONResponse({"error": "paths is required"}, status_code=400)
+    # 2026-11-18：没有一次性令牌就不删（拦住 agent 直接 curl 这个端点）
+    _tok_ok, _tok_err = _result_delete_token_check(sid, raw_paths, getattr(req, "token", ""))
+    if not _tok_ok:
+        logger.warning("[results.delete] 拒绝 sid=%s: %s", sid, _tok_err)
+        return JSONResponse({"error": _tok_err, "need_confirm": True}, status_code=428)
+    _RESULT_DELETE_TOKENS[str(req.token)]["used"] = True
     deleted, failed = [], []
     viewed = _viewed_load(root)
     viewed_changed = False
@@ -20906,6 +21479,18 @@ async def latest_debate(sid: str):
                         headers={"Cache-Control": "no-store, no-cache, must-revalidate"})
 
 
+def _result_figure_url(sid: str, rel_path: str) -> str:
+    """结果图片 URL：路径段和文件名分别编码，保留目录分隔符。
+
+    集群文件名常含空格、+、#、& 或非 ASCII 字符；未编码直接拼查询串会让
+    # 后部分变成 fragment、& 后部分变成另一个参数，缩略图与点击预览一起失效。
+    """
+    from urllib.parse import quote
+    sid_q = quote(str(sid or ""), safe="")
+    rel = str(rel_path or "").replace("\\", "/")
+    return f"/api/results/{sid_q}/figure?path={quote(rel, safe='/')}"
+
+
 @app.get("/api/results/{sid}/figures")
 async def list_figures(sid: str, sort: str = "time_desc"):  # 函数体零 await；另行包装见下
     return await asyncio.to_thread(_list_figures_sync, sid, sort)
@@ -20949,7 +21534,7 @@ def _list_figures_sync(sid: str, sort: str = "time_desc"):  # 2026-10-21：原 l
                     "name": p.name,
                     "rel_path": rel,
                     "category": category,
-                    "url": f"/api/results/{sid}/figure?path={rel}",
+                    "url": _result_figure_url(sid, rel),
                     "size": _st.st_size,
                     "mtime": datetime.fromtimestamp(_st.st_mtime).strftime("%Y-%m-%d %H:%M:%S"),
                     "mtime_epoch": _st.st_mtime,
@@ -22643,6 +23228,27 @@ async def get_memory():
     return result
 
 
+@app.get("/api/memory/insight")
+async def memory_insight(refresh: int = 0):
+    """记忆洞察：记忆文件体检 + 从错误日志提炼的证据链统计。
+
+    只读。refresh=1 时顺带重新提炼一次（写 memomics_home/experience/，不动记忆正文）。
+    设计见 docs/self-evolution.md：日志不是记忆，先分流成 issue/preflight/fix 三种形态。
+    """
+    try:
+        from memomics import memory_insight as _mi
+        _exp = _mi.experience_stats()
+        _distill = None
+        if refresh:
+            _distill = _mi.distill_logs()
+            _exp = _mi.experience_stats()
+        return {"ok": True, "usage": _memory_usage(),
+                "memory": _mi.memory_files_stats(),
+                "experience": _exp, "last_distill": _distill}
+    except Exception as _e:
+        return {"ok": False, "error": str(_e)}
+
+
 @app.post("/api/memory/write")
 async def write_memory(payload: dict, request: Request):
     """写入外置记忆 — P1-10(2026-08-13): token 鉴权 + 限额检查"""
@@ -22748,8 +23354,13 @@ def _weixin_push_progress(session, tool_name, result_str, loop=None):
     """
     if not _weixin_state.get("connected") or not _weixin_state.get("token"):
         return
+    if not is_weixin_session(session) or session.get("_wx_retired"):
+        return  # 非微信会话/已退休微信会话的任务不得推送到微信
+    wx_sender = _normalize_weixin_sender(session.get("wx_sender_id") or "")
+    if not wx_sender:
+        return
     KEY_TOOLS = {"scan_data", "execute_r", "execute_python", "terminal",
-                  "rail_review", "debate_analysis", "skill_evolution", "generate_report"}
+                 "rail_review", "debate_analysis", "skill_evolution", "generate_report"}
     if tool_name not in KEY_TOOLS:
         return
     try:
@@ -22757,11 +23368,11 @@ def _weixin_push_progress(session, tool_name, result_str, loop=None):
         ts = datetime.now().strftime("%H:%M:%S")
         msg = "🔬 MemOmics: {} 完成 ({})".format(step_name or tool_name, ts)
         if loop is not None:
-            asyncio.run_coroutine_threadsafe(_send_weixin_progress(msg), loop)
+            asyncio.run_coroutine_threadsafe(_send_weixin_progress(msg, chat_id_override=wx_sender), loop)
         else:
             try:
                 l = asyncio.get_running_loop()
-                asyncio.run_coroutine_threadsafe(_send_weixin_progress(msg), l)
+                asyncio.run_coroutine_threadsafe(_send_weixin_progress(msg, chat_id_override=wx_sender), l)
             except RuntimeError:
                 pass
         # 📎 generate_report 完成后，自动发送 HTML 报告到微信
@@ -22773,12 +23384,12 @@ def _weixin_push_progress(session, tool_name, result_str, loop=None):
                         if p.stat().st_mtime > time.time() - 120:  # 2分钟内的新报告
                             if loop is not None:
                                 asyncio.run_coroutine_threadsafe(
-                                    _send_weixin_document(str(p), f"📄 {p.name}"), loop)
+                                    _send_weixin_document(str(p), f"📄 {p.name}", chat_id_override=wx_sender), loop)
                             else:
                                 try:
                                     l = asyncio.get_running_loop()
                                     asyncio.run_coroutine_threadsafe(
-                                        _send_weixin_document(str(p), f"📄 {p.name}"), l)
+                                        _send_weixin_document(str(p), f"📄 {p.name}", chat_id_override=wx_sender), l)
                                 except RuntimeError:
                                     pass
                             break  # 只发最新的一个
@@ -23017,6 +23628,8 @@ async def ws_endpoint(ws: WebSocket):
 
             elif msg_type == "chat":
                 user_text = msg.get("message", msg.get("content", "")).strip()
+                # 2026-11-18：新用户消息 = 重新授权自动回合
+                session.pop("_stop_epoch", None)
                 image_urls = msg.get("images", []) or []
                 # 允许仅图片无文字；空回合不进入聊天状态机。
                 if not user_text and not image_urls:
@@ -23159,6 +23772,7 @@ async def ws_endpoint(ws: WebSocket):
                 _ensure_session_messages_loaded(session)
 
                 # 记录用户消息到 session + state.db
+                _evo_message_count_before = len(session.get("messages") or [])
                 session["messages"].append({"role": "user", "content": user_text, "time": datetime.now().strftime("%H:%M:%S")})
                 session["last_active"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
                 # The turn was atomically claimed before its receipt/history
@@ -23603,8 +24217,9 @@ async def ws_endpoint(ws: WebSocket):
                             else:
                                 _dedup[_key] = {"ts": _now_d, "n": 1, "tid": tool_id}
                         # 强制保护：禁止自杀命令 + 禁止删除数据
-                        if tool_name in ("terminal", "execute_code", "execute_python") and isinstance(args, dict):
-                            _cmd = str(args.get("command", args.get("code", "")))
+                        if tool_name in ("terminal", "execute_code", "execute_python", "remote_cluster", "run_command") \
+                                and isinstance(args, dict):
+                            _cmd = str(args.get("command", args.get("code", "")) or args.get("cmd", ""))
                             if _cmd:
                                 if _is_suicide_command(_cmd):
                                     logger.warning(f"[MemOmics] 拦截自杀命令: {_cmd[:100]}")
@@ -23717,7 +24332,7 @@ async def ws_endpoint(ws: WebSocket):
                                     new_figs.append({
                                         "name": p.name,
                                         "rel_path": str(p.relative_to(base)).replace("\\", "/"),
-                                        "url": f"/api/results/{_s['id']}/figure?path={str(p.relative_to(base)).replace(chr(92), '/')}",
+                                        "url": _result_figure_url(_s["id"], str(p.relative_to(base))),
                                         "mtime": datetime.fromtimestamp(p.stat().st_mtime).strftime("%H:%M:%S"),
                                     })
                     except Exception:
@@ -23739,7 +24354,7 @@ async def ws_endpoint(ws: WebSocket):
                         _ev_complete = {"type": "tool_complete", "tool": tool_name, "result": result_str[:500], "ts": datetime.now().strftime("%H:%M:%S"), "session_id": _s["id"]}
                         # 2026-09-18: 辩论完成 → 事件里带上完整辩论归档，前端据此渲染「辩论过程」表格
                         # （tool_complete 的 result 只有 500 字，装不下 7 位编辑的完整论点）
-                        if tool_name == "debate_analysis":
+                        if tool_name in ("debate_analysis", "evidence_ledger"):
                             try:
                                 _deb = _load_latest_debate(_s["id"])
                                 if _deb.get("ok"):
@@ -24020,7 +24635,9 @@ async def ws_endpoint(ws: WebSocket):
                                 _session_emit(_s, {"type": "new_figure", "figure": fig, "ts": datetime.now().strftime("%H:%M:%S"), "session_id": _s["id"]})
                                 # 📱 新图片自动推送微信
                                 img_path = os.path.join(_s.get("results_dir", ""), fig["rel_path"])
-                                _weixin_push_image(img_path, f"🖼️ {fig['name']}", loop=_main_loop)
+                                if is_weixin_session(_s) and not _s.get("_wx_retired"):
+                                    _weixin_push_image(img_path, f"🖼️ {fig['name']}", loop=_main_loop,
+                                                       chat_id_override=_s.get("wx_sender_id"))
                         # 🔧 系统级自动日志：每个关键工具调用都写入 log/ 目录
                         # 先确保 results_dir 物理目录存在（纯聊天不创建，首次分析自动创建）
                         _ensure_results_dir(_s)
@@ -24843,10 +25460,17 @@ async def ws_endpoint(ws: WebSocket):
                         if _intent == "research_plan":
                             try:
                                 result = await asyncio.wait_for(
-                                    _turn_loop.run_in_executor(None, _do_run),
+                                    _WEIXIN_EXECUTION.run(_session, lambda: _turn_loop.run_in_executor(None, _do_run)),
                                     timeout=480
                                 )
                             except asyncio.TimeoutError:
+                                for _interrupt_fn in (getattr(_agent, "interrupt", None), getattr(_agent, "request_interrupt", None)):
+                                    if callable(_interrupt_fn):
+                                        try:
+                                            _interrupt_fn()
+                                            break
+                                        except Exception:
+                                            pass
                                 result = _agent.checkpoint.read_partial() if hasattr(_agent, "checkpoint") else ""
                                 if not result:
                                     result = "研究方案生成超时。CNS 级方案涉及大量文献调研，请回复 **继续** 让我完成。"
@@ -24854,7 +25478,7 @@ async def ws_endpoint(ws: WebSocket):
                         else:
                             # 2026-08-27 用户要求：去除 15 分钟绝对超时保护（长任务会被误杀）。
                             # 不再设置 turn 级绝对上限；服务端仍保留 5 分钟无输出 stall watchdog 兜底。
-                            result = await _turn_loop.run_in_executor(None, _do_run)
+                            result = await _WEIXIN_EXECUTION.run(_session, lambda: _turn_loop.run_in_executor(None, _do_run))
 
                         # ── 2026-08-31 L0 结论注册表：本轮结论/修复/失败/决策自动沉淀 + L3 归档索引 ──
                         try:
@@ -25135,6 +25759,9 @@ async def ws_endpoint(ws: WebSocket):
                                     % (len(_sync_info.get("missing") or []), len(_sync_info.get("json_generated") or [])))
                         except Exception as _e_sync:
                             logger.info(f"[MemOmics] skill index sync skipped: {_e_sync}")
+                        # 2026-11-22：只扫描本轮新增消息；有界、脱敏、幂等，只生成候选。
+                        _schedule_evolution_sweep(
+                            _session, locals().get("_evo_message_count_before", 0))
                         # LoopX 执行层：用户回合交付记录（cadence 数据源）
                         try:
                             from memomics.loopx_bridge import LoopXBridge
@@ -25329,6 +25956,13 @@ async def ws_endpoint(ws: WebSocket):
             elif msg_type == "cancel":
                 # 强制停止当前运行的 agent
                 session["bg_running"] = False
+                # 2026-11-18：停止后不许再自动拉回合；只有新的用户消息清除它
+                session["_stop_epoch"] = time.time()
+                _interrupt_all_agents(session, "cancel")
+                try:
+                    asyncio.ensure_future(_interrupt_watchdog(session))
+                except Exception:
+                    pass
                 try:
                     _task_supervisor.cancel(session["id"])
                 except Exception:

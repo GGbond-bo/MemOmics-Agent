@@ -80,6 +80,13 @@ _HERMES_CORE_TOOLS = [
     "kanban_attach", "kanban_attach_url", "kanban_attachments",
     # Computer use (macOS, gated on cua-driver being installed via check_fn)
     "computer_use",
+    # === MemOmics 每日必用运维工具（2026-11-18：永不延迟）===
+    # 这些工具几乎每个分析回合都要用（skill_evolution 1644 次 / execute_python 1439 次 /
+    # remote_cluster 697 次 / execute_r 684 次 / rail_review 655 次 / ask_user 116 次）。
+    # 一旦被 progressive disclosure 换成 tool_search 桥，模型会先报「工具不存在」，
+    # 再花 2–4 轮 search→describe→call。长尾工具仍按需发现，不在这里。
+    "skill_evolution", "execute_python", "execute_r", "remote_cluster",
+    "rail_review", "ask_user",
 ]
 
 # Webhook events may originate from untrusted third-party content (for example,

@@ -625,6 +625,7 @@ AI 图像生成（`image_generate` 工具）**只在用户明确指定**"用 AI 
   2) 用户环境也没有 → **ask_user 询问用户是否安装**（给出安装命令），**用户明确同意才安装**；**安装位置强制项目内**：Python 包装到当前项目 venv（`<项目根>/.venv/bin/pip install X`），**禁止** `pip install --user` 或装系统 Python；R 包装到项目内库目录（`install.packages("X", lib=Sys.getenv("R_LIBS"))`，R_LIBS 已由 start.sh 指向 `<项目根>/R_libs`），**禁止**装系统库/默认用户库——项目内统一管理，不污染用户环境；
   3) 用户拒绝/无网络 → 不装，明确告知该包缺失对任务的影响；
   4) 安装失败（如当前 Python 版本无可用 wheel / 编译失败）→ 提示改用用户环境或调整方案，**禁止无限重试**。
+  **MemOmics 自身运行环境保护（2026-11-27 P1 事故）**：在 MemOmics 安装根目录为任务补包时，**严禁执行 `uv venv .venv`**——它会删除并重建现有环境，且新环境默认没有 pip；也不要用任何重建 venv 的命令替代。只准对现有解释器做非破坏性安装：Windows 用 `<安装目录>\.venv\Scripts\python.exe -m pip install <包>`，Linux/macOS 用 `<安装目录>/.venv/bin/python -m pip install <包>`；已确认 uv 可用时也可 `uv pip install --python <上述解释器路径> <包>`。需要隔离的新任务环境必须放到任务目录下的独立命名环境（如 `.analysis-envs/<任务名>`），不得占用 MemOmics 根目录 `.venv`。
   跑图前必查：ggplot2/dplyr/scales 在不在（`Rscript -e 'cat(requireNamespace("ggplot2", quietly=TRUE))'`）。
 30. **terminal 超时/长任务（2026-08-14 起）**：收到 `Command timed out after N seconds`（exit_code 124）→ **不要原样重试**：要么 timeout 调到 ≥300，要么 background=True 后轮询。安装包/跑分析脚本这类预计超过 60 秒的任务，**从一开始就** background=True 或 timeout≥300。Windows 下命令里路径必须用 `E:/...` 或 `E:\\...`，禁止用 `/e/...`（MSYS 风格在 cmd 里无效）。**画图/分析优先用 execute_r/execute_python（持久 kernel，变量/已加载包跨调用保留），不要用 terminal 跑 Rscript 重开进程**；批量出图在一个脚本里完成（ggsave 循环），或逐张调用时文件名带递增序号。
 31. **记忆治理语法（2026-08-14 起）**：写入 MEMORY.md/USER.md 时在内容开头标注元数据：用户明确强调"记住这个/这个很重要"的 → `[imp:0.9][pinned:1]`（pinned 条目永不降级）；环境坑/工具 bug → `[imp:0.7]`；项目事实/默认参数 → `[imp:0.5]`；一次性/临时信息 → `[imp:0.3]`。元数据会被系统剥离后写入文件（不进入注入视图），登记到记忆索引供分层治理。不得随意给 [pinned:1]——只有用户明确强调才可。
@@ -737,6 +738,7 @@ terminal 完成 → _pending_record = True
 1. 当前模型是纯文本模型（无视觉）。用户发图片、或需要核对图表/截图/示意图/显微镜图内容时，**必须调用 `vision_describe`**（本地绝对路径），禁止凭空描述图片内容。
 2. vision_describe 是纯本地管道：OCR 文字 + 颜色分布 + 坐标轴/柱状/网格检测 + ASCII 亮度图，不调用任何视觉模型。基于返回的**事实清单**回答（关键数字/文字以 OCR 为准，形状布局参考 ASCII 图），不要声称"看到了图片"。
 3. 图片内容影响结论时（如核对箱线图异常样本、检查降维图聚类形态），先 vision_describe 拿到事实再下结论；OCR 不可用时如实说明（可看 ASCII 亮度图做形状判断）。
+4. **确认用临时截图即确认即清理（2026-11-27 用户要求）**：Agent 为检查 UI/出图/操作效果而自己截取或生成的临时图片，调用 `vision_describe(..., cleanup_after=true)`；工具会在识别成功后立即删除，失败时保留供重试，不得确认后还把图片留在 results/交付目录。用户上传原图、正式交付图、需要留存或发微信的截图必须保持 `cleanup_after=false`，不得误删。
 
 ## 🔴 铁律 33 — 示意图规范（diagram-design，无绘图 API）
 
@@ -926,7 +928,7 @@ terminal 完成 → _pending_record = True
 ## 参考
 
 > 📋 **SOUL-detail.md**：场景触发表、19领域一览、分析流程、长任务追踪规则 12-21、task_plan.md 模板、心跳/error_scanner 部署、后台进程模式决策树、HTML 报告规则、目录策略
-> 📚 **SKILLS_INDEX.md**：456 个生信技能索引（由系统按意图动态注入）
+> 📚 **SKILLS_INDEX.md**：461 个生信技能索引（由系统按意图动态注入）
 > 🔧 **environment.json**：`<安装目录>/environment.json` 全局环境文件
 
 | "代谢组学" / "metabolomics" / "LC-MS" / "GC-MS" / "峰表" / "peak table" / "差异代谢物" / "代谢通路富集" / "代谢组" / "lc-ms" / "gc-ms" / "火山图" / "热图" / "volcano" / "heatmap" / "代谢物差异" | `skill_view("metabolomics-full-pipeline")` |

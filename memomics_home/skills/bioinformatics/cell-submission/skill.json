@@ -1,0 +1,48 @@
+{
+    "id":  "cell-submission",
+    "name":  "SCI Submission Package — Router",
+    "category":  "general",
+    "language":  "Python",
+    "description":  "SCI 投稿包整理：正文定稿后按目标期刊做格式适配、参考文献编排、图表与补充材料整理、Cover Letter、Title Page、作者声明、报告清单与投稿系统字段，以及转投格式转换。不代写论文、不重做研究、不编造缺失材料、不代为正式投稿。",
+    "starting_prompt":  "使用 SCI Submission Package — Router 处理当前材料",
+    "source_dir":  "skills/bioinformatics/cell-submission",
+    "memomics_module":  "",
+    "chains_from":  [
+
+                    ],
+    "chains_to":  [
+
+                  ],
+    "tags":  [
+
+             ],
+    "aliases":  [
+
+                ],
+    "trigger_level":  "YEL",
+    "trigger_keywords":  [
+                             "投稿包",
+                             "首次投稿",
+                             "投稿材料",
+                             "投稿清单",
+                             "整理投稿",
+                             "Cover Letter",
+                             "title page",
+                             "标题页",
+                             "作者贡献声明",
+                             "利益冲突声明",
+                             "数据可用性声明",
+                             "期刊格式适配",
+                             "参考文献格式",
+                             "转投",
+                             "格式转换",
+                             "投稿系统字段"
+                         ],
+    "when_to_use":  "正文已定稿，要把论文整理成目标期刊的投稿包（格式/参考文献/图表/补充材料/Cover Letter/Title Page/声明/系统字段），或准备转投；含内置预检脚本 scan/check/fingerprint",
+    "origin":  {
+                   "repo":  "https://github.com/yrui-cmd/Cell",
+                   "upstream_skill":  "cell-submission",
+                   "installed_at":  "2026-11-29",
+                   "modifications":  "frontmatter 改为 MemOmics 口径；去掉 agents/openai.yaml；正文保持原样并加适配说明"
+               }
+}

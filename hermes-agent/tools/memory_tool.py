@@ -138,11 +138,14 @@ class MemoryStore:
     # turn to budget exhaustion and suppress the user's reply (issue #42405).
     _MAX_CONSOLIDATION_FAILURES_PER_TURN = 3
 
-    def __init__(self, memory_char_limit: int = 2200, user_char_limit: int = 1375):
+    def __init__(self, memory_char_limit: int = 30000, user_char_limit: int = 30000,
+                 max_entry_chars: int = 300):
         self.memory_entries: List[str] = []
         self.user_entries: List[str] = []
         self.memory_char_limit = memory_char_limit
         self.user_char_limit = user_char_limit
+        # 2026-11-22: 单条卡片上限（0 = 关闭闸门）。超过就该写 knowledge/，不是塞进记忆。
+        self.max_entry_chars = max_entry_chars
         # Frozen snapshot for system prompt -- set once at load_from_disk()
         self._system_prompt_snapshot: Dict[str, str] = {"memory": "", "user": ""}
         # Per-turn counter of failed at-capacity consolidation attempts; reset
@@ -373,6 +376,72 @@ class MemoryStore:
             return 0
         return len(ENTRY_DELIMITER.join(entries))
 
+    # 记忆分流的目标文件（docs/self-evolution.md）
+    _KNOWLEDGE_TARGETS = (
+        ("rules.md", "constraints, conventions, 'never do X' rules"),
+        ("facts.md", "paths, versions, dataset identities, parameters"),
+        ("playbooks.md", "procedures and how-to steps"),
+        ("incidents.md", "bugs and their fixes, with dates"),
+    )
+
+    def _card_overflow(self, content: str, replacing: Optional[str] = None) -> Optional[Dict[str, Any]]:
+        """超长条目拒收。replacing=被替换的旧条目时，允许压缩（变短即放行）。"""
+        limit = int(getattr(self, "max_entry_chars", 0) or 0)
+        if limit <= 0:
+            return None
+        n = len(content)
+        if n <= limit:
+            return None
+        if replacing is not None and n < len(replacing):
+            return None  # 压缩历史长条目：本来就是在清理
+        # 先替调用方把全文落盘：后台评审 fork 的白名单只有 memory+skills，
+        # 它没有文件写入工具，光"提示它去写"等于让经验丢失或让它空转重试。
+        filed, file_err = None, ""
+        try:
+            from memomics.knowledge_store import file_long_entry, pointer_card
+            filed = file_long_entry(content)
+            if not filed.get("ok"):
+                file_err = filed.get("error", "unknown")
+                filed = None
+        except Exception as e:  # MemOmics 模块不可用（上游独立运行时）→ 退化为纯提示
+            file_err = f"{type(e).__name__}: {e}"
+
+        targets = "\n".join(f"  · memomics_home/knowledge/{fn} — {desc}"
+                            for fn, desc in self._KNOWLEDGE_TARGETS)
+        if filed:
+            card = pointer_card(content, filed, limit=limit)
+            msg = (
+                f"This entry is {n} chars, over the {limit}-char card limit for memory. "
+                f"The full text was ALREADY saved for you to "
+                f"{filed['file']} (id {filed['id']}, kind {filed['kind']}), so nothing is lost.\n"
+                f"Now save here ONE card of <= {limit} chars that points at it, for example:\n"
+                f"  {card}\n"
+                "Do not retry the long text. Use knowledge_search to look it up later."
+            )
+        else:
+            msg = (
+                f"This entry is {n} chars, over the {limit}-char card limit for memory. "
+                "Long content does not belong in MEMORY.md/USER.md: memory is injected into "
+                "every turn, so it only holds short cards.\n"
+                f"Auto-filing failed ({file_err or 'unknown'}). Do this instead (one call):\n"
+                f"  1) write the full text to one of these files with the write/patch tool:\n"
+                f"{targets}\n"
+                f"  2) then save here a card of <= {limit} chars that says what it is and "
+                "where the detail lives (e.g. 'ArchR 并发陷阱排查 → knowledge/incidents.md#a1b2c3d4')."
+            )
+        out = {
+            "success": False,
+            "error": msg,
+            "_route_to_knowledge": True,
+            "_entry_chars": n,
+            "_card_limit": limit,
+        }
+        if filed:
+            out["_auto_filed"] = filed
+            out["_suggested_card"] = pointer_card(content, filed, limit=limit)
+            out["suggested_card"] = out["_suggested_card"]
+        return out
+
     def _char_limit(self, target: str) -> int:
         if target == "user":
             return self.user_char_limit
@@ -404,6 +473,11 @@ class MemoryStore:
         scan_error = _scan_memory_content(content)
         if scan_error:
             return {"success": False, "error": scan_error}
+
+        # 2026-11-22: 单条卡片长度闸门（防记忆再次被长文本撑满）
+        overflow = self._card_overflow(content)
+        if overflow:
+            return overflow
 
         with self._file_lock(self._path_for(target)):
             # Re-read from disk under lock to pick up writes from other sessions.
@@ -524,6 +598,11 @@ class MemoryStore:
 
             idx = matches[0][0]
             limit = self._char_limit(target)
+
+            # 2026-11-22: 单条卡片长度闸门。压缩历史长条目（新内容更短）放行。
+            overflow = self._card_overflow(new_content, replacing=entries[idx])
+            if overflow:
+                return overflow
 
             # Check that replacement doesn't blow the budget
             test_entries = entries.copy()
@@ -897,20 +976,23 @@ def load_on_disk_store() -> "MemoryStore":
     Falls back to the built-in defaults if config can't be loaded, so this can
     never raise on a missing/unreadable config.
     """
-    memory_char_limit = 2200
-    user_char_limit = 1375
+    memory_char_limit = 30000
+    user_char_limit = 30000
+    max_entry_chars = 300   # 2026-11-22: 单条卡片上限，0 关闭
     try:
         from hermes_cli.config import load_config
 
         mem_cfg = (load_config() or {}).get("memory", {}) or {}
         memory_char_limit = int(mem_cfg.get("memory_char_limit", memory_char_limit))
         user_char_limit = int(mem_cfg.get("user_char_limit", user_char_limit))
+        max_entry_chars = int(mem_cfg.get("max_entry_chars", max_entry_chars))
     except Exception:
         pass  # config optional — fall back to defaults rather than break /memory
 
     store = MemoryStore(
         memory_char_limit=memory_char_limit,
         user_char_limit=user_char_limit,
+        max_entry_chars=max_entry_chars,
     )
     store.load_from_disk()
     return store
@@ -1177,6 +1259,10 @@ MEMORY_SCHEMA = {
         "removes or shortens enough stale entries and adds the new one together.\n\n"
         "TARGETS: 'user' = who the user is (name, role, preferences, style). 'memory' = your "
         "notes (environment, conventions, tool quirks, lessons).\n\n"
+        "LENGTH CAP: one entry must stay a short card (~300 chars). Anything longer is "
+        "rejected and must be written to memomics_home/knowledge/ (rules.md, facts.md, "
+        "playbooks.md, incidents.md) instead, then referenced from memory by name — "
+        "use knowledge_search to find the existing entry first.\n\n"
         "SEARCH FAILED (0 results) — ESCALATE, DON'T GIVE UP: 0 matches does NOT mean it was "
         "never recorded. ① Retry with 1-2 distinctive rare words (an exact ID, file name, flag, "
         "数字/路径片段) — queries are OR-joined and ranked, so a rare word beats a long generic "

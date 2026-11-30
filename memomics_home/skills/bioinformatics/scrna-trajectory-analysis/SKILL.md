@@ -50,6 +50,25 @@ prerequisites:
 
 
 
+> 📚 **轨迹图件解读规程（用户问「这张图什么意思 / 越高越怎么样 / 分叉是什么」时必读）**：见 `references/trajectory-figure-interpretation.md`。含 图名→绘图调用→语义 对照表、伪时间/分叉点/BEAM 的准确说法、必带的「高低≠早晚」边界、引用用户自有数字的表清单、以及 Monocle 文档不可达时的取源 fallback 链与诚实声明要求。
+
+> 📚 **Monocle3 官方流程（集群/非交互）可跑配方 + 四道结论门**（环境探测 / 官方函数序列 / 非交互定根代码 / partition→Inf 陷阱 / 根敏感性同向反向计数 / 调整后偏相关与 LMM / graph_test 独立性 / marker 面板自检 / 分档模板 / 实测耗时）：见 `references/monocle3-official-cluster-recipe.md`。**用户说"按官方流程跑 Monocle3"时先读它**——不读会踩非交互定根与 Inf 汇总两个必踩点。
+
+> 📚 **「monocle3 为什么会重聚类？你真按官方跑了吗？」的自证三件套**（官方 partition 原文引文 / 官方程式序列↔脚本行号对账表 / partition×注释交叉表 / 外部注释只着色的代码级证据 / 交付话术）：见 `references/monocle3-official-flow-vs-annotation.md`。**用户质疑流程是否被擅自改动时必读**。
+
+> 📚 **Monocle3「官方流程 + 注入校正嵌入」的正确组合 + 聚类质量闸门**（两个 reduction 都要注入：harmony PCA + 用户 UMAP / ARI(注释) vs ARI(分组) 判聚类好坏 / partition 单组占比与 Inf 覆盖率 / `cluster_cells` 参数扫描表 / 6 个新坑 / 耗时预算 / 交付自检）：见 `references/monocle3-harmony-injected-embedding.md`。**用户说「用我自己做好的聚类、帮我做校正」、或抱怨「聚类变差了/是不是你参数或批次有问题」时必读**——不含这一步就会重算出被批次主导的 UMAP。
+
+## 🖼 结果图件解读（knowledge_ask，不重跑分析）
+
+用户指着**已跑完**的产物问语义（「`02_trajectory_Pseudotime` 是什么意思」「越高越怎么样」「分叉是什么」）——这是**问知识，不是要新分析**：不建 task_plan、不重跑、不弹确认表单。做法固定四步：
+
+1. **先读绘图调用**（`search_files` 找 `plot_cell_trajectory` / `color_by` / `show_branch_points`），不要凭文件名猜语义。
+2. **答三点**：坐标 = DDRTree 二维**树骨架**（不是 UMAP）；颜色 = 沿树到根的**图距离排序**，`0`=根、越大越远离根、**无单位且不是真实时间**；分叉 = 树上连 ≥3 条边的节点（共同前体分两条去向），`BEAM(branch_point=N)` 找分支间差异基因。
+3. **必须带方向边界**：伪时间高低 **≠** 早晚/老幼（换根即反转 ρ≈−0.97）；主轴可能技术轴（与核糖体占比 ρ≈0.83）；`differentialGeneTest` 与 `BEAM` 问的是不同问题，互不当验证。
+4. **引用用户自己的数字**（`pseudotime_summary_by_*.csv` / `state_by_*.csv` / `beam_branchpoint1.csv`），并**点名哪张图能直接看到分叉**（`06_beam_branched_heatmap_*` 与 `07_beam_branched_pseudotime_*`）。同时自检极小 State（<300 细胞）与均值/中位数背离。
+
+⛔ 不要因为「刚才跑过这条流程」就把图件语义问题当任务续跑；⛔ 也不要把「这张图怎么读」答成「要不要重跑一版」。
+
 ## 🔴 Monocle2（DDRTree）四道结论门：跑通 ≠ 能写结论
 
 官方默认 `orderCells()`（不加 `root_state`）挑的根**纯属拓扑偶然，不可解释为生物学起点**。跑完先过这四门，任一门不过则该类结论降档：
@@ -65,6 +84,136 @@ prerequisites:
 - **耗时陷阱**：`orderCells(root_state=s)` 单次 10–13 min（1.5 万细胞），枚举 9 个根 ≈ 2 h ⇒ **每个根算完立即 `write.table(append=TRUE)` 落盘**（实测循环内不落盘 → 93 min 颗粒无收被迫 kill）。
 - **必配并行环境**：`OMP/OPENBLAS/MKL_NUM_THREADS=1` + `mclapply` 32 fork / 64 chunk（否则 16 进程 × 7 线程在 112 核互抢，DGT 62 min 零分块；锁线程后 3.3 min）。worker 进程名 **`workRSOCK`**，kill 主进程后须 `pkill -f workRSOCK` 清孤儿。
 - **结论分档交付**：A 可直接陈述 / B 仅假设 / C 禁止写 / D 未做待补（本数据 10/4/6/4 条），⛔ 不许把 C 档"软化"成 B 档后写出来。
+
+## 🔴 Monocle2 出图可读性与 API 坑（2.30.1 实测，2026-11-18）
+
+> 用户原话：「这些图怎么特别乱呢？要么基因在图里面，要么就是看不到 module 的色块」
+> 「这张图 legend 就一点小圆圈，怎么看得到呢？」「这里的 1，2，3，4 是什么？」
+> 版式配方（分箱 / 模块分组块 / 画布反解）在 `matrix-heatmap-geometry` 铁律 5–8；本节只记 monocle2 侧的**函数行为与语义口径**。
+
+| 坑 | 实测现象 | 解法 |
+|---|---|---|
+| 官方热图函数**不透传 `...`** | `plot_pseudotime_heatmap(..., fontsize=14, fontsize_row=9)` → `unused arguments`；`plot_genes_branched_heatmap` 同病；产出 **3.6 KB 空 PDF 且无 PNG** | 自建 pheatmap/ComplexHeatmap；把「3.6 KB PDF + 无 PNG」当**空图指纹**，绝不交付 |
+| `fData(cds)$gene_short_name` 为 `NA` | `use_gene_short_name = TRUE` 得到全 NA 标签 | 退回 `gene_id`（本例 gene_id 本身就是符号）：`v <- as.character(gn[ids]); v[is.na(v) \| v == ""] <- ids[is.na(v) \| v == ""]` |
+| `BEAM()` 返回 **data.frame**（不是 CellDataSet） | `tmp@branch_states` → `no applicable method for '@' applied to an object of class "data.frame"` | 2.30.1 的 BEAM 直接给差异表（原脚本就是 `out$gene_id <- rownames(out)`）；⛔ 别用 `@` 取分支状态 |
+| 对象里**没有 `branch_states`** | `names(cds@auxOrderingData[[dim_reduce_type]])` = `pr_graph_cell_proj_closest_vertex, pr_graph_cell_proj_tree, pr_graph_cell_proj_dist, root_cell, branch_points` | 分支真归属**有正解**：`buildBranchCellDataSet(cds, branch_point=i, progenitor_method="sequential_split", stretch=TRUE)` → `pData(bc)$Branch`（见下方「分支点数」）；实在取不到才兜底「中位伪时间最晚的两个 State」，并**把来源写进图内标题**（`branch source: FALLBACK ...`）；⛔ 不要假装是 branch point 的真分支 |
+| 日志 `state S only 0 cells`，误判成"分支里没细胞" | 拿 `genSmoothCurves()` 输出的 `colnames` 去索引 `pData`——列名是序号不是细胞条码 ⇒ 全 `NA` | 平滑函数显式返回 `cells = rownames(spd)[ord]`，全程用它索引元数据 |
+| **「热图只有命运 1、2，其他命运呢」** | 命运数 = 2 × **实际跑过的**分支点数。本例 `length(branch_points)` = **4**，产物只有 `beam_branchpoint1.csv` ⇒ 另 3 个分支点从未计算 | 先 `length(cds@auxOrderingData[[dim_reduce_type]]$branch_points)` 数分支点，再 `ls OUT \| grep -i beam` 数产物；`for (i in 1:branch)` 补齐。⛔ 别把"没算"说成"漏画" |
+| `branch_points` 的元素拿去索引 `pData` 全 NA | 它是 **MST 节点名**（`Y_87` 这类），**不是细胞 barcode** | 只用 `length()` 数个数；要细胞级分支归属用 `buildBranchCellDataSet()` |
+| `BEAM(..., progenitor_method = 'duplicate')` 不生效也不报错 | 2.30.1 的 `BEAM()` **没有这个形参**（`fullModelFormulaStr/reducedModelFormulaStr/branch_states/branch_point/relative_expr/branch_labels/verbose/cores/...`），参数落进 `...` 被静默吞掉 | 该参数属于 `buildBranchCellDataSet(..., progenitor_method=c("sequential_split","duplicate"))`（默认 `sequential_split`） |
+| `ggsave(plot_pseudotime_heatmap(..., return_heatmap=TRUE))` 失败，且报成「Fewer than 50 significant genes」 | 该函数返回 **list**（含 `tree_row`/`gtable`），`ggsave` 只吃 ggplot/grob；`tryCatch` 把存图失败误报成基因不足 | `grid.newpage(); grid.draw(p$gtable)`；`plot_genes_branched_heatmap` 同理用 `ph$ph_res$gtable` |
+| 亚群热图图例少了几个稀有亚群（如 CCND2+MuSC/dMuSC/lpMuSC） | 顶部注释用"每箱取多数"（`dominant_ct`），稀有群合计仅 10%（1572/15784）、多数段 0–5% ⇒ 永不入选；**细胞没少** | 改**堆叠比例条**或逐细胞注释条；先用 `prop.table(table(CT, State), 2)` 量化再改图 |
+| `plot_cell_branches()` 不存在 | 2.30.1 无此导出 | 用 `plot_complex_cell_trajectory` 或自算分支热图 |
+| 轨迹图图例只有一点点小圆圈 | 内置 `my_theme()` 写死 `legend.text = 8`、`legend.key = 0.5 cm` | `guides(colour = guide_legend(override.aes = list(size = 5.2, alpha = 1), ncol = 1))` + `theme(legend.key.size = unit(0.95, "cm"), legend.text = element_text(size = 13), legend.title = element_text(size = 13, face = "bold"))`；连续色标改 `guide_colorbar(barwidth = unit(6,"mm"), barheight = unit(55,"mm"), title.theme = element_text(...), label.theme = element_text(...))`（是 `title.theme`，**不是 `gpar`**） |
+| 「官方教程还有哪些图没出」 | 凭印象列必漏 | 列实际导出：`grep("^plot_", ls("package:monocle"), value = TRUE)` → 2.30.1 共 **17** 个 |
+
+### 图件「编号 / 类别」语义必须能一句话说清（用户必问）
+
+回答必须来自**绘图调用的实参**，不是猜测：
+`plot_pseudotime_heatmap(..., num_clusters = 4)` ⇒ 那 4 个数字是 50 个基因按伪时间表达曲线聚出的
+**基因共表达模块**，**不是**细胞 State、**不是**伪时间刻度。交付时同步落盘 `gene → module` 与
+`module → n / 峰值伪时间` 两张表，并把编号按峰值伪时间重排（1 = 最早），否则用户无法复核。
+
+- 17 个官方 `plot_*` 的「已出 / 未出」对照、分支热图自建配方、技术轴（核糖体）冒充发育程序的判据、
+  推荐出图组合 → `references/monocle2-figure-legibility-and-api-quirks.md`
+- 同文件 **§8–§12（2026-11-18 源码核实）**：分支点数与「命运数=2×分支点」判据 /
+  `buildBranchCellDataSet()` 取真分支归属（取代兜底）/ 两类热图返回值与 `ggsave(list)` 误导性报错 /
+  顶部注释「每箱取多数」吃掉稀有亚群的量化与两种修法 / 「我后面自己会跑」的交付纪律
+  （只给诊断+可跑脚本，且先分清 没算 / 没标注 / 没有）
+
+## 🔴 Monocle3 官方流程（集群/非交互）：五个必踩点 + 四道结论门
+
+> 完整配方（环境探测命令 / 官方函数序列 / 可复制代码 / 实测耗时 / 独立性核查 / 分档模板）→ `references/monocle3-official-cluster-recipe.md`
+
+| # | 必踩点 | 现象 | 正确做法 |
+|---|---|---|---|
+| 1 | **非交互必须给根** | `order_cells(cds)` → `Error: When not in interactive mode, either root_pr_nodes or root_cells must be provided` | 官方教程的"点选根"只在 RStudio 成立；脚本内自写 `get_earliest_principal_node()`（**1.4.27 未导出**）并显式传 `root_pr_nodes=` |
+| 2 | **`learn_graph` 后立刻存盘** | 一旦后续报错，重跑要重学主图 | `saveRDS(cds, "cds_graph_m3.rds")`（实测 113 MB / 2 min）；换根续跑读回即可，`order_cells` 每次仅数秒 |
+| 3 | **partition 不相交 → 根外细胞伪时间 = Inf** | 实测 5 partitions 时只有根所在 partition 有伪时间（14685/15810 = 92.9%，1125 个 Inf） | 汇总一律**仅统计有限值**（`v <- v[is.finite(v)]`）；⛔ `mean(na.rm=TRUE)` **不剔 Inf**，一个 Inf 就把整组均值变成 `Inf` |
+| 4 | **Inf 细胞不是随机缺失** | Inf 组测序深度更高（nCount 4817 vs 3750, p=6.4e-19）、静息 marker 更低（CALCR p=1.1e-7、CXCL14 p=1.4e-5）、激活 marker 更高（MYOD1 p=1.4e-13） | 必须报"覆盖率 + Inf vs finite 对比表"；⛔ 不得把 92.9% 的结果外推全数据集 |
+| 5 | **并行必须锁 BLAS 单线程** | 不锁：多线程互抢，长任务空转（Monocle2 同源实测 62 min 零产出） | `OMP/OPENBLAS/MKL_NUM_THREADS=1` + `graph_test(cores=16)`；实测 50000 基因 **15 min**；worker 名 `workRSOCK`，kill 主进程后 `pkill -f workRSOCK` 清孤儿 |
+
+**两个 R 侧小坑**：① 用 `paste()` 拼 `lmer` 公式时默认空格不是合法分隔符（漏一个 `+` → `unexpected symbol`）——先拼右侧变量向量再整体拼；② `BiocGenerics::grepl` 会遮蔽 dplyr 内的列名解析（`mean(is_ribo(gene_id))` → `object 'gene_id' not found`）——布尔列必须在 dplyr 外先算好。
+
+**图件命名**：Monocle2 与 Monocle3 输出编号几乎同名（如 `02_trajectory_type`、`01_trajectory_annotation_L3`），pull 到同一 `figures/` 会**互相覆盖**，而且 WebUI 面板**只显示文件名、不显示所在目录**，用户根本分不清哪张属于哪套方法 ⇒ **必须** 方法前缀（`M2_*` / `M3_*`）+ 独立子目录（`figures/monocle2/`、`figures/monocle3/`），顶层再放一张总览拼图。另外面板 `figure?path=` **必须带完整相对路径**（`figures/monocle2/x.png`；裸文件名一律 404），`remote_cluster pull` 还会套一层目录变成 `figures/figures/`。排查与命名规范详见 `platform-execution-pitfalls/references/webui-figure-panel-delivery.md`。
+
+### "为什么又聚类了一遍？" —— 用户必问，交付时提前自证
+
+走官方全流程（跑 `reduce_dimension()` + `cluster_cells()`）时，用户看到 cluster 数与自己注释不符，会直接质问
+「monocle3 为什么会重聚类？你真的是按照官方的代码跑的吗？」。这不是擅改流程，是 `cluster_cells()` 的必然结果：
+
+- **官方原文**：`cluster_cells()` 给每个细胞同时赋 **cluster 和 partition**，"each partition will eventually become a separate trajectory"；`learn_graph()` **在每个 partition 内**分别拟合主图 ⇒ 跳过它无法建轨迹。
+- **外部注释只着色、不参与建图**：脚本里只出现在 `plot_cells(color_cells_by=)`；`cluster_cells / learn_graph / order_cells / graph_test` **都不接收注释列**。
+- **交付时主动给三样**（别等用户问）：① `cluster_cells()` 的行号与实参（证明没改参数）；② 官方程式序列 ↔ 脚本行号对账表；③ partition × 注释交叉表（实测：92.9% 细胞在 partition1 且**横跨全部 6 个亚群** ⇒ 不是"重新分组"，而是"一条主轨迹 + 4 个小孤岛"）。
+
+完整对账模板 / 官方引文 / 实测交叉表 / 交付话术 → `references/monocle3-official-flow-vs-annotation.md`。
+
+⚠️ **与上方"通用铁律"的冲突按用户指令裁决**：通用铁律写的是「已有 Seurat 注释 → 不跑 `preprocess_cds`/`reduce_dimension`」（= 注入已有 UMAP 模式）。用户明确说「按官方流程 / 按官方代码」时**走官方全链**，并在汇报里说明两种模式的差异，⛔ 不要用注入模式冒充官方流程（否则必然被质疑）。
+
+**[2026-11-17 同一份数据双跑实测 —— 这条冲突已解除，按下面的裁决执行]**
+
+「官方流程」与「注入校正嵌入」**不是二选一**，之前把它当二选一是错的。官方序列
+（`cluster_cells → learn_graph → order_cells → graph_test`）一步不少，只是 **PCA/UMAP 的来源**
+可以由用户对象提供。同一份 MuSC 数据（15810 细胞）两条路都跑完的量化结果：
+
+| 指标 | 跑 `reduce_dimension()` 重算 UMAP | 注入 harmony PCA + 用户 UMAP |
+|---|---|---|
+| clusters / partitions | 18 / 5（3 条 partition 单组占比 98%+） | **4 / 1** |
+| 伪时间有限细胞 | 14685/15810（**1125 Inf**） | **15810/15810（0 Inf）** |
+| ARI(cluster, 注释) | 0.0719 | **0.5637** |
+| ARI(cluster, 分组) | 0.1659（聚类跟着组走 = 坏） | **0.0763** |
+| 伪时间 vs 核糖体占比 | ρ 0.4825 | **ρ 0.0765** |
+
+⇒ **默认走「官方序列 + 注入校正嵌入」**；用户明确说「我要你重算/我要看 Monocle3 自己的 UMAP」时才重算。
+用户看到 cluster 数与注释不符并问「为什么重聚类/你按官方跑了吗」时，仍按上文自证三件套回答——
+聚类步骤本来就是官方的，被替换的只是嵌入来源，要**在汇报里把这两件事分开讲**。
+
+⚠️ 注入配方必须是**两个 reduction 都注入**（`reducedDims(cds)[["PCA"]] <- harmony` +
+`reducedDims(cds)[["UMAP"]] <- obj umap`）；只注入 UMAP 而让未校正 PCA 参与 down-stream 等于半校正，
+是上一版的真实缺陷。完整配方、四道质量闸门（ARI 注释 vs ARI 分组 / partition 单组占比 / 单样本占比 /
+Inf 覆盖率）、`cluster_cells` 参数扫描表、6 个新坑与耗时预算 →
+`references/monocle3-harmony-injected-embedding.md`。
+
+### Monocle3 四道结论门（跑完先过门，再送辩论）
+
+| # | 门 | 判据（15810 细胞 MuSC 实测） | 不过时怎么写 |
+|---|---|---|---|
+| 1 | **根可识别性** | 3 锚定根 + 12 随机主图节点共 15 根：14 个可比根中 **8 同向 / 5 反向**（逐细胞 ρ 从 +0.93 到 −0.77） | 方向性结论禁止写，只写"排序坐标"；报告同向/反向计数，别只报主根 |
+| 2 | **技术混杂（调整后）** | 秩残差偏相关：核糖体占比 **0.4825→0.0415（衰减 91%）**、nCount 0.268→0.014、percent.mt 0.299→0.010；LMM 组别 std β（−1.84）≈ 技术项（≈0.03）的 40–60×，ICC=0.666 | 未调整不得谈组间差异；调整后技术项塌掉 ⇒ 反而支持"不是技术轴"（原始 ρ 高≠技术轴） |
+| 3 | **证据独立性** | `graph_test` 显著集核糖体仅 **1.8%**（基线 2.4%）= 非技术主导；但与 Monocle2 ordering 基因重叠 13.9%（q<0.05）/23.0%（top500），富集 3–5× | 只能说"跨方法部分一致"，⛔ 不能说"独立验证"（`neighbor_graph="principal_graph"` 与轨迹同源） |
+| 4 | **生物学方向自检** | 预注册 marker 面板沿伪时间 ρ：肌纤维成熟 **+0.380** > 静息 **+0.294** > 激活 **+0.135** | 用面板方向而非单基因讲轴含义；定根基因与 `graph_test` top 重叠低（实测 8 个里仅 PAX7）才可减少循环论证 |
+
+**实测耗时基准（15810 细胞 × 50000 基因，官方全流程 ≈ 30 min）**：`preprocess_cds(50)` 1.7 min → `reduce_dimension(UMAP)` 0.9 min → `cluster_cells` 0.2 min（5 partitions/18 clusters）→ `learn_graph` 2 min（604 节点）→ `graph_test` 15 min → `find_gene_modules` 1 min（95 模块）。
+
+### 基因模块太多 / 基因看不到 — 粒度参数与二级合并（用户必问）
+
+> 完整配方（源码实证的 resolution 语义 / 去趋势合并代码 / K 档选择判据 / 像素核验 / 16 元模块生物学身份表 / 方法学口径）→ `references/monocle3-gene-modules-granularity-and-merging.md`
+
+`find_gene_modules` 的模块数**不是数据的客观属性**，由 `resolution` 决定（1.4.27 源码：`resolution=NULL` 默认，
+函数体内原样作为 `resolution_parameter` 传给 `leiden_clustering`；**越大越碎**）。同一份数据实测跨度：
+默认参数 **95 模块**、`resolution=1e-2` **54 模块**（25–305 基因，中位 162）⇒ 报论文必须写 resolution。
+
+用户说「怎么这么多 module？能不能合并小一点？发现基因没几个」时，**分诊两件事**：
+
+| 用户感受 | 真实原因 | 对策 |
+|---|---|---|
+| 模块太多太碎 | `resolution` 偏大（`1e-2` 量级会数倍于官方示例） | 本机按「共时序」二级合并（见下）；或降 resolution 重跑（官方口径，但推翻全部下游图） |
+| 基因没几个 | **展示层**问题：每模块只摆 top3/top10，9,095 基因里 8,900+ 没露脸 | 加 top20 表 / 全量 gene→module 清单表 |
+
+**二级合并要点**（不回集群）：`detr = curve - curve.mean(axis=0)`（**必须先去全局轴**，否则跟随全局轴的模块全糊成一块）
+→ 行 z-score → 相关距离 → ward.D2 → 切 K → 按加权峰位排序命名 `EM1..EMn`。
+
+**选 K 不能用统计指标**：实测 K=6..20 的「内相关 − 间相关」gap 全在 0.80–0.87，无极值点。
+改用两条可判定判据：① 任一元模块 **>1500 基因 = 超级混合块**，该档不可用（K=8 出现 3110 基因/20 模块块、
+K=12 仍有 1864 基因/12 模块块、**K=16/20 无**）；② 每块 top 基因能否读出统一身份。
+推荐表述：`K=16 是第一个无超级混合块且每块身份可读的档位`。
+
+**像素级验收**：把「>1500 基因」标红再数红像素 → K=8 37,904 / K=12 24,589 / **K=16 与 K=20 均为 0**。
+任何 categorical 判据都可这样「画成颜色 + 数像素」，比 OCR 可靠。
+
+⛔ 二级合并**不是 monocle3 官方步骤**，方法里必须写明「模块谱系二次合并」；⛔ 也别擅自回集群降 resolution 重跑。
+⛔ 用户描述图型含糊（「基因围成圈」这类）时先给 2–3 种候选图型确认，别自己发明一种画完全量。
+⛔ 模块做 GO 前先剔除核糖体/管家模块与核糖体蛋白假基因模块，否则富集全被翻译条目淹没。
 
 ## 📌 代际差异：Monocle 2 vs Monocle 3（选型前必读）
 
@@ -197,8 +346,11 @@ plot_cells(cds, genes = c("MYH7", "MYH1", "TNNT1"),
 |---|---|
 | Seurat UMAP 被 `reduce_dimension()` 覆盖 | 坚决不跑 `reduce_dimension()`；已覆盖时：`cds@int_colData$reducedDims$UMAP <- Embeddings(seurat_sub, "umap")[colnames(cds), ]` |
 | `learn_graph()` 卡死 | 细胞 >60K → subset |
-| `order_cells()` "no root node" | 用 `get_earliest_principal_node()` |
+| `order_cells()` 报 "no root node" / **"When not in interactive mode, either root_pr_nodes or root_cells must be provided"** | `get_earliest_principal_node()` **不是 monocle3 1.4.27 的导出函数**（实测 `exists("get_earliest_principal_node", where=asNamespace("monocle3"))==FALSE`），它是官方教程让用户**自写**的辅助函数；Rscript/集群非交互下 `order_cells(cds)` 必然报错退出 ⇒ 脚本内自写该函数并显式传 `root_pr_nodes=`（实现见 `references/monocle3-official-cluster-recipe.md`） |
 | partition 太碎 | `cluster_cells(resolution=1e-4)` |
+| `find_gene_modules()` 之后 `pull(gene_short_name)` 报 **object 'gene_short_name' not found** | 该函数输出列是 `id, module, supermodule, dim_1, dim_2`，**没有** `gene_short_name` ⇒ 用 `gm_mod$id`，或 `gcol <- if ("gene_short_name" %in% colnames(gm_mod)) "gene_short_name" else colnames(gm_mod)[1]` |
+| 代码解析期崩 **`'\.' is an unrecognized escape in character string`** | 经 JSON/工具层传代码时 `\\` 被吃成 `\`，R 字符串里 `\.` 非法 ⇒ 用字符类规避：`grep("[.]rds$", ...)` 而不是 `"\\.rds$"` |
+| `round(tapply(...))` 报 **non-numeric argument to mathematical function** | `pseudotime()` 可能返回带 dimnames 的矩阵，进 data.frame 后列不是纯 numeric ⇒ 一律 `as.numeric()` 后再汇总，或 `sapply(split(...))` 代替 `tapply` |
 | `as.cell_data_set()` deprecated 警告 | 正常，忽略 |
 | PCA 缺失但 UMAP 存在 | `preprocess_cds(num_dim=50)` 再覆盖 UMAP |
 | 知乎代码的手动替换 UMAP | 仅 Monocle3 < 1.3 需要；v1.3+ 自动带 UMAP |
@@ -304,6 +456,8 @@ g.plot_fate_probabilities(same_plot=False, basis="umap")
 | `graph_test()` 全不显著 | 细胞太少 | 每分支 ≥200 cells |
 | scVelo `recover_dynamics` 慢 | 基因太多 | `n_top_genes=2000` |
 | 查 Monocle3 官方文档 URL 404 | 旧 `/monocle3/reference/*.html` 已失效 | 新站为 `/monocle3/docs/{trajectories,clustering,differential,getting_started}/`（从页面 nav 链接找路径）；**"Major updates" 页在 `/monocle3/docs/updates`**（猜 `major_updates` 会 404） |
+| 想在 Bioconductor 上找 monocle 2.x 官方 vignette | monocle 已被移出 Bioconductor 主库 | `/packages/3.18|3.19/bioc/vignettes/monocle/...` 固定返回 Page Not Found，**不要再试**；改引奠基文献（PMID 24658644 / 28825705 / 30787437）+ 本机 `args()` 实读函数签名 |
+| `search_papers("Monocle2 pseudotime branch point")` 查不到奠基原文 | 关键词检索按相关性+时间排序，返回的全是近两年应用论文 | 用**精确标题**检索（`"Reversed graph embedding resolves complex single-cell trajectories"`）一枪命中；反之查最新应用进展才用关键词 |
 | 想把 Monocle2 的 `CellDataSet` 转成 Monocle3 的 `cell_data_set` | 两代对象**不兼容**，`as()` 转换不存在 | 从 counts + metadata + `gene_short_name` 用 `new_cell_data_set()` 重建；反向同理 |
 | 想引用 Monocle2 的确切参数（`expressionFamily=negbinomial.size()` 等） | Rd 渲染页正文由 JS 加载，静态 curl 只拿到骨架 | 本机装了包就 `Rscript -e 'print(args(monocle::newCellDataSet))'` 直读 formals；**没装就照实写"参数未逐字核实（只核实到函数存在）"**，⛔ 不用记忆补默认值 |
 
@@ -375,3 +529,15 @@ results/trajectory_monocle3_{date}/
 | human | example_tissue | exercise+aging | 2026-11-16 | monocle2_stage3b_dgt_beam.R | - | - |  |
 | human | example_tissue | exercise+aging | 2026-11-16 | ls 产物清点（只读） | - | - |  |
 | - | - | - | 2026-11-16 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |
+| - | - | - | 2026-11-17 | - | - | - |  |

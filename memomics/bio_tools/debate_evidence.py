@@ -117,8 +117,8 @@ def _source(item, legacy=""):
     raw = item.get("source")
     source = dict(raw) if isinstance(raw, dict) else {}
     evidence = _clean(legacy or item.get("evidence"), 600)
-    source_id = _clean(source.get("id") or source.get("source_id") or item.get("source_id")
-                       or item.get("pmid") or item.get("doi") or evidence, 500)
+    source_id = _clean(source.get("id") or source.get("source_id") or source.get("doi")
+                       or item.get("source_id") or item.get("pmid") or item.get("doi") or evidence, 500)
     quote = _clean(source.get("quote_or_value") or source.get("quote") or source.get("value")
                    or item.get("quote_or_value") or item.get("quote") or evidence, 600)
     locator = _clean(source.get("locator") or source.get("location") or item.get("locator"), 240)
@@ -160,9 +160,14 @@ def _raw_evidence_items(payload, role):
         if not isinstance(claim, dict):
             continue
         converted = {
-            "claim": claim.get("claim") or claim.get("statement"),
+            "claim": claim.get("claim") or claim.get("statement") or claim.get("text"),
             "evidence": claim.get("evidence"),
             "verification": claim.get("verification"),
+            "source": claim.get("source"),
+            "evidence_level": claim.get("evidence_level"),
+            "evidence_status": claim.get("evidence_status"),
+            "source_verified": claim.get("source_verified"),
+            "validation": claim.get("validation"),
             "limitations": claim.get("limitations") or claim.get("risk_boundary"),
             "supports": claim.get("supports"),
             "against": claim.get("against"),
@@ -231,6 +236,15 @@ def build_evidence_ledger(role_payloads, judge_obj=None, next_actions=None, deci
                     "limitations": limitations,
                     "source_roles": [],
                 }
+                for field in (
+                    "evidence_level", "evidence_status", "source_only", "kind", "category",
+                    "source_class", "publication_type", "evidence_type", "validation",
+                    "source_verified", "verification", "kb_eligible", "level_cap_reason",
+                    "analysis_manifest", "manifest", "provenance", "reproducible", "logs",
+                    "script", "environment", "reviewed", "review_passed",
+                ):
+                    if item.get(field) is not None:
+                        merged[key][field] = item[field]
                 order.append(key)
             entry = merged[key]
             entry["supports"] = list(dict.fromkeys(entry["supports"] + supports))
@@ -260,6 +274,10 @@ def build_evidence_ledger(role_payloads, judge_obj=None, next_actions=None, deci
         entry["evidence_id"] = f"{prefix}-{counters[prefix]:02d}"
         entry["domain"] = domain
         items.append(entry)
+
+    from memomics.bio_tools.evidence_credibility import enrich_evidence_items
+
+    items = enrich_evidence_items(items)
 
     # Deduplicate missing-evidence requests without hiding distinct obtaining methods.
     unique_missing = []

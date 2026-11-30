@@ -809,6 +809,8 @@ def _scan_turn_ledger(since_ts: float, results_dir: Optional[str] = None,
                         "cache_read_tokens": _delta(deltas, "cache_read_tokens"),
                         "cache_write_tokens": _delta(deltas, "cache_write_tokens"),
                         "reasoning_tokens": _delta(deltas, "reasoning_tokens"),
+                        "api_calls": _delta(deltas, "api_calls"),
+                        "llm_ms": _delta(deltas, "llm_ms"),
                     })
         except OSError:
             continue
@@ -985,6 +987,196 @@ def _pid_for(base_url: str, billing_provider: str) -> str:
         if frag in host:
             return label.lower().replace(" ", "-")
     return billing_provider or ""
+
+
+# ============================================================================
+# 上下文洞察（全部会话，自然日窗口）
+# ============================================================================
+
+_INSIGHT_TOKEN_FIELDS = (
+    "input_tokens", "output_tokens", "cache_read_tokens",
+    "cache_write_tokens", "reasoning_tokens",
+)
+
+
+def _new_insight_bucket() -> Dict[str, Any]:
+    bucket: Dict[str, Any] = {
+        "tokens": 0, "exact_tokens": 0, "estimated_tokens": 0,
+        "api_calls": 0, "records": 0, "llm_ms": 0,
+        "_sessions": set(),
+    }
+    for field in _INSIGHT_TOKEN_FIELDS:
+        bucket[field] = 0
+    return bucket
+
+
+def _nonnegative_int(value: Any) -> int:
+    try:
+        return max(0, int(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _add_insight_row(bucket: Dict[str, Any], row: Dict[str, Any], estimated: bool) -> int:
+    values = {field: _nonnegative_int(row.get(field)) for field in _INSIGHT_TOKEN_FIELDS}
+    total = sum(values[field] for field in (
+        "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens"
+    ))
+    bucket["tokens"] += total
+    bucket["estimated_tokens" if estimated else "exact_tokens"] += total
+    for field, value in values.items():
+        bucket[field] += value
+    bucket["api_calls"] += _nonnegative_int(row.get("api_calls"))
+    bucket["llm_ms"] += _nonnegative_int(row.get("llm_ms"))
+    bucket["records"] += 1
+    sid = str(row.get("session_id") or "")
+    if sid:
+        bucket["_sessions"].add(sid)
+    return total
+
+
+def context_insights(window: str = "30d", db_path: Optional[str] = None,
+                     results_dir: Optional[str] = None) -> Dict[str, Any]:
+    """全部会话的 Token 消耗：今天 / 近 7 天 / 近 30 天。
+
+    自然日口径，7/30 天均包含今天。优先按 token_usage.jsonl 的时间戳精确归日；
+    再把 state.db 的会话累计与**全部历史流水**对账，只把流水缺失的差额归到
+    会话最后活跃日并标为估算。这样既能补回早期消耗，也不会把已记账部分双算。
+    """
+    key = str(window or "30d").strip().lower()
+    aliases = {"today": 1, "1d": 1, "7d": 7, "30d": 30}
+    if key not in aliases:
+        raise ValueError("window must be one of: today, 7d, 30d")
+    days = aliases[key]
+    canonical = "today" if days == 1 else f"{days}d"
+    now = datetime.now()
+    today = now.date()
+    start_date = today - timedelta(days=days - 1)
+    start_ts = datetime.combine(start_date, datetime.min.time()).timestamp()
+    end_ts = datetime.combine(today + timedelta(days=1), datetime.min.time()).timestamp()
+
+    dates = [start_date + timedelta(days=i) for i in range(days)]
+    daily_map = {d.strftime("%Y-%m-%d"): _new_insight_bucket() for d in dates}
+    totals = _new_insight_bucket()
+    models: Dict[Tuple[str, str], Dict[str, Any]] = {}
+    has_exact = False
+    has_estimated = False
+
+    def add(row: Dict[str, Any], ts: float, provider: str, model: str, estimated: bool) -> None:
+        nonlocal has_exact, has_estimated
+        if ts < start_ts or ts >= end_ts:
+            return
+        day = datetime.fromtimestamp(ts).strftime("%Y-%m-%d")
+        bucket = daily_map.get(day)
+        if bucket is None:
+            return
+        has_estimated = has_estimated or estimated
+        has_exact = has_exact or not estimated
+        _add_insight_row(totals, row, estimated)
+        _add_insight_row(bucket, row, estimated)
+        model_key = (provider, model)
+        slot = models.get(model_key)
+        if slot is None:
+            slot = models[model_key] = dict(_new_insight_bucket(), provider=provider, model=model)
+        _add_insight_row(slot, row, estimated)
+
+    # 一次读完所有流水：窗口内记录精确归日，同时累计到 session 级用于历史对账。
+    all_turns = _scan_turn_ledger(0, results_dir, db_path)
+    exact_by_sid: Dict[str, Dict[str, int]] = {}
+    for turn in all_turns:
+        sid = str(turn.get("session_id") or "")
+        if sid:
+            slot = exact_by_sid.setdefault(sid, {field: 0 for field in _INSIGHT_TOKEN_FIELDS})
+            for field in _INSIGHT_TOKEN_FIELDS:
+                slot[field] += _nonnegative_int(turn.get(field))
+            slot["api_calls"] = slot.get("api_calls", 0) + _nonnegative_int(turn.get("api_calls"))
+        provider = _label_for(turn.get("base_url") or "", "")
+        model = str(turn.get("model") or "未知模型")
+        add(turn, float(turn.get("ts") or 0), provider, model, False)
+
+    # 历史差额回退：DB 是会话累计真源；只补「DB 累计 - 全部流水累计」的正差额。
+    # 差额按该会话最后活跃日归集，明确标成估算，不与窗口内精确流水重复。
+    import sqlite3
+
+    path = db_path or state_db_path()
+    if os.path.isfile(path):
+        conn = None
+        try:
+            conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=5)
+            rows = conn.execute(
+                "SELECT session_id, model, COALESCE(billing_base_url,''),"
+                " COALESCE(billing_provider,''), COALESCE(input_tokens,0),"
+                " COALESCE(output_tokens,0), COALESCE(cache_read_tokens,0),"
+                " COALESCE(cache_write_tokens,0), COALESCE(reasoning_tokens,0),"
+                " COALESCE(api_call_count,0), COALESCE(last_seen,0)"
+                " FROM session_model_usage"
+            ).fetchall()
+        except Exception:
+            rows = []
+        finally:
+            if conn is not None:
+                conn.close()
+        by_sid: Dict[str, list] = {}
+        for row in rows:
+            sid = str(row[0] or "")
+            if sid:
+                by_sid.setdefault(sid, []).append(row)
+        for sid, session_rows in by_sid.items():
+            latest_row = max(session_rows, key=lambda r: float(r[10] or 0))
+            last_seen = float(latest_row[10] or 0)
+            if last_seen < start_ts or last_seen >= end_ts:
+                continue
+            exact = exact_by_sid.get(sid) or {}
+            legacy: Dict[str, Any] = {"session_id": sid, "llm_ms": 0}
+            for index, field in ((4, "input_tokens"), (5, "output_tokens"),
+                                 (6, "cache_read_tokens"), (7, "cache_write_tokens"),
+                                 (8, "reasoning_tokens")):
+                db_value = sum(_nonnegative_int(r[index]) for r in session_rows)
+                legacy[field] = max(0, db_value - _nonnegative_int(exact.get(field)))
+            db_calls = sum(_nonnegative_int(r[9]) for r in session_rows)
+            legacy["api_calls"] = max(0, db_calls - _nonnegative_int(exact.get("api_calls")))
+            if not any(legacy[field] > 0 for field in _INSIGHT_TOKEN_FIELDS) and not legacy["api_calls"]:
+                continue
+            base_url = str(latest_row[2] or "")
+            billing_provider = str(latest_row[3] or "")
+            add(legacy, last_seen, _label_for(base_url, billing_provider),
+                str(latest_row[1] or "未知模型"), True)
+
+    def public_bucket(bucket: Dict[str, Any]) -> Dict[str, Any]:
+        out = {k: v for k, v in bucket.items() if not k.startswith("_")}
+        out["active_sessions"] = len(bucket.get("_sessions") or set())
+        return out
+
+    daily = []
+    for day in dates:
+        day_key = day.strftime("%Y-%m-%d")
+        item = public_bucket(daily_map[day_key])
+        item["date"] = day_key
+        daily.append(item)
+    model_rows = []
+    for slot in models.values():
+        item = public_bucket(slot)
+        item["label"] = f"{slot['provider']} · {slot['model']}"
+        model_rows.append(item)
+    model_rows.sort(key=lambda r: (r["tokens"], r["api_calls"]), reverse=True)
+    source = ("mixed" if has_exact and has_estimated else
+              "turn_ledger" if has_exact else
+              "state_db_estimate" if has_estimated else "none")
+    return {
+        "ok": True,
+        "range": canonical,
+        "days": days,
+        "start_date": start_date.strftime("%Y-%m-%d"),
+        "end_date": today.strftime("%Y-%m-%d"),
+        "generated_at": now.strftime("%Y-%m-%d %H:%M:%S"),
+        "source": source,
+        "available": has_exact or has_estimated,
+        "totals": public_bucket(totals),
+        "daily": daily,
+        "models": model_rows,
+        "accounting": "input_tokens + cache_read_tokens + cache_write_tokens + output_tokens",
+        "estimate_note": "数据库累计比全部历史流水多出的部分按会话最后活跃日归集，并计为历史估算。",
+    }
 
 
 # ============================================================================

@@ -1468,10 +1468,18 @@ class WeixinAdapter(BasePlatformAdapter):
             timestamp=datetime.now(),
         )
         logger.info("[%s] inbound from=%s type=%s media=%d", self.name, _safe_id(sender_id), source.chat_type, len(media_paths))
-        if event.message_type == MessageType.TEXT:
-            self._enqueue_text_event(event)
-        else:
-            await self.handle_message(event)
+        try:
+            if event.message_type == MessageType.TEXT:
+                self._enqueue_text_event(event)
+            else:
+                await self.handle_message(event)
+        except Exception:
+            # 下游处理/入队失败时释放两层 claim，同一图片/消息才能被重试，
+            # 不能因适配器先登记 seen 就永久吞掉任务。
+            self._dedup.discard(message_id)
+            if text:
+                self._dedup.discard(f"content:{sender_id}:{hashlib.md5(text.encode()).hexdigest()}")
+            raise
 
     def _open_dm_opted_in(self) -> bool:
         if os.getenv("GATEWAY_ALLOW_ALL_USERS", "").lower() in {"true", "1", "yes"}:

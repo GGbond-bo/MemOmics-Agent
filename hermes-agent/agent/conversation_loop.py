@@ -4724,6 +4724,15 @@ def run_conversation(
                         if repaired:
                             print(f"{agent.log_prefix}🔧 Auto-repaired tool name: '{tc.function.name}' -> '{repaired}'")
                             tc.function.name = repaired
+                # 2026-11-18：延迟工具被直接按名调用时自动转 tool_call，
+                # 不再回 Unknown tool（否则模型要走 search→describe 白花几轮）。
+                try:
+                    from tools.tool_search import reroute_deferred_calls as _reroute
+                    _n_rer = _reroute(assistant_message.tool_calls, agent.valid_tool_names)
+                    if _n_rer:
+                        agent._buffer_vprint(f"🔁 延迟工具自动转 tool_call：{_n_rer} 个")
+                except Exception:
+                    pass
                 invalid_tool_calls = [
                     tc.function.name for tc in assistant_message.tool_calls
                     if tc.function.name not in agent.valid_tool_names

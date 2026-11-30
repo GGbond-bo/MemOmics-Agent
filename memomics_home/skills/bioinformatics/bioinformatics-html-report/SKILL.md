@@ -467,6 +467,17 @@ parameter sources, use `"标准分析方法"` or `"standard workflow"`.
 | human | general | general | 2026-10-02 | build_report_html.py | - | - |  |
 | - | - | - | 2026-10-05 | build_agent_paradigms_ppt.py | - | - |  |
 | - | - | - | 2026-10-05 | build_agent_paradigms_ppt.py | - | - |  |
+| - | - | - | 2026-11-28 | poster_stats_probe.py | - | - |  |
+| - | - | - | 2026-11-28 | poster_stats_probe2.sh | - | - |  |
+| - | - | - | 2026-11-28 | poster_env_probe.sh | - | - |  |
+| - | - | - | 2026-11-28 | research_progress_poster.py | - | - |  |
+| - | - | - | 2026-11-28 | research_progress_poster.py | - | - |  |
+| - | - | - | 2026-11-28 | locate_kb_planet_view.sh | - | - |  |
+| - | - | - | 2026-11-28 | build_kb_planet.py | - | - |  |
+| - | - | - | 2026-11-28 | build_kb_planet.py | - | - |  |
+| - | - | - | 2026-11-28 | build_slide_planet.py | - | - |  |
+| - | - | - | 2026-11-28 | build_slide_planet.py | - | - |  |
+| - | - | - | 2026-11-28 | build_pptx_planet.py | - | - |  |
 ## Common Issues
 
 | Error | Cause | Solution |

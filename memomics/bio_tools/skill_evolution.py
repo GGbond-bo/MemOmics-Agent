@@ -333,8 +333,21 @@ def _write_file(path: str, content: str) -> bool:
 def _record_error(skill_name: str, error_message: str, error_type: str = "",
                   root_cause: str = "", fix_applied: str = "", fix_code: str = "",
                   species: str = "", tissue: str = "", direction: str = "",
-                  script_name: str = "", severity: str = "medium") -> Dict[str, Any]:
-    """记录错误到 error_log.md + 更新 SKILL.md Common Issues"""
+                  script_name: str = "", severity: str = "medium",
+                  lang: str = "", location: str = "", env: str = "",
+                  missing_pkg: str = "", resolution: str = "",
+                  version_note: str = "", params_used: str = "") -> Dict[str, Any]:
+    """记录错误 → `logs/errors.jsonl`（真相源）+ `logs/error_log.md`（人读表）。
+
+    2026-11-22 结构化改造（原实现三个问题）：
+      1. 判重靠子串匹配 → 改按**归一化签名**；包名等标识符保留，不会被抹成 ''。
+      2. 复发**不再追加行**，而是把既有行的 Count +1、Last 前移 —— 复现次数终于可统计。
+      3. `message[:60]` 硬截会切在包名中间 → 改为按词边界截断并加省略号。
+    """
+    from pathlib import Path as _Path
+
+    from memomics import error_record as _er
+
     _detail = resolve_skill_dir(skill_name)
     skill_dir = _detail.get("path")
     if not skill_dir:
@@ -346,71 +359,35 @@ def _record_error(skill_name: str, error_message: str, error_type: str = "",
             "hint": "确认真实目录名后重试；skill 名支持带分类前缀（如 'plotting/<名>'）。",
         }
 
-    timestamp = datetime.now().strftime("%Y-%m-%d %H:%M")
-    logs_dir = _ensure_logs_dir(skill_dir)
-    log_path = os.path.join(logs_dir, "error_log.md")
+    rec = _er.make_record(skill_name, error_message, error_type, root_cause,
+                          fix_applied, species, tissue, direction, script_name, severity,
+                          lang=lang, location=location, env=env,
+                          missing_pkg=missing_pkg, resolution=resolution,
+                          version_note=version_note, params_used=params_used,
+                          source="skill_evolution", evidence=fix_code,
+                          verification="candidate")
+    rep = _er.record(_Path(skill_dir), rec)
+    is_recurrence = bool(rep.get("is_recurrence"))
 
-    # 1. 追加到 error_log.md
-    existing_log = _read_file(log_path)
-    if not existing_log:
-        existing_log = """# Error Log
-
-> Errors and fixes accumulated from actual analysis runs.
-> Each entry helps future runs avoid the same issues.
-
-| Date | Error | Type | Cause | Fix | Species | Tissue | Severity |
-|------|-------|------|-------|-----|---------|--------|----------|
-"""
-
-    # 检查是否是重复错误（仅当相同 row 已存在时标记 recurrence）
-    err_short = error_message.replace("|", "/")[:80]
-    is_duplicate = False
-    # 只在表格行内匹配（不匹配 header 文字）
-    for row in re.findall(r'^\|.*\|\s*$', existing_log, re.MULTILINE):
-        if err_short[:40] in row:
-            is_duplicate = True
-            break
-    if is_duplicate:
-        # 更新 recurrence count
-        new_row = f"| {timestamp} | {error_message[:60]}... | {error_type} | *(recurrence)* | {fix_applied[:40]} | {species} | {tissue} | {severity} |"
-    else:
-        cause_short = root_cause.replace("|", "/")[:60] if root_cause else "-"
-        fix_short = fix_applied.replace("|", "/")[:60] if fix_applied else "-"
-
-        new_row = f"| {timestamp} | {err_short} | {error_type} | {cause_short} | {fix_short} | {species} | {tissue} | {severity} |"
-
-    # 追加行
-    updated_log = existing_log.rstrip() + "\n" + new_row + "\n"
-    _write_file(log_path, updated_log)
-
-    # 2. 如果是新错误模式，追加到 SKILL.md 的 Common Issues 表
+    # 2. 新错误模式才写进 SKILL.md 的 Common Issues（复发不重复写）
     skill_md_path = os.path.join(skill_dir, "SKILL.md")
     skill_md = _read_file(skill_md_path)
     common_issues_added = False
-
-    if skill_md and not is_duplicate:
-        # 找 Common Issues 表
+    if skill_md and not is_recurrence:
+        issue_row = "| %s | %s | %s |" % (
+            _er._clean(error_message, 50), _er._clean(root_cause, 40),
+            _er._clean(fix_applied, 50))
         issues_pattern = r'(##\s*Common Issues\s*\n\s*\|.*?\n.*?\n)'
         if re.search(issues_pattern, skill_md):
-            # 追加行到表
-            issue_row = f"| {err_short[:50]} | {cause_short[:40]} | {fix_short[:50]} |"
-            skill_md = re.sub(
-                issues_pattern,
-                lambda m: m.group(0).rstrip() + "\n" + issue_row + "\n",
-                skill_md
-            )
+            skill_md = re.sub(issues_pattern,
+                              lambda m: m.group(0).rstrip() + "\n" + issue_row + "\n",
+                              skill_md)
             _write_file(skill_md_path, skill_md)
             common_issues_added = True
         else:
-            # 没有 Common Issues 表，在 References 前插入
-            issue_section = f"""
-## Common Issues
-
-| Error | Cause | Solution |
-|-------|-------|----------|
-| {err_short[:50]} | {cause_short[:40]} | {fix_short[:50]} |
-
-"""
+            issue_section = ("\n## Common Issues\n\n"
+                             "| Error | Cause | Solution |\n|-------|-------|----------|\n"
+                             + issue_row + "\n\n")
             if "## References" in skill_md:
                 skill_md = skill_md.replace("## References", issue_section + "\n## References")
             else:
@@ -418,33 +395,42 @@ def _record_error(skill_name: str, error_message: str, error_type: str = "",
             _write_file(skill_md_path, skill_md)
             common_issues_added = True
 
-    # 3. 更新 skill.json
+    # 3. skill.json：计数 + errors 列表（带 signature，便于与 jsonl 对齐）
     skill_json_path = os.path.join(skill_dir, "skill.json")
     if os.path.exists(skill_json_path):
         try:
             with open(skill_json_path, "r", encoding="utf-8") as f:
                 sj = json.load(f)
             sj["error_count"] = sj.get("error_count", 0) + 1
-            # 追加到 errors 列表
-            if "errors" not in sj:
-                sj["errors"] = []
-            sj["errors"].append({
-                "timestamp": timestamp,
-                "error_type": error_type,
-                "message": error_message[:200],
-                "root_cause": root_cause[:200],
-                "fix_applied": fix_applied[:200],
-                "species": species,
-                "tissue": tissue,
-                "script": script_name,
-                "severity": severity,
-            })
+            errs = sj.setdefault("errors", [])
+            hit = None
+            for e in errs:
+                if isinstance(e, dict) and e.get("signature") == rec["signature"]:
+                    hit = e
+                    break
+            if hit is not None:
+                hit["count"] = int(hit.get("count", 1)) + 1
+                hit["last_seen"] = rec["ts"]
+            else:
+                errs.append({
+                    "signature": rec["signature"],
+                    "count": 1,
+                    "first_seen": rec["ts"],
+                    "last_seen": rec["ts"],
+                    "error_type": rec["type"],
+                    "message": rec["error"],
+                    "root_cause": rec["cause"],
+                    "fix_applied": rec["fix"],
+                    "species": rec["species"],
+                    "tissue": rec["tissue"],
+                    "script": rec["script"],
+                    "severity": rec["severity"],
+                })
             with open(skill_json_path, "w", encoding="utf-8") as f:
                 json.dump(sj, f, indent=2, ensure_ascii=False)
         except Exception:
             pass
 
-    
     # 3.5. Holographic memory: store error experience
     if _has_memory_bridge and _mb:
         try:
@@ -463,12 +449,17 @@ def _record_error(skill_name: str, error_message: str, error_type: str = "",
         "success": True,
         "action": "record_error",
         "skill": skill_name,
-        "is_duplicate": is_duplicate,
+        "signature": rec["signature"],
+        "is_duplicate": is_recurrence,
+        "is_recurrence": is_recurrence,
+        "recurrence_count": rep.get("total"),
+        "distinct_signatures": rep.get("signatures"),
         "error_log_updated": True,
         "common_issues_updated": common_issues_added,
         "skill_json_updated": True,
-        "message": f"Error recorded in {skill_name}/logs/error_log.md" +
-                   (" (duplicate — recurrence noted)" if is_duplicate else " (new pattern — added to Common Issues)")
+        "message": f"Error recorded in {skill_name}/logs/error_log.md"
+                   + (" (recurrence — count updated)" if is_recurrence
+                      else " (new pattern — added to Common Issues)"),
     }
 
 
@@ -1184,6 +1175,12 @@ def skill_evolution(action: str = "record_error",
                     auto_score: float = 0.0,
                     approved: bool = False,
                     severity: str = "medium",
+                    lang: str = "",
+                    location: str = "",
+                    env: str = "",
+                    missing_pkg: str = "",
+                    resolution: str = "",
+                    version_note: str = "",
                     reason: str = "",
                     keywords: str = "",
                     trigger_level: str = "RED 必触发",
@@ -1232,6 +1229,13 @@ def skill_evolution(action: str = "record_error",
             direction=direction,
             script_name=script_name,
             severity=severity,
+            lang=lang,
+            location=location,
+            env=env,
+            missing_pkg=missing_pkg,
+            resolution=resolution,
+            version_note=version_note,
+            params_used=params_used,
         )
     elif action == "record_success" or action == "record_run":
         # record_run 是 record_success 的别名（SOUL.md 铁律使用 record_run）
@@ -1364,6 +1368,32 @@ SCHEMA = {
                 "description": "触发级别 (register_skill)",
             },
             "category": {"type": "string", "description": "Skill 分类 (register_skill)"},
+            "lang": {
+                "type": "string",
+                "description": "错误发生在哪种语言：R / Py / shell。不填则按错误文本与脚本后缀推断",
+            },
+            "location": {
+                "type": "string",
+                "description": "集群还是本地：local / cluster:<集群名>。不填则按路径与关键字推断",
+            },
+            "env": {
+                "type": "string",
+                "description": "来自哪个环境，如 R4.5.3@R-4.5.3 / venv@MemOmics-Agent / conda:r4.3。不填则查 environment.json",
+            },
+            "missing_pkg": {
+                "type": "string",
+                "description": "缺的包名（如 MAST / pheatmap / anndata）。不填则从错误文本提取",
+            },
+            "resolution": {
+                "type": "string",
+                "enum": ["installed", "switched_env", "workaround", "gave_up", "unfixed"],
+                "description": "上次怎么处置的：installed=在该环境装上了 / switched_env=换环境跑 / "
+                               "workaround=绕过 / gave_up=放弃 / unfixed=未修复。不填则按 fix_applied 推断",
+            },
+            "version_note": {
+                "type": "string",
+                "description": "版本差异摘要，如 'Seurat 4.4→5.1 参数不兼容'。不填则自动提取版本线索",
+            },
         },
         "required": ["action", "skill_name"],
     },
@@ -1395,6 +1425,12 @@ try:
             severity=args.get("severity", "medium"),
             reason=args.get("reason", ""),
             keywords=args.get("keywords", ""),
+            lang=args.get("lang", ""),
+            location=args.get("location", ""),
+            env=args.get("env", ""),
+            missing_pkg=args.get("missing_pkg", ""),
+            resolution=args.get("resolution", ""),
+            version_note=args.get("version_note", ""),
             trigger_level=args.get("trigger_level", "RED 必触发"),
             category=args.get("category", ""),
         ),

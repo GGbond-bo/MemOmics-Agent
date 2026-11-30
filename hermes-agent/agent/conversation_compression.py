@@ -1240,8 +1240,20 @@ def compress_context(
                         agent._flush_messages_to_session_db(messages)
                     except Exception:
                         pass  # best-effort — don't block compression on a flush error
-                    # Propagate title to the new session with auto-numbering
+                    # Snapshot title ownership before ending the parent.  WebUI
+                    # renames persist a manual marker in the compression lineage;
+                    # that exact user title must win over stale automatic tip
+                    # titles and must never acquire a synthetic " #N" suffix.
                     old_title = agent._session_db.get_session_title(agent.session_id)
+                    _manual_state_reader = getattr(
+                        agent._session_db, "get_manual_title_state_in_lineage", None
+                    )
+                    manual_title_state = (
+                        _manual_state_reader(agent.session_id)
+                        if callable(_manual_state_reader) else {}
+                    )
+                    if not isinstance(manual_title_state, dict):
+                        manual_title_state = {}
                     agent._session_db.end_session(agent.session_id, "compression")
                     old_session_id = agent.session_id
                     agent.session_id = f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:6]}"
@@ -1325,11 +1337,21 @@ def compress_context(
                         migrate_goal_to_session(old_session_id, agent.session_id, reason="compression")
                     except Exception as _goal_err:
                         logger.debug("Could not migrate goal on compression: %s", _goal_err)
-                    # Auto-number the title for the continuation session
-                    if old_title:
+                    # Carry the title onto the continuation.  Automatic titles
+                    # retain the established #N numbering.  A manual title is a
+                    # lock, not auto-generated text: transfer the exact name and
+                    # persist the same lock on the new tip.
+                    title_to_carry = manual_title_state.get("title") or old_title
+                    if title_to_carry:
                         try:
-                            new_title = agent._session_db.get_next_title_in_lineage(old_title)
-                            agent._session_db.set_session_title(agent.session_id, new_title)
+                            if manual_title_state.get("manual"):
+                                new_title = title_to_carry
+                                agent._session_db.set_session_title_with_source(
+                                    agent.session_id, new_title, "manual"
+                                )
+                            else:
+                                new_title = agent._session_db.get_next_title_in_lineage(title_to_carry)
+                                agent._session_db.set_session_title(agent.session_id, new_title)
                         except (ValueError, Exception) as e:
                             logger.debug("Could not propagate title on compression: %s", e)
 

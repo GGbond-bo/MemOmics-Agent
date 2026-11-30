@@ -87,6 +87,8 @@ prerequisites:
 4. 再 capture 一次验证；没达到目标就回到 2
 ```
 
+**确认用落盘截图必须及时清理**：若用 `desktop_shot.py` 落盘只是为了给 OCR/视觉工具确认效果，紧接着调用 `vision_describe(image_path=<截图路径>, question="确认操作效果", cleanup_after=True)`；成功返回后图片会自动删除，失败时保留重试。用户要求保留、发送微信或作为交付物的截图不要启用该参数。
+
 ## 示例
 
 ### 看屏幕上有什么（最常用）

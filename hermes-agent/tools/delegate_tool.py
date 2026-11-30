@@ -17,6 +17,7 @@ The parent's context only sees the delegation call and the summary result,
 never the child's intermediate tool calls or reasoning.
 """
 
+import copy
 import enum
 import json
 import logging
@@ -151,6 +152,7 @@ _active_subagents_lock = threading.Lock()
 # 上限 8 个，超出丢最旧的（子 agent 的完整对话同时落盘在 tools/subagent_mail.py）。
 _continuable_lock = threading.Lock()
 _continuable: Dict[str, Dict[str, Any]] = {}
+_continue_jobs: Dict[str, bool] = {}
 _MAX_CONTINUABLE = 8
 # subagent_id -> mutable record tracking the live child agent.  Stays only
 # for the lifetime of the run; _run_single_child is the owner.
@@ -1036,6 +1038,41 @@ def _normalized_runtime_url(value: Any) -> str:
     return str(value or "").strip().rstrip("/")
 
 
+def _safe_persisted_url(value: Any) -> str:
+    """持久化 endpoint 时去掉 userinfo/query/fragment，避免 URL 中的凭证落盘。"""
+    try:
+        from urllib.parse import urlsplit, urlunsplit
+
+        parts = urlsplit(str(value or "").strip())
+        if not parts.scheme or not parts.hostname:
+            return ""
+        host = f"[{parts.hostname}]" if ":" in parts.hostname else parts.hostname
+        if parts.port:
+            host = f"{host}:{parts.port}"
+        return urlunsplit((parts.scheme, host, parts.path, "", "")).rstrip("/")
+    except Exception:
+        return ""
+
+
+def _safe_route_request(values: dict) -> dict:
+    """白名单化恢复路由参数，丢弃可能携带秘密的 URL 部分。"""
+    result = {}
+    for key in ("model", "provider", "api_mode"):
+        if values.get(key):
+            result[key] = values[key]
+    raw_url = str(values.get("base_url") or "").strip()
+    if raw_url:
+        try:
+            from urllib.parse import urlsplit
+
+            parts = urlsplit(raw_url)
+            if not (parts.username or parts.password or parts.query or parts.fragment):
+                result["base_url"] = _safe_persisted_url(raw_url)
+        except Exception:
+            pass
+    return result
+
+
 def _inherit_parent_base_url(parent_agent, fallback_base_url: Optional[str]) -> Optional[str]:
     """Return the base URL the parent is actually calling, not a stale attribute.
 
@@ -1093,6 +1130,7 @@ def _build_child_agent(
     # 'leaf' (default) cannot; 'orchestrator' retains the delegation
     # toolset subject to depth/kill-switch bounds applied below.
     role: str = "leaf",
+    disabled_toolsets: Optional[List[str]] = None,
 ):
     """
     Build a child AIAgent on the main thread (thread-safe construction).
@@ -1170,7 +1208,10 @@ def _build_child_agent(
     # carry useful tools too. Pass exact one-tool deny toolsets through to the
     # child so model_tools subtracts the blocked names AFTER composite
     # expansion, and the restriction survives later registry/MCP refreshes.
-    raw_parent_disabled = getattr(parent_agent, "disabled_toolsets", None)
+    raw_parent_disabled = (
+        disabled_toolsets if disabled_toolsets is not None
+        else getattr(parent_agent, "disabled_toolsets", None)
+    )
     if isinstance(raw_parent_disabled, (list, tuple, set)):
         inherited_disabled = [str(name) for name in raw_parent_disabled]
     else:
@@ -1424,6 +1465,23 @@ def _build_child_agent(
     child._parent_subagent_id = parent_subagent_id
     child._subagent_goal = goal
     child._parent_turn_id = getattr(parent_agent, "_current_turn_id", "") or ""
+    # 无密钥恢复规格：重启后按这些字段重建子 Agent，当前凭证另行解析。
+    child._delegate_context = context
+    child._delegate_task_index = task_index
+    child._delegate_toolsets = list(child_toolsets)
+    child._delegate_disabled_toolsets = list(child_disabled_toolsets)
+    child._delegate_max_iterations = max_iterations
+    child._delegate_route = {
+        "provider": effective_provider,
+        "base_url": _safe_persisted_url(effective_base_url),
+        "api_mode": effective_api_mode,
+    }
+    child._delegate_inherited_route = not (override_provider or override_base_url)
+    child._delegate_parent_provider = getattr(parent_agent, "provider", None)
+    child._delegate_parent_api_mode = getattr(parent_agent, "api_mode", None)
+    child._delegate_parent_base_url = _safe_persisted_url(
+        _inherit_parent_base_url(parent_agent, getattr(parent_agent, "base_url", None))
+    )
     # Stable sidebar marker: delegate subagent sessions must stay out of
     # session pickers even when a parent delete orphans them (parent_session_id
     # → NULL). Mirrors /branch's ``_branched_from`` pattern — see
@@ -1795,6 +1853,27 @@ def _apply_summary_budget(results: List[Dict[str, Any]], parent_agent) -> None:
         )
 
 
+def _child_persistence_metadata(child, parent_agent, status: str) -> Dict[str, Any]:
+    """返回可安全落盘的恢复规格；不包含 API Key 或任何 client 对象。"""
+    return {
+        "context": getattr(child, "_delegate_context", None),
+        "child_session_id": getattr(child, "session_id", "") or "",
+        "parent_provider": getattr(child, "_delegate_parent_provider", None),
+        "parent_base_url": getattr(child, "_delegate_parent_base_url", None),
+        "parent_api_mode": getattr(child, "_delegate_parent_api_mode", None),
+        "toolsets": list(getattr(child, "_delegate_toolsets", []) or []),
+        "disabled_toolsets": list(getattr(child, "_delegate_disabled_toolsets", []) or []),
+        "max_iterations": getattr(child, "_delegate_max_iterations", None),
+        "role": getattr(child, "_delegate_role", "leaf"),
+        "route": dict(getattr(child, "_delegate_route", {}) or {}),
+        "route_request": dict(getattr(child, "_delegate_route_request", {}) or {}),
+        "inherited_route": bool(getattr(child, "_delegate_inherited_route", True)),
+        "status": status,
+        "task_index": getattr(child, "_delegate_task_index", 0),
+        "resume_mode": "MANUAL_CONTINUE",
+    }
+
+
 def _run_single_child(
     task_index: int,
     goal: str,
@@ -1807,6 +1886,32 @@ def _run_single_child(
     Returns a structured result dict.
     """
     child_start = time.monotonic()
+    _raw_claim_id = getattr(child, "_subagent_id", "") or f"idx{task_index}"
+    from tools import subagent_mail as _mail
+
+    _delegation_claim = _mail.try_claim(_raw_claim_id)
+    if _delegation_claim is None:
+        return {
+            "task_index": task_index,
+            "status": "error",
+            "summary": None,
+            "error": f"Subagent {_raw_claim_id} is already running or being continued in another process.",
+            "api_calls": 0,
+            "duration_seconds": 0,
+            "_child_role": getattr(child, "_delegate_role", None),
+        }
+    # 在运行开始前就留下 durable record；即使进程中止，也能按 goal/route 找回子 Agent。
+    try:
+        _mail.save_child(
+            getattr(child, "_subagent_id", "") or f"idx{task_index}",
+            goal=str(goal or ""),
+            messages=getattr(child, "_session_messages", None) if isinstance(getattr(child, "_session_messages", None), list) else None,
+            model=str(getattr(child, "model", "") or ""),
+            session_id=str(getattr(parent_agent, "session_id", "") or ""),
+            metadata=_child_persistence_metadata(child, parent_agent, "running"),
+        )
+    except Exception as exc:
+        logger.debug("initial subagent record save failed: %s", exc)
 
     # Get the progress callback from the child agent
     child_progress_cb = getattr(child, "tool_progress_callback", None)
@@ -2371,12 +2476,23 @@ def _run_single_child(
             # 2026-10-18：把子 agent 的会话落盘并留一份可续聊句柄（DSH continuable child 语义）
             try:
                 from tools import subagent_mail as _mail
-                _child_msgs = getattr(child, "messages", None)
+                _child_msgs = _result_messages
+                _entry = locals().get("entry") or {}
+                _result_messages = locals().get("result")
+                if isinstance(_result_messages, dict):
+                    _result_messages = _result_messages.get("messages")
+                if not isinstance(_result_messages, list):
+                    _result_messages = getattr(child, "_session_messages", None)
                 _mail.save_child(
                     _subagent_id,
                     goal=str(goal or ""),
                     messages=_child_msgs if isinstance(_child_msgs, list) else None,
                     model=str(getattr(child, "model", "") or ""),
+                    session_id=str(getattr(parent_agent, "session_id", "") or ""),
+                    summary=str(_entry.get("summary") or _entry.get("error") or "")[:2000],
+                    metadata=_child_persistence_metadata(
+                        child, parent_agent, str(_entry.get("status") or "unknown")
+                    ),
                 )
                 with _continuable_lock:
                     _continuable[_subagent_id] = {"agent": child, "saved_at": time.time()}
@@ -2422,6 +2538,7 @@ def _run_single_child(
                 child.close()
         except Exception:
             logger.debug("Failed to close child agent after delegation")
+        _mail.release_claim(_delegation_claim)
 
 
 def _recover_tasks_from_json_string(
@@ -2447,65 +2564,292 @@ def _recover_tasks_from_json_string(
     return parsed, None
 
 
-def continue_subagent(delegation_id: str, message: str, parent_agent=None) -> str:
-    """给已跑过的子 agent 续聊一句话（借鉴 DSH 的 continuable children + 持久邮箱）。
+def _safe_resume_history(messages: list) -> tuple[list, Optional[str]]:
+    """去掉崩溃时未完成的 tool-call 尾部；拒绝把新 user 接到旧 user 后。"""
+    history = list(messages or [])
+    for index, message in enumerate(history):
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        expected = {
+            str(call.get("id"))
+            for call in (message.get("tool_calls") or [])
+            if isinstance(call, dict) and call.get("id")
+        }
+        if not expected:
+            continue
+        answered = {
+            str(row.get("tool_call_id"))
+            for row in history[index + 1:]
+            if isinstance(row, dict) and row.get("role") == "tool" and row.get("tool_call_id")
+        }
+        if not expected.issubset(answered):
+            history = history[:index]
+            break
+    if not history:
+        return [], "empty_transcript"
+    if history[-1].get("role") == "user":
+        return [], "The transcript ends with an unanswered user turn; review it before continuing."
+    return history, None
 
-    行为：
-      - 子 agent 仍在内存（同一进程生命周期内）→ 直接 ``run_conversation`` 续跑，返回新回答；
-      - 已不在内存（服务重启/句柄被驱逐）→ 不假装能续，返回可操作说明 + transcript 路径。
-    无论哪种情况，消息都会先写进**持久邮箱**（tools/subagent_mail.py），不会丢。
+
+def continue_subagent(delegation_id: str, message: str, parent_agent=None) -> str:
+    """从持久 transcript 冷启动一个子 Agent 并追加一条 user turn。
+
+    不恢复旧进程对象，也不自动重放工具。凭证从当前父 Agent/配置重新解析；
+    endpoint 未变时可换 key，endpoint 改变时返回 route_changed。pending 消息只在
+    成功产生非中断结果后标为 delivered。
     """
     did = str(delegation_id or "").strip()
     msg = str(message or "").strip()
     if not did or not msg:
-        return "[delegate_message] 需要 delegation_id 与非空 message"
+        return json.dumps({"status": "error", "error": "subagent_id and non-empty message are required"}, ensure_ascii=False)
+    if parent_agent is None:
+        return json.dumps({"status": "error", "error": "continue requires a parent agent context"}, ensure_ascii=False)
+    from tools import subagent_mail as _mail
+
+    info = _mail.load_child(did)
+    if not info:
+        return json.dumps({"status": "error", "error": f"Unknown subagent: {did}"}, ensure_ascii=False)
+    owner = str(info.get("session_id") or "")
+    current_owner = str(getattr(parent_agent, "session_id", "") or "")
+    if owner and current_owner and owner != current_owner:
+        return json.dumps({"status": "ownership_mismatch", "error": "This subagent belongs to a different parent session."}, ensure_ascii=False)
+    with _continuable_lock:
+        if _continue_jobs.get(did):
+            return json.dumps({"status": "error", "error": f"continue already in progress: {did}"}, ensure_ascii=False)
+        _continue_jobs[did] = True
+    with _active_subagents_lock:
+        active = _active_subagents.get(did)
+    if active is not None:
+        _mail.queue_message(did, msg)
+        with _continuable_lock:
+            _continue_jobs.pop(did, None)
+        return json.dumps({
+            "status": "running",
+            "subagent_id": did,
+            "message": "The original subagent is still running; message queued in its durable mailbox.",
+        }, ensure_ascii=False)
+    _delegation_claim = _mail.try_claim(did)
+    if _delegation_claim is None:
+        with _continuable_lock:
+            _continue_jobs.pop(did, None)
+        return json.dumps({"status": "error", "error": f"subagent is running or being continued elsewhere: {did}"}, ensure_ascii=False)
+
+    child = None
     try:
-        from tools import subagent_mail as _mail
-    except Exception:
-        _mail = None
-    if _mail is not None:
+        if bool(info.get("inherited_route", True)):
+            current_provider = str(getattr(parent_agent, "provider", "") or "")
+            current_url = _safe_persisted_url(
+                _inherit_parent_base_url(parent_agent, getattr(parent_agent, "base_url", None))
+            )
+            old_provider = str(info.get("parent_provider") or "")
+            old_url = _normalized_runtime_url(info.get("parent_base_url"))
+            old_api_mode = str(info.get("parent_api_mode") or "")
+            current_api_mode = str(getattr(parent_agent, "api_mode", "") or "")
+            if old_api_mode and current_api_mode != old_api_mode:
+                return json.dumps({
+                    "status": "route_changed",
+                    "error": "The parent transport (api_mode) changed; spawn a new task instead of replaying this transcript.",
+                    "subagent_id": did,
+                    "expected": {"api_mode": old_api_mode},
+                    "actual": {"api_mode": current_api_mode},
+                }, ensure_ascii=False)
+            if (old_provider or old_url) and (current_provider != old_provider or current_url != old_url):
+                return json.dumps({
+                    "status": "route_changed",
+                    "error": "The parent provider or endpoint changed; spawn a new task instead of continuing this transcript.",
+                    "subagent_id": did,
+                    "expected": {"provider": old_provider, "base_url": old_url},
+                    "actual": {"provider": current_provider, "base_url": current_url},
+                }, ensure_ascii=False)
+            creds = {
+                "model": info.get("model") or None,
+                "provider": None,
+                "base_url": None,
+                "api_key": None,
+                "api_mode": None,
+                "request_overrides": None,
+                "max_output_tokens": None,
+            }
+        else:
+            route_request = info.get("route_request") or info.get("route") or {}
+            creds = _resolve_delegation_credentials(route_request, parent_agent)
+            if not creds.get("model"):
+                creds["model"] = info.get("model") or None
+
+        history = info.get("messages") if isinstance(info.get("messages"), list) else []
+        child_session_id = str(info.get("child_session_id") or "")
+        session_db = getattr(parent_agent, "_session_db", None)
+        if child_session_id and session_db is not None:
+            try:
+                if hasattr(session_db, "get_messages_as_conversation"):
+                    stored = session_db.get_messages_as_conversation(
+                        child_session_id, repair_alternation=True
+                    )
+                elif hasattr(session_db, "get_messages"):
+                    stored = session_db.get_messages(child_session_id)
+                else:
+                    stored = []
+                if len(stored) > len(history):
+                    history = stored
+            except Exception as exc:
+                logger.debug("failed to hydrate subagent transcript from SessionDB: %s", exc)
+        history, history_error = _safe_resume_history(history)
+        if history_error:
+            return json.dumps({"status": "review_required", "error": history_error, "subagent_id": did}, ensure_ascii=False)
+        if not history:
+            return json.dumps({"status": "empty_transcript", "error": f"No persisted transcript for {did}"}, ensure_ascii=False)
+
+        import model_tools as _model_tools
+
+        parent_tool_names = list(_model_tools._last_resolved_tool_names)
+        child = _build_child_agent(
+            task_index=int(info.get("task_index") or 0),
+            goal=str(info.get("goal") or ""),
+            context=info.get("context"),
+            toolsets=list(info.get("toolsets") or []) or None,
+            model=creds.get("model"),
+            max_iterations=int(info.get("max_iterations") or DEFAULT_MAX_ITERATIONS),
+            task_count=1,
+            parent_agent=parent_agent,
+            override_provider=creds.get("provider"),
+            override_base_url=creds.get("base_url"),
+            override_api_key=creds.get("api_key"),
+            override_api_mode=creds.get("api_mode"),
+            override_request_overrides=creds.get("request_overrides"),
+            override_max_tokens=creds.get("max_output_tokens"),
+            override_acp_command=creds.get("command"),
+            override_acp_args=creds.get("args"),
+            role=str(info.get("role") or "leaf"),
+            disabled_toolsets=list(info.get("disabled_toolsets") or []),
+        )
+        expected_tools = set(info.get("toolsets") or [])
+        actual_tools = set(getattr(child, "_delegate_toolsets", []) or [])
+        expected_disabled = set(info.get("disabled_toolsets") or [])
+        actual_disabled = set(getattr(child, "_delegate_disabled_toolsets", []) or [])
+        if hasattr(child, "_delegate_toolsets") and (
+            expected_tools != actual_tools
+            or (expected_disabled and expected_disabled != actual_disabled)
+        ):
+            return json.dumps({
+                "status": "toolsets_changed",
+                "error": "The child's enabled or disabled toolsets changed; review permissions before continuing.",
+                "subagent_id": did,
+                "expected": {"toolsets": sorted(expected_tools), "disabled_toolsets": sorted(expected_disabled)},
+                "actual": {"toolsets": sorted(actual_tools), "disabled_toolsets": sorted(actual_disabled)},
+            }, ensure_ascii=False)
+        if not bool(info.get("inherited_route", True)):
+            expected_route = info.get("route") or {}
+            actual_route = getattr(child, "_delegate_route", {}) or {}
+            if any(actual_route.get(key) != expected_route.get(key) for key in ("provider", "base_url", "api_mode")):
+                return json.dumps({
+                    "status": "route_changed",
+                    "error": "The delegation provider, endpoint, or transport changed; spawn a new task instead.",
+                    "subagent_id": did,
+                    "expected": expected_route,
+                    "actual": actual_route,
+                }, ensure_ascii=False)
+        child._delegate_route_request = dict(info.get("route_request") or {})
+        child._subagent_id = did
+        if child_session_id:
+            child.session_id = child_session_id
+        child._delegate_saved_tool_names = parent_tool_names
+        _register_subagent({
+            "subagent_id": did,
+            "parent_id": getattr(parent_agent, "_subagent_id", None),
+            "goal": info.get("goal") or "",
+            "model": getattr(child, "model", "") or "",
+            "status": "continuing",
+            "agent": child,
+        })
         try:
             _mail.queue_message(did, msg)
-        except Exception:
-            pass
-    with _continuable_lock:
-        rec = _continuable.get(did)
-    child = rec.get("agent") if isinstance(rec, dict) else None
-    if child is not None:
-        pending = []
-        if _mail is not None:
-            try:
-                pending = _mail.take_pending(did)
-            except Exception:
-                pending = []
-        text = "\n\n".join(pending) if pending else msg
-        try:
+            pending = _mail.pending_messages(did)
+            text = "\n\n".join(pending) if pending else msg
             result = child.run_conversation(
                 user_message=text,
-                task_id=str(getattr(child, "_task_id", "") or ""),
+                conversation_history=copy.deepcopy(history),
+                task_id=child_session_id or getattr(child, "session_id", ""),
             )
-            summary = result.get("summary") if isinstance(result, dict) else None
-            msgs = result.get("messages") if isinstance(result, dict) else None
-            if _mail is not None:
+            summary = result.get("final_response") if isinstance(result, dict) else None
+            interrupted = bool(result.get("interrupted")) if isinstance(result, dict) else False
+            failed = bool(result.get("failed")) if isinstance(result, dict) else True
+            completed = bool(result.get("completed")) if isinstance(result, dict) else False
+            messages = result.get("messages") if isinstance(result, dict) else None
+            if not isinstance(messages, list):
+                messages = getattr(child, "_session_messages", None)
+            if not isinstance(messages, list):
+                messages = history
+            if interrupted or failed or not completed:
+                outcome = "interrupted" if interrupted else ("failed" if failed else "incomplete")
                 _mail.save_child(
                     did,
-                    goal=str(getattr(child, "_delegate_goal", "") or ""),
-                    messages=msgs if isinstance(msgs, list) else None,
-                    model=str(getattr(child, "model", "") or ""),
-                    summary=str(summary or "")[:2000],
+                    goal=str(info.get("goal") or ""),
+                    messages=messages,
+                    model=str(getattr(child, "model", "") or info.get("model") or ""),
+                    session_id=str(getattr(parent_agent, "session_id", "") or ""),
+                    summary=str(summary or result.get("error") or "")[:2000],
+                    metadata=_child_persistence_metadata(child, parent_agent, outcome),
                 )
-            return str(summary or "[delegate_message] 子 agent 已回复（无摘要）")
-        except Exception as e:
-            return f"[delegate_message] 续聊失败：{e}（这条消息已入队 {did}，可稍后重试）"
-    info = _mail.load_child(did) if _mail is not None else {}
-    path = _mail._path(did) if _mail is not None else ""
-    n = len((info or {}).get("messages") or [])
-    return (
-        f"[delegate_message] 子 agent {did} 已不在本进程内存（服务重启过或句柄被驱逐），无法直接续聊。"
-        f"这条消息已写入持久邮箱；它的会话记录（{n} 条）在 {path}。"
-        "要接着做同一件事：用 delegate_task(goal=<原目标>, context=<这条消息>）重新派发，"
-        "并在 context 里附上该 transcript 路径（新子 agent 可自行 read_file 回看）。"
-    )
+                return json.dumps({
+                    "status": outcome,
+                    "subagent_id": did,
+                    "summary": summary or "",
+                    "error": result.get("error") or f"Continuation did not complete ({outcome}).",
+                    "message": "Pending mailbox text was retained for review; no delivery was acknowledged.",
+                }, ensure_ascii=False)
+            saved = _mail.save_child(
+                did,
+                goal=str(info.get("goal") or ""),
+                messages=messages,
+                model=str(getattr(child, "model", "") or info.get("model") or ""),
+                session_id=str(getattr(parent_agent, "session_id", "") or ""),
+                summary=str(summary or "")[:2000],
+                metadata=_child_persistence_metadata(child, parent_agent, "completed"),
+            )
+            if not saved:
+                return json.dumps({
+                    "status": "persistence_error",
+                    "subagent_id": did,
+                    "summary": summary or "",
+                    "error": "The continuation finished but its transcript could not be persisted; pending text was retained.",
+                }, ensure_ascii=False)
+            if not _mail.mark_delivered(did, pending):
+                return json.dumps({
+                    "status": "persistence_error",
+                    "subagent_id": did,
+                    "summary": summary or "",
+                    "error": "The continuation finished but mailbox acknowledgement failed; review before retrying.",
+                }, ensure_ascii=False)
+            with _continuable_lock:
+                _continuable[did] = {"agent": child, "saved_at": time.time()}
+                _over = len(_continuable) - _MAX_CONTINUABLE
+                for _k in list(_continuable.keys())[:_over if _over > 0 else 0]:
+                    _continuable.pop(_k, None)
+            return json.dumps({
+                "status": "completed",
+                "subagent_id": did,
+                "session_id": getattr(child, "session_id", "") or child_session_id,
+                "summary": summary or "",
+                "resumed": "persistent_transcript",
+            }, ensure_ascii=False)
+        finally:
+            import model_tools as _model_tools
+
+            _model_tools._last_resolved_tool_names = parent_tool_names
+            _unregister_subagent(did)
+    except Exception as exc:
+        logger.info("continue_subagent(%s) failed: %s", did, exc)
+        return json.dumps({"status": "error", "error": str(exc), "subagent_id": did}, ensure_ascii=False)
+    finally:
+        if child is not None and hasattr(child, "close"):
+            try:
+                child.close()
+            except Exception:
+                pass
+        _mail.release_claim(_delegation_claim)
+        with _continuable_lock:
+            _continue_jobs.pop(did, None)
 
 
 def delegate_task(
@@ -2516,6 +2860,9 @@ def delegate_task(
     role: Optional[str] = None,
     background: Optional[bool] = None,
     parent_agent=None,
+    action: Optional[str] = None,
+    subagent_id: Optional[str] = None,
+    message: Optional[str] = None,
 ) -> str:
     """
     Spawn one or more child agents to handle delegated tasks.
@@ -2533,6 +2880,21 @@ def delegate_task(
     """
     if parent_agent is None:
         return tool_error("delegate_task requires a parent agent context.")
+
+    action_name = str(action or "spawn").strip().lower()
+    if action_name == "list":
+        from tools import subagent_mail as _mail
+
+        records = _mail.list_children(str(getattr(parent_agent, "session_id", "") or ""), limit=50)
+        return json.dumps({"status": "ok", "children": records, "count": len(records)}, ensure_ascii=False)
+    if action_name == "continue":
+        return continue_subagent(
+            str(subagent_id or ""),
+            str(message or goal or ""),
+            parent_agent=parent_agent,
+        )
+    if action_name != "spawn":
+        return tool_error(f"Unknown delegate_task action: {action_name}. Use spawn, list, or continue.")
 
     # Operator-controlled kill switch — lets the TUI freeze new fan-out
     # when a runaway tree is detected, without interrupting already-running
@@ -2692,6 +3054,8 @@ def delegate_task(
                 override_acp_args=creds.get("args"),
                 role=effective_role,
             )
+            # 无密钥路由重建参数；用于重启后的显式 delegation provider 恢复。
+            child._delegate_route_request = _safe_route_request(cfg)
             # Override with correct parent tool names (before child construction mutated global)
             child._delegate_saved_tool_names = _parent_tool_names
             # Tee the child's progress events into its live transcript log.
@@ -3490,12 +3854,14 @@ def _build_top_level_description() -> str:
         "- Mechanical multi-step work with no reasoning needed -> use execute_code\n"
         "- Single tool call -> just call the tool directly\n"
         "- Tasks needing user interaction -> subagents cannot use clarify\n"
-        "- Durable long-running work that must outlive the current turn -> "
+        "- Unattended long-running work that must continue without review -> "
         "use cronjob (action='create') or terminal(background=True, "
-        "notify_on_complete=True) instead. Background delegations are NOT "
-        "durable: if the parent session is closed (/new) or the process exits "
-        "before a subagent finishes, that subagent's work is discarded, and "
-        "/stop cancels every running background subagent.\n\n"
+        "notify_on_complete=True). Completed subagent transcripts and recovery "
+        "specs are durable: use action='list' to find them, then action='continue' "
+        "with subagent_id + message to rebuild the child and append a turn after "
+        "a restart. In-flight attempts are not transparently replayed; review "
+        "the last tool result before continuing, and never assume an uncertain "
+        "external side effect did not happen.\n\n"
         "IMPORTANT:\n"
         "- Subagents have NO memory of your conversation. Pass all relevant "
         "info (file paths, error messages, constraints) via the 'context' field.\n"
@@ -3673,6 +4039,23 @@ DELEGATE_TASK_SCHEMA = {
                     "backward compatibility."
                 ),
             },
+            "action": {
+                "type": "string",
+                "enum": ["spawn", "list", "continue"],
+                "description": (
+                    "spawn (default) starts new work. list returns this session's "
+                    "durable child records. continue rebuilds one existing child "
+                    "from its persisted transcript and appends message."
+                ),
+            },
+            "subagent_id": {
+                "type": "string",
+                "description": "Existing child id (for action=continue), for example sa-0-1a2b3c4d.",
+            },
+            "message": {
+                "type": "string",
+                "description": "Follow-up user turn for action=continue; goal is accepted as a fallback.",
+            },
         },
         "required": [],
     },
@@ -3734,6 +4117,9 @@ registry.register(
         role=args.get("role"),
         background=_model_background_value(args, kw.get("parent_agent")),
         parent_agent=kw.get("parent_agent"),
+        action=args.get("action"),
+        subagent_id=args.get("subagent_id"),
+        message=args.get("message"),
     ),
     check_fn=check_delegate_requirements,
     emoji="🔀",

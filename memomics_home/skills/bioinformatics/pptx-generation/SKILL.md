@@ -628,3 +628,6 @@ Review the code for these common layout issues before saving:
 | - | - | - | 2026-10-05 | build_agent_paradigms_ppt_v2.py | - | - |  |
 | - | - | - | 2026-10-05 | render_slide_previews.py | - | - |  |
 | - | - | - | 2026-10-05 | render_slide_previews.py | - | - |  |
+| - | - | - | 2026-11-28 | 中文字体 | - | - |  |
+| - | - | - | 2026-11-28 | build_ppt_visual.py | - | - |  |
+| - | - | - | 2026-11-28 | build_ppt_visual.py | - | - |  |

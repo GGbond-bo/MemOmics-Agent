@@ -156,6 +156,45 @@ class TodoStore:
 
         return "\n".join(lines)
 
+    def format_turn_reminder(self) -> Optional[str]:
+        """Render the authoritative unfinished list for EVERY model turn.
+
+        Compression snapshots alone are insufficient: a long running task can
+        span many ordinary turns before compaction happens. This compact,
+        ephemeral system-prompt tail is regenerated from the live store each
+        turn, so earlier pending work remains visible without accumulating
+        duplicate reminder messages in the transcript.
+        """
+        markers = {
+            "in_progress": "[>]",
+            "pending": "[ ]",
+            "waiting_review": "[review]",
+        }
+        active = [
+            item for item in self._items
+            if item.get("status") in markers
+        ]
+        if not active:
+            return None
+        lines = [
+            "[ACTIVE TODO REMINDER — regenerated every turn from the live task list]",
+            "Earlier unfinished work remains mandatory; long context must not make you forget it.",
+        ]
+        for item in active[:20]:
+            status = item["status"]
+            content = str(item.get("content") or "")[:300]
+            lines.append(f"- {markers[status]} {item['id']}. {content} ({status})")
+        if len(active) > 20:
+            lines.append(f"- … {len(active) - 20} more active items; call todo with no arguments to read them.")
+        lines += [
+            "Execution contract:",
+            "1. The current user message has priority. On execution/automatic-continuation turns, work from this list in order.",
+            "2. Keep exactly one item in_progress. After real output is verified, mark that item completed IMMEDIATELY, then advance the next pending item.",
+            "3. Never claim the whole task is complete while any item above remains. Completed items disappear from this reminder; cancelled items require an explicit scope change.",
+            "4. If the user changes scope, revise the list with todo instead of silently dropping earlier tasks.",
+        ]
+        return "\n".join(lines)
+
     @staticmethod
     def _cap_content(content: str) -> str:
         """Truncate oversized todo content to MAX_TODO_CONTENT_CHARS.
@@ -303,8 +342,10 @@ def check_todo_requirements() -> bool:
 TODO_SCHEMA = {
     "name": "todo",
     "description": (
-        "Manage your task list for the current session. Use for complex tasks "
-        "with 3+ steps or when the user provides multiple tasks. "
+        "Manage your task list for the current session. MUST use for any "
+        "multi-step execution task (2+ real actions), multiple deliverables, "
+        "or multiple user requests; simple one-step questions need no list. "
+        "Split the work before acting instead of merely describing a plan. "
         "Call with no parameters to read the current list.\n\n"
         "Writing:\n"
         "- Provide 'todos' array to create/update items\n"
@@ -313,10 +354,13 @@ TODO_SCHEMA = {
         "Each item: {id: string, content: string, "
         "status: pending|in_progress|waiting_review|completed|cancelled, "
         "estimated_minutes?: positive finite number}\n"
-        "List order is priority. Only ONE item in_progress at a time.\n"
-        "Mark items completed immediately when done. Use waiting_review when "
-        "work is ready for review. If something fails, cancel it and add a "
-        "revised item.\n\n"
+        "List order is priority. Only ONE item in_progress at a time. "
+        "Mark items completed immediately after each item's real output is "
+        "verified, then move the next pending item to in_progress; do not "
+        "batch all completion updates at the end. Use waiting_review when "
+        "work is ready for review. If something fails, keep it unfinished "
+        "and report the error, or cancel it only when the scope changes and "
+        "add a revised item.\n\n"
         "Always returns the full current list."
     ),
     "parameters": {

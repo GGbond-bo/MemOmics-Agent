@@ -2015,6 +2015,107 @@ class SessionDB:
         self._insert_session_row(session_id, source, **kwargs)
         return session_id
 
+    def create_session_fork(
+        self,
+        child_session_id: str,
+        *,
+        parent_session_id: str,
+        source: str,
+        model: str = None,
+        model_config: Dict[str, Any] = None,
+        system_prompt: str = None,
+        cwd: str = None,
+        title: str = None,
+        title_source: str = "auto",
+        messages: List[Dict[str, Any]],
+        receipt: Dict[str, Any],
+        idempotency_key: str = "",
+    ) -> Dict[str, Any]:
+        """Atomically create a fork and its idempotency receipt in one write transaction.
+
+        A deterministic child id (when idempotency_key is present) makes a retry or
+        a second process converge on the same row. Existing rows are only reused
+        when parent + idempotency marker match; otherwise the id is rejected.
+        """
+        clean_title = self.sanitize_title(title)
+        if title_source not in ("auto", "manual"):
+            raise ValueError("title_source must be 'auto' or 'manual'")
+
+        def _do(conn):
+            existing = conn.execute(
+                "SELECT parent_session_id, model_config, message_count, title FROM sessions WHERE id = ?",
+                (child_session_id,),
+            ).fetchone()
+            if existing is not None:
+                if existing["parent_session_id"] != parent_session_id:
+                    raise ValueError("fork child id is already bound to another parent")
+                try:
+                    saved_cfg = json.loads(existing["model_config"] or "{}")
+                except (TypeError, json.JSONDecodeError):
+                    saved_cfg = {}
+                saved_key = str((saved_cfg.get("_fork") or {}).get("idempotency_key") or "")
+                if not idempotency_key or saved_key != idempotency_key:
+                    raise ValueError("fork child id is already bound to another request")
+                return {
+                    "reused": True,
+                    "copied_messages": int(existing["message_count"] or 0),
+                    "title": existing["title"],
+                }
+
+            if clean_title:
+                conflict = conn.execute(
+                    "SELECT id FROM sessions WHERE title = ? AND id != ?",
+                    (clean_title, child_session_id),
+                ).fetchone()
+                if conflict:
+                    raise ValueError(f"Title '{clean_title}' is already in use by session {conflict['id']}")
+            conn.execute(
+                """INSERT INTO sessions (
+                   id, source, model, model_config, system_prompt,
+                   parent_session_id, cwd, title, started_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    child_session_id,
+                    source,
+                    model,
+                    json.dumps(model_config) if model_config else None,
+                    system_prompt,
+                    parent_session_id,
+                    cwd,
+                    clean_title,
+                    time.time(),
+                ),
+            )
+            total_messages, total_tool_calls = self._insert_message_rows(
+                conn, child_session_id, messages
+            )
+            conn.execute(
+                "UPDATE sessions SET message_count = ?, tool_call_count = ? WHERE id = ?",
+                (total_messages, total_tool_calls, child_session_id),
+            )
+            if clean_title and title_source == "manual":
+                # A custom fork name is a user edit just like /rename.  Store
+                # its lock in the same transaction as the fork itself so a
+                # restart cannot silently return it to automatic titling.
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+                    (f"title_source:{child_session_id}", "manual"),
+                )
+            if idempotency_key:
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)"
+                )
+                conn.execute(
+                    "INSERT INTO kv (key, value) VALUES (?, ?)",
+                    (f"session_fork:{parent_session_id}:{idempotency_key}", json.dumps(receipt, ensure_ascii=False)),
+                )
+            return {"reused": False, "copied_messages": total_messages, "title": clean_title}
+
+        return self._execute_write(_do)
+
     def record_gateway_session_peer(
         self,
         session_id: str,
@@ -3384,8 +3485,11 @@ class SessionDB:
         title: str,
         *,
         only_if_empty: bool,
+        title_source: str = None,
     ) -> bool:
         title = self.sanitize_title(title)
+        if title_source not in (None, "auto", "manual"):
+            raise ValueError("title_source must be 'auto' or 'manual'")
 
         def _do(conn):
             if only_if_empty:
@@ -3394,6 +3498,12 @@ class SessionDB:
                     (session_id,),
                 ).fetchone()
                 if current is None or current["title"] is not None:
+                    return 0
+                # A compression title transfer can leave a manually renamed
+                # predecessor temporarily NULL.  Check ownership in the same
+                # transaction so a late first-exchange auto-title cannot fill
+                # that empty slot after the user's manual rename.
+                if self._manual_title_state_in_lineage_conn(conn, session_id)["manual"]:
                     return 0
 
             if title:
@@ -3432,6 +3542,15 @@ class SessionDB:
                 f"UPDATE sessions SET title = ? WHERE id = ?{predicate}",
                 (title, session_id),
             )
+            if cursor.rowcount and title_source is not None:
+                # Title and ownership must become visible atomically.  This is
+                # used by compression continuation, where a separate marker
+                # transaction would expose an intermediate auto-looking tip.
+                conn.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)")
+                conn.execute(
+                    "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+                    (f"title_source:{session_id}", title_source),
+                )
             return cursor.rowcount
 
         rowcount = self._execute_write(_do)
@@ -3446,6 +3565,14 @@ class SessionDB:
         Empty/whitespace-only strings are normalized to None (clearing the title).
         """
         return self._set_session_title(session_id, title, only_if_empty=False)
+
+    def set_session_title_with_source(
+        self, session_id: str, title: str, source: str
+    ) -> bool:
+        """Atomically set a title and its automatic/manual ownership marker."""
+        return self._set_session_title(
+            session_id, title, only_if_empty=False, title_source=source
+        )
 
     def set_auto_title_if_empty(self, session_id: str, title: str) -> bool:
         """Set an auto-generated title only when the current title is NULL.
@@ -3464,6 +3591,76 @@ class SessionDB:
             )
             row = cursor.fetchone()
         return row["title"] if row else None
+
+    @staticmethod
+    def _manual_title_state_in_lineage_conn(conn, session_id: str) -> Dict[str, Any]:
+        """Connection-scoped variant used inside title write transactions."""
+        empty = {"manual": False, "title": None, "session_id": None}
+        if not session_id:
+            return empty
+        try:
+            row = conn.execute(
+                """
+                WITH RECURSIVE ancestors(id, depth) AS (
+                    SELECT ?, 0
+                    UNION
+                    SELECT parent.id, ancestors.depth + 1
+                    FROM ancestors
+                    JOIN sessions child ON child.id = ancestors.id
+                    JOIN sessions parent ON parent.id = child.parent_session_id
+                    WHERE parent.end_reason = 'compression'
+                )
+                SELECT sessions.id AS session_id, sessions.title AS title
+                FROM ancestors
+                JOIN sessions ON sessions.id = ancestors.id
+                JOIN kv ON kv.key = ('title_source:' || ancestors.id)
+                       AND kv.value = 'manual'
+                ORDER BY ancestors.depth
+                LIMIT 1
+                """,
+                (session_id,),
+            ).fetchone()
+        except sqlite3.OperationalError as exc:
+            # Fresh Hermes-only databases may not have the WebUI kv table yet.
+            # Every other database error must propagate: automatic title writes
+            # fail closed rather than treating "could not read the lock" as
+            # permission to replace a user's manual name.
+            if "no such table" in str(exc).lower() and "kv" in str(exc).lower():
+                return empty
+            raise
+        if row is None:
+            return empty
+        title = row["title"]
+        return {
+            "manual": True,
+            "title": title if title and str(title).strip() else None,
+            "session_id": row["session_id"],
+        }
+
+    def get_manual_title_state_in_lineage(self, session_id: str) -> Dict[str, Any]:
+        """Return the nearest manual-name marker in a compression lineage.
+
+        The current session is depth zero, so a newer manual rename supersedes
+        every ancestor.  The query deliberately follows only compression edges;
+        branch/delegate children are independent conversations.  Older databases
+        without the WebUI key/value table simply have no manual markers.
+        """
+        with self._lock:
+            return self._manual_title_state_in_lineage_conn(self._conn, session_id)
+
+    def set_session_title_source(self, session_id: str, source: str) -> None:
+        """Persist a session's automatic/manual title ownership marker."""
+        if source not in ("auto", "manual"):
+            raise ValueError("title source must be 'auto' or 'manual'")
+
+        def _do(conn):
+            conn.execute("CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT)")
+            conn.execute(
+                "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+                (f"title_source:{session_id}", source),
+            )
+
+        self._execute_write(_do)
 
     def set_session_archived(self, session_id: str, archived: bool) -> bool:
         """Archive or unarchive a session.
@@ -4012,10 +4209,26 @@ class SessionDB:
                 ):
                     if key in tip_row:
                         merged[key] = tip_row[key]
-                # 2026-10-27：压缩续写子会话的 title/preview 通常为空，直接覆盖会把
-                # 用户在根会话上手改的名字顶掉（改名"过一阵自己变回去"的真凶）。
-                # 空标题 → 沿链继承最近的非空标题；空 preview → 继承根的 preview。
-                if not (merged.get("title") or "").strip():
+                # A manual name is authoritative over every automatic title in
+                # the compression lineage, including a stale non-empty title on
+                # the current tip.  Merely falling back when the tip is NULL is
+                # insufficient: rotation and first-message writers can leave an
+                # older automatic title there after the user renamed an ancestor.
+                try:
+                    manual = self.get_manual_title_state_in_lineage(tip_id)
+                except Exception:
+                    # Listing remains available during a transient read error;
+                    # write paths above still fail closed and retry later.
+                    manual = {"manual": False, "title": None, "session_id": None}
+                if manual["manual"]:
+                    merged["title_source"] = "manual"
+                    if manual["title"]:
+                        if merged.get("title") != manual["title"]:
+                            merged["_title_inherited"] = True
+                        merged["title"] = manual["title"]
+                elif not (merged.get("title") or "").strip():
+                    # Legacy automatic/untitled chains keep the original
+                    # nearest-non-empty fallback behaviour.
                     inherited = self._nearest_chain_title(tip_id) or s.get("title")
                     if inherited:
                         merged["title"] = inherited

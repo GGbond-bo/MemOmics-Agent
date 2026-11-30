@@ -559,3 +559,5 @@ Generated adapters are in `install/`:
 | human | example_tissue | aging | 2026-10-01 | 44_mef2c_locus_from_gtf.py | - | - |  |
 | human | example_tissue | aging | 2026-10-01 | 47_mef2c_deg_heatmap.py | - | - |  |
 | human | example_tissue | aging | 2026-10-02 | 44d_mef2c_as1_audit_map.py | - | - |  |
+| - | - | - | 2026-11-28 | build_slide_dual.py | - | - |  |
+| - | - | - | 2026-11-28 | build_pptx_dual.py | - | - |  |

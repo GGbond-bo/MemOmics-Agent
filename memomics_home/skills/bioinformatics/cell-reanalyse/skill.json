@@ -1,0 +1,40 @@
+{
+  "id": "cell-reanalyse",
+  "name": "Literature Re-analysis — Router",
+  "category": "general",
+  "language": "Python",
+  "description": "文献复分析：以一篇论文的方法与结果逐句建立私有方法库（SQLite + Word 对应表 + 图表索引），再用自己的数据按逐句确认或自动模式跑数，产出可追溯的运行清单与方法与结果稿。",
+  "starting_prompt": "使用 Literature Re-analysis — Router 处理当前材料",
+  "source_dir": "skills/bioinformatics/cell-reanalyse",
+  "memomics_module": "",
+  "chains_from": [],
+  "chains_to": [],
+  "tags": [],
+  "aliases": [],
+  "trigger_level": "YEL",
+  "trigger_keywords": [
+    "复分析",
+    "文献复分析",
+    "方法复现",
+    "方法数据库",
+    "方法与结果对应表",
+    "逐句确认",
+    "私有方法库",
+    "按这篇论文的方法",
+    "用自己的数据复现",
+    "reanalyse",
+    "reanalysis",
+    "方法库建库",
+    "跑数写稿",
+    "逐句复现",
+    "复现这篇文献",
+    "方法版本快照"
+  ],
+  "when_to_use": "要把某篇论文的方法与结果拆成逐句可核对的私有方法库，并用自有数据复分析复现其分析与图表；含 Word 方法与结果对应表、SQLite 方法库、方法与图表索引 xlsx、运行清单",
+  "origin": {
+    "repo": "https://github.com/yrui-cmd/Cell",
+    "upstream_skill": "cell_reanalyse",
+    "installed_at": "2026-11-29",
+    "modifications": "frontmatter 改为 MemOmics 口径；去掉 agents/openai.yaml；正文保持原样并加适配说明"
+  }
+}
