@@ -104,6 +104,94 @@ _ZH_EN = {
     "统计方法": ["statistic"],
     "生存分析": ["survival"],
     "样本量": ["sample size", "power"],
+    # —— 临床统计/流行病学术语桥（2026-12-06；化学/材料暂不纳入）——
+    "临床": ["clinical"],
+    "临床研究": ["clinical", "cohort"],
+    "队列": ["cohort"],
+    "队列研究": ["cohort"],
+    "病例对照": ["case-control", "case control"],
+    "随机对照": ["randomized", "rct", "trial"],
+    "倾向性评分": ["propensity"],
+    "生存": ["survival"],
+    "生存曲线": ["survival", "kaplan"],
+    "随访": ["follow-up"],
+    "诊断试验": ["diagnostic", "roc", "auc"],
+    "诊断效能": ["diagnostic", "auc"],
+    "曲线下面积": ["auc", "roc"],
+    "混杂": ["confound"],
+    "多因素": ["multivariable"],
+    "亚组分析": ["subgroup"],
+    "敏感性分析": ["sensitivity analysis"],
+    "荟萃分析": ["meta-analysis"],
+    "系统评价": ["systematic review"],
+    "检验效能": ["power"],
+    "置信区间": ["confidence interval"],
+    "假设检验": ["hypothesis test"],
+    "多重比较": ["multiple comparison"],
+    "缺失值": ["missing data", "imputation"],
+    "不良事件": ["adverse event"],
+    "依从性": ["adherence"],
+    "干预": ["intervention"],
+    "对照组": ["control group"],
+    "风险比": ["hazard ratio"],
+    "比值比": ["odds ratio"],
+    "logistic回归": ["logistic", "regression"],
+    "危险因素": ["risk factor", "hazard ratio", "cox", "logistic"],
+    "结局": ["outcome"],
+    "组间比较": ["comparison", "difference"],
+    # —— 化学/材料术语桥（2026-12-07）——
+    "化学": ["chemistry"],
+    "化学合成": ["synthesis", "chemistry"],
+    "有机合成": ["organic synthesis"],
+    "合成路线": ["synthesis route"],
+    "催化": ["catalysis", "catalyst"],
+    "电催化": ["electrocatalysis"],
+    "光催化": ["photocatalysis"],
+    "电化学": ["electrochemistry"],
+    "电池": ["battery"],
+    "电极": ["electrode"],
+    "电解质": ["electrolyte"],
+    "正极": ["cathode"],
+    "负极": ["anode"],
+    "聚合物": ["polymer"],
+    "高分子": ["polymer", "macromolecule"],
+    "纳米": ["nanoparticle", "nanomaterial"],
+    "薄膜": ["thin film"],
+    "涂层": ["coating"],
+    "合金": ["alloy"],
+    "陶瓷": ["ceramic"],
+    "复合材料": ["composite"],
+    "晶体": ["crystal"],
+    "晶体结构": ["crystal structure"],
+    "衍射": ["diffraction"],
+    "光谱": ["spectroscopy", "spectra"],
+    "拉曼": ["raman"],
+    "红外光谱": ["infrared", "ftir"],
+    "核磁": ["nmr"],
+    "热重": ["tga", "thermogravimetric"],
+    "差示扫描": ["dsc", "calorimetry"],
+    "循环伏安": ["cyclic voltammetry"],
+    "阻抗": ["impedance"],
+    "吸附": ["adsorption"],
+    "分子动力学": ["molecular dynamics"],
+    "密度泛函": ["density functional", "dft"],
+    "第一性原理": ["first principles", "dft"],
+    "量子化学": ["quantum chemistry"],
+    "溶剂": ["solvent"],
+    "产率": ["yield"],
+    "纯度": ["purity"],
+    "形貌": ["morphology"],
+    "粒径": ["particle size"],
+    "力学性能": ["mechanical properties"],
+    "拉伸": ["tensile"],
+    "杨氏模量": ["young modulus"],
+    "热导率": ["thermal conductivity"],
+    "电导率": ["conductivity"],
+    "介电常数": ["dielectric"],
+    "材料科学": ["materials science"],
+    "材料计算": ["materials computation"],
+    "材料表征": ["materials characterization"],
+    "材料合成": ["materials synthesis"],
     "实验设计": ["experimental design"],
     "可视化": ["visual", "plot", "figure"],
     "作图": ["figure", "plot"],
@@ -177,10 +265,17 @@ _ZH_EN = {
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
 _ASCII_RE = re.compile(r"[a-z0-9][a-z0-9+#._\-]*")
 _STOP_TOKENS = {"the", "and", "for", "with", "you", "need", "use", "when", "this", "that",
-                "are", "分析", "数据", "使用", "适用", "需要", "一个", "可以"}
+                "are", "分析", "数据", "使用", "适用", "需要", "一个", "可以",
+                # 2026-12-06：英文虚词/两字母词会把无关技能顶上来（"or" 曾主导临床统计查询）
+                "or", "is", "to", "of", "in", "on", "at", "by", "as", "be", "it", "we", "if",
+                "so", "do", "can", "may", "all", "any", "not", "no", "its", "has", "have",
+                # 2026-12-07：中文口语 2-gram 噪声（"算一下这个…"会把文献/提交类技能顶上来）
+                "一下", "这个", "那个", "这些", "那些", "帮我", "我们", "你们", "他们",
+                "怎样", "怎么", "多少", "是否", "然后", "接着"}
 
 _lock = threading.Lock()
 _cache = {"key": None, "rows": [], "df": {}, "n": 0}
+_BRIDGE_COMPILED = None
 
 
 def index_path() -> str:
@@ -229,13 +324,27 @@ def _tokens(text: str) -> set:
 
 
 def _bridge(tokens: set) -> set:
-    """中文 token → 领域英文 token（术语桥）；长词优先已在词典按整段匹配。"""
-    out = set()
-    for zh, ens in _ZH_EN.items():
-        zh_toks = _tokens(zh)
-        if zh_toks and zh_toks <= tokens:
+    """中文 token → 领域英文 token（术语桥）；长词优先已在词典按整段匹配。
+
+    2026-12-07：词典涨到 200+ 条后，每次检索都重算每条中文键的 token 太浪费；
+    预编译成 (frozenset(zh_tokens), frozenset(en_tokens)) 后只做集合包含判断。
+    """
+    global _BRIDGE_COMPILED
+    if _BRIDGE_COMPILED is None:
+        compiled = []
+        for zh, ens in _ZH_EN.items():
+            zh_toks = _tokens(zh)
+            if not zh_toks:
+                continue
+            en_toks = set()
             for en in ens:
-                out |= _tokens(en)
+                en_toks |= _tokens(en)
+            compiled.append((frozenset(zh_toks), frozenset(en_toks)))
+        _BRIDGE_COMPILED = compiled
+    out = set()
+    for zh_toks, en_toks in _BRIDGE_COMPILED:
+        if zh_toks <= tokens:
+            out |= en_toks
     return out - tokens
 
 
@@ -245,6 +354,27 @@ def _row_fields(row: dict):
         (row["keywords"] or "").lower(),
         (row["usage"] or "").lower(),
     )
+
+
+def _field_hit(field: str, tok: str, bridged: bool) -> bool:
+    """token 是否命中字段。
+
+    2026-12-07：英文词一律要求从词首开始匹配 —— "chemistry" 不能命中
+    "immunohistochemistry"（实测把化学任务顶到染色图技能上）。
+    术语桥允许词首前缀（annotat→annotation、translat→translate），
+    原始查询词要求完整词（cellchat 命中 cellchat-v2 仍成立，因为 '-' 是边界）。
+    """
+    if tok not in field:
+        return False
+    if not tok.isascii() or not tok.isalpha():
+        return True
+    m = re.search(r"(?<![a-z0-9])" + re.escape(tok), field)
+    if not m:
+        return False
+    if bridged:
+        return True
+    end = m.end()
+    return end >= len(field) or not field[end].isalnum()
 
 
 def _load(index_file: str = None):
@@ -373,19 +503,20 @@ def search(query: str, top_k: int = 8, level: str = "", domain: str = "",
         matched = []
         for tok in expanded:
             w = 0.0
-            if tok in name_l:
+            bridged = tok not in q_tokens
+            if _field_hit(name_l, tok, bridged):
                 w = _W_NAME
-            elif tok in kw_l:
+            elif _field_hit(kw_l, tok, bridged):
                 w = _W_KW
-            elif tok in usage_l:
+            elif _field_hit(usage_l, tok, bridged):
                 w = _W_USAGE
             if w:
                 # 原词命中 > 术语桥命中：桥接是「可能相关」，不能盖过用户原话。
-                if tok not in q_tokens:
+                if bridged:
                     w *= 0.75
                 score += w * idf(tok)
                 # 只回报能让人看懂的证据：优先回报原始查询词，桥接词标注来源
-                matched.append(tok if tok in q_tokens else tok + "(桥)")
+                matched.append(tok + "(桥)" if bridged else tok)
         # 整句直配（"差异表达分析" vs "差异表达分析"）额外加权
         if q_low and (q_low in name_l or q_tight and q_tight in name_l):
             score += 12.0

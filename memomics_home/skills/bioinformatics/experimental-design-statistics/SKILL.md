@@ -598,3 +598,4 @@ export_complete_design(batch_design, design_params, output_dir = "design_results
 | human | synthetic_expression | aging | 2026-10-18 | input_integrity_audit_expr_flawed.py | - | - |  |
 | human | synthetic_expression | aging | 2026-10-18 | expr_flawed_three_gene_two_group_stats.py | - | - |  |
 | human | synthetic_expression | aging | 2026-10-18 | expr_flawed_scenario_sim_and_grading.py | - | - |  |
+| human | synthetic_expression | aging | 2026-12-07 | three_gene_two_group_stats.py | - | - |  |

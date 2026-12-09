@@ -244,6 +244,7 @@ def _ocr_text(img):
                 out.append({
                     "text": str(text).strip(),
                     "x": int(min(xs)), "y": int(min(ys)),
+                    "x2": int(max(xs)), "y2": int(max(ys)),
                     "conf": round(float(conf), 2),
                 })
         return out

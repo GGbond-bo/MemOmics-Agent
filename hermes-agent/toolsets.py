@@ -44,7 +44,7 @@ _HERMES_CORE_TOOLS = [
     # Skills
     "skills_list", "skill_view", "skill_manage",
     # 技能检索（MemOmics 索引存在时才暴露，见 tools/skills_search_tool.py 的 check_fn）
-    "skill_search", "skill_list_by_domain",
+    "skill_search", "skill_list_by_domain", "skill_gate",
     # Browser automation
     "browser_navigate", "browser_snapshot", "browser_click",
     "browser_type", "browser_scroll", "browser_back",
@@ -175,7 +175,7 @@ TOOLSETS = {
     
     "skills": {
         "description": "Access, create, edit, and manage skill documents with specialized instructions and knowledge",
-        "tools": ["skills_list", "skill_view", "skill_manage", "skill_search", "skill_list_by_domain"],
+        "tools": ["skills_list", "skill_view", "skill_manage", "skill_search", "skill_list_by_domain", "skill_gate"],
         "includes": []
     },
     

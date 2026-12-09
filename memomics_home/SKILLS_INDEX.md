@@ -213,7 +213,7 @@
 | 9 | borzoi | OpenAI4S 移植:Predict genome-wide functional tracks (RNA-seq, CAGE, DNase,... | borzoi | YEL 讨论触发 |
 | 10 | cell-reanalyse | 要把某篇论文的方法与结果拆成逐句可核对的私有方法库，并用自有数据复分析复现其分析与图表；含 Word 方法与结果对应表、SQLite 方法库、方法与图表索引 xlsx、运行清单 | 复分析, 文献复分析, 方法复现, 方法数据库, 方法与结果对应表, 逐句确认, 私有方法库, 按这篇论文的方法, 用自己的数据复现, reanalyse, reanalysis, 方法库建库, 跑数写稿, 逐句复现, 复现这篇文献, 方法版本快照 | YEL 讨论触发 |
 | 11 | cell-submission | 正文已定稿，要把论文整理成目标期刊的投稿包（格式/参考文献/图表/补充材料/Cover Letter/Title Page/声明/系统字段），或准备转投；含内置预检脚本 scan/check/fingerprint | 投稿包, 首次投稿, 投稿材料, 投稿清单, 整理投稿, Cover Letter, title page, 标题页, 作者贡献声明, 利益冲突声明, 数据可用性声明, 期刊格式适配, 参考文献格式, 转投, 格式转换, 投稿系统字段 | YEL 讨论触发 |
-| 12 | cell-svg-pptx | 把图片、截图、论文配图、柱状图/流程图/示意图/热图转成可编辑的 PPT（形状能拖节点、文字能直接改），或先位图转矢量再落 PowerPoint/Illustrator；要的不是贴图而是原生图形。 | 位图转, 转矢量, 矢量, 图片转PPT, 截图转PPT, 可编辑, 原生图形, 矢量还原, 科研图重建, 插图重绘, 配图重绘, 文字可编辑, 文字去掉, raster2pptx, illustration, 图形矢量化 | YEL 讨论触发 |
+| 12 | cell-svg-pptx | 把图片、截图、论文配图、柱状图/流程图/示意图/热图转成可编辑的 PPT（形状能拖节点、文字能直接改），或先位图转矢量再落 PowerPoint/Illustrator；要的不是贴图而是原生图形。 | 位图转, 转矢量, 矢量, 图片转PPT, 截图转PPT, 可编辑, 原生图形, 矢量还原, 配图重绘, 文字可编辑, 文字去掉, raster2pptx, illustration, 图形矢量化, cell_su7, cell_su8 | YEL 讨论触发 |
 | 13 | chai1 | OpenAI4S 移植:Structure prediction for protein, nucleic-acid, and small-mo... | chai1 | YEL 讨论触发 |
 | 14 | cns-visualization | 当你需要 CNS级可视化 时触发 —— Nature/Cell/Science级别出图模板: UMAP+DotPlot+Violin+Heatmap+Sankey | UMAP, DotPlot, 小提琴图, 火山图, 热图, Sankey, Violin, FeaturePlot, SpatialPlot | RED 必触发 |
 | 15 | coexpression-module-gene-catalog | 「这些模块里到底有哪些基因」—— 共表达/基因模块的名录展示与解读纪律，适用于 monocle3 find_gene_modules hdWGCNA/WGCNA 模块、任意 gene↔module 映射表。含三件套展示图（模块基因地图 / 全模块代表基因整页表 关键模块 top10 条形卡）、模块内排序口径（Moran's I ≠ 重要性）、以及 GO 富集前必须剔除的技术轴模块判据。 触发:模块 | coexpression, module, gene, catalog | YEL 讨论触发 |

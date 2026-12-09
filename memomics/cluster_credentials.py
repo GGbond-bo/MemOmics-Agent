@@ -1,13 +1,14 @@
-"""Windows Credential Manager storage for V5 cluster-account passwords.
+"""Windows Credential Manager and macOS Keychain storage for V5 passwords.
 
-Only a server-owned catalog account id identifies a secret.  Credentials never
+Only a server-owned catalog account id identifies a secret. Credentials never
 enter the SQLite catalog, YAML, HTTP response, command-line arguments, or
-process environment.  The Generic Credential target is additionally bound to
-the resolved application data root so a development/test installation cannot
-read the live installation's account credentials.
+process environment. The target is additionally bound to the resolved
+application data root so a development/test installation cannot read the live
+installation's account credentials.
 """
 from __future__ import annotations
 
+import base64
 import ctypes
 from ctypes import wintypes
 from dataclasses import dataclass, field
@@ -16,6 +17,8 @@ import os
 from pathlib import Path
 import re
 import struct
+import subprocess
+import sys
 import threading
 from typing import Protocol
 
@@ -222,20 +225,85 @@ if os.name == "nt":
     _CRED_PERSIST_LOCAL_MACHINE = 2
 
 
+class _MacKeychainBackend:
+    """macOS Keychain backend using the system security(1) tool.
+
+    Secret payloads are base64-encoded and written through the interactive
+    security process's stdin, never through its argv.
+    """
+
+    _SERVICE = "MemOmics"
+
+    @staticmethod
+    def _run(args, input_text=None):
+        kwargs = {"capture_output": True, "text": True, "timeout": 20}
+        if input_text is not None:
+            kwargs["input"] = input_text
+        try:
+            return subprocess.run(args, **kwargs)
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise CredentialError("credential_store_unavailable") from exc
+
+    @staticmethod
+    def _missing(result):
+        text = str(getattr(result, "stderr", "") or "").lower()
+        return result.returncode == 44 or "could not be found" in text or "item not found" in text
+
+    def read(self, target):
+        result = self._run([
+            "security", "find-generic-password", "-a", target, "-s", self._SERVICE, "-w",
+        ])
+        if self._missing(result):
+            return None
+        if result.returncode != 0:
+            raise CredentialError("credential_store_unavailable")
+        try:
+            payload = base64.b64decode(result.stdout.strip(), validate=True)
+        except Exception as exc:
+            raise CredentialError("credential_store_unavailable") from exc
+        return _decode_record(payload)
+
+    def write(self, target, password, revision):
+        payload = bytes(_encode_record(password, revision))
+        encoded = base64.b64encode(payload).decode("ascii")
+        # Only the target and public service name enter argv.  The encoded
+        # password record is consumed by security's interactive stdin.
+        command = f"add-generic-password -a {target} -s {self._SERVICE} -U -w {encoded}\n"
+        result = self._run(["security", "-i"], input_text=command)
+        if result.returncode != 0:
+            raise CredentialError("credential_store_unavailable")
+        return CredentialRecord(password=password, revision=revision)
+
+    def delete(self, target):
+        result = self._run([
+            "security", "delete-generic-password", "-a", target, "-s", self._SERVICE,
+        ])
+        if self._missing(result):
+            return False
+        if result.returncode != 0:
+            raise CredentialError("credential_store_unavailable")
+        return True
+
+
 class CredentialManagerStore:
-    """Windows Credential Manager Generic Credential implementation."""
+    """Platform credential store: Windows Credential Manager or macOS Keychain."""
 
     def __init__(self, app_home: str | os.PathLike[str]):
-        if os.name != "nt":
+        if os.name != "nt" and sys.platform != "darwin":
             raise CredentialError("credential_store_unavailable")
         self.namespace = namespace_for_app_home(app_home)
         self._lock = _namespace_lock(self.namespace)
+        self._keychain = _MacKeychainBackend() if sys.platform == "darwin" else None
 
     def target_for(self, account_id: str) -> str:
         return validate_target(_TARGET_PREFIX + self.namespace + "/" + _account_id(account_id))
 
     def _read_target(self, target: str) -> CredentialRecord | None:
         target = validate_target(target)
+        if self._keychain is not None:
+            return self._keychain.read(target)
+        if os.name != "nt":
+            raise CredentialError("credential_store_unavailable")
         pointer = ctypes.POINTER(_CREDENTIALW)()
         if not _advapi32.CredReadW(target, _CRED_TYPE_GENERIC, 0, ctypes.byref(pointer)):
             if ctypes.get_last_error() == _ERROR_NOT_FOUND:
@@ -262,6 +330,10 @@ class CredentialManagerStore:
 
     def _write_target(self, target: str, password: str, revision: int) -> CredentialRecord:
         target = validate_target(target)
+        if self._keychain is not None:
+            return self._keychain.write(target, password, revision)
+        if os.name != "nt":
+            raise CredentialError("credential_store_unavailable")
         payload = _encode_record(password, revision)
         blob = (ctypes.c_ubyte * len(payload)).from_buffer(payload)
         credential = _CREDENTIALW()
@@ -293,6 +365,9 @@ class CredentialManagerStore:
             previous = self._read_target(target)
             if previous is None:
                 return None
+            if self._keychain is not None:
+                self._keychain.delete(target)
+                return previous
             if not _advapi32.CredDeleteW(target, _CRED_TYPE_GENERIC, 0):
                 raise CredentialError("credential_store_unavailable")
             return previous

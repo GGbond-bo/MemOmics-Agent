@@ -107,6 +107,17 @@ results/<模块>/<方法>/
 
 # 细胞通讯分析 (CellChat v2)
 
+## 本地标准模板与任务适配
+
+本技能提供 `scripts/cellchat_v2_pipeline.R`：定义 CellChat 对象创建、互作推断和
+圆形网络 / 信号角色热图 / 气泡图模板函数。每个任务必须在自己的适配脚本中
+`source(".../cellchat_v2_pipeline.R")`，再传入该任务的 Seurat 对象、细胞类型列、
+分组、数据库与经审查的参数。模板不替任何数据集硬编码生物学参数，也不跳过
+分步执行、`rail_review(pre/post)` 与结果核对。
+
+Skill Gate 要求真实任务引用这个模板；只写 `library(CellChat)` 或任意自由脚本，
+不能证明使用了本技能的标准流程。查看内存对象、环境检查等观察步骤不被当作模板交付。
+
 CellChat v2配体-受体分析。和弦图/气泡图/信号角色热图。从Seurat输出链接
 
 适用场景: 多细胞类型, disease, aging, development

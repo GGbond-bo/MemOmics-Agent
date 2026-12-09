@@ -46,8 +46,25 @@ ANALYSIS_KEYWORDS = {
     "statistical": [
         "统计", "statistical", "statistic", "t-test", "ttest", "wilcoxon", "回归", "regression",
         "相关性", "correlation", "p-value", "p value", "显著性", "significant",
+        # 2026-12-06：临床统计术语
+        "临床", "队列", "随访", "生存", "倾向性评分", "亚组", "meta分析", "荟萃分析",
+        "系统评价", "诊断", "混杂", "置信区间",
+        # 2026-12-07：化学/材料
+        "化学", "催化", "光谱", "电化学", "电池", "纳米", "聚合物", "晶体", "材料科学",
     ],
 }
+
+
+_QA_HINT = __import__("re").compile(
+    r"(什么是|是什么|为什么|有什么区别|区别在哪|有何区别|区别|原理|怎么理解|如何理解|解释|是否|"
+    r"吗[？?]?$|[？?]\s*$|what is|difference|explain|why )", __import__("re").I)
+_LOOKUP_HINT = __import__("re").compile(
+    r"(搜一下|搜索|查一下|查查|找一下|最新版本|版本号|官网|文档地址|下载地址|怎么装|如何安装|"
+    r"search for|look up|latest version)", __import__("re").I)
+_EXEC_HINT = __import__("re").compile(
+    r"(跑|执行|运行|生成|画|绘|做|分析|统计|整理|导出|批量|重构|训练|拟合|计算|转换|转成|写|改|"
+    r"下载|安装|合并|拆分|清洗|run|execute|generate|create|draw|plot|analy[sz]e|fit|train|render|convert)",
+    __import__("re").I)
 
 
 def detect_analysis_level(user_message: str) -> str:
@@ -60,7 +77,14 @@ def detect_analysis_level(user_message: str) -> str:
     for kw in ANALYSIS_KEYWORDS["statistical"]:
         if kw.lower() in msg_lower:
             score += 1
-    
+
+    # 2026-12-06：纯问答 / 资料检索（"有什么区别""解释下这个报错""搜一下最新版本"）
+    # 没有执行动作 → 判回 chat。否则 "html/报告/图/CellChat" 这类词会把
+    # 闲聊与通用编程推成 analysis，连带触发 KB 门禁与技能门禁。
+    if (_QA_HINT.search(user_message) or _LOOKUP_HINT.search(user_message)) \
+            and not _EXEC_HINT.search(user_message):
+        return "chat"
+
     # 有分析关键词 + 执行意图 → analysis（含中文动作词：画/绘/读/跑）
     has_action = any(kw in msg_lower for kw in ["run", "do", "go", "start", "generate", "create", "draw", "plot",
                                                 "subset", "exec", "画", "绘", "读", "跑"])
@@ -1196,6 +1220,10 @@ class EnforcementState:
         self.session_id = session_id
         self.results_dir = results_dir
         self.skills_loaded: set = set()
+        self.skill_gate_leases: dict = {}
+        self.skill_gate_active_key: str = ""
+        self.skill_gate_pending_loads: dict = {}
+        self.skill_gate_events: list = []
         self.knowledge_searched: bool = False
         self.knowledge_gate_hits: int = 0
         self.rail_pre_done: bool = False
@@ -1291,6 +1319,9 @@ class EnforcementState:
     def to_dict(self) -> dict:
         return {
             "skills_loaded": list(self.skills_loaded),
+            "skill_gate": {"active_key": self.skill_gate_active_key,
+                           "leases": list(self.skill_gate_leases.values())[-8:],
+                           "events": self.skill_gate_events[-12:]},
             "knowledge_searched": self.knowledge_searched,
             "knowledge_gate_hits": self.knowledge_gate_hits,
             "rail_pre_done": self.rail_pre_done,
@@ -1408,19 +1439,35 @@ def clear_hard_block(session_id: str) -> bool:
     return was
 
 
+_GRILL_CFG_CACHE = {"key": None, "mode": "auto"}
+
+
 def _grill_cfg() -> str:
-    """grill 强度：config.yaml grill.mode（off|auto|required），默认 auto。"""
+    """grill 强度：config.yaml grill.mode（off|auto|required），默认 auto。
+
+    2026-12-07：每次工具调用都 yaml.safe_load 一遍 config.yaml 是执行前门禁的
+    最大开销（实测 ~10ms/次）。改为按 (mtime, size) 缓存，改配置仍即时生效。
+    """
+    _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "memomics_home", "config.yaml")
+    try:
+        _st = os.stat(_p)
+    except OSError:
+        return "auto"
+    _key = (_st.st_mtime_ns, _st.st_size)
+    if _GRILL_CFG_CACHE.get("key") == _key:
+        return _GRILL_CFG_CACHE.get("mode") or "auto"
+    _mode = "auto"
     try:
         import yaml as _y
-        _p = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "memomics_home", "config.yaml")
-        if os.path.exists(_p):
-            _d = _y.safe_load(open(_p, encoding="utf-8")) or {}
-            _m = str((_d.get("grill") or {}).get("mode") or "auto").strip().lower()
-            if _m in ("off", "auto", "required"):
-                return _m
+        with open(_p, encoding="utf-8") as _fh:
+            _d = _y.safe_load(_fh) or {}
+        _m = str((_d.get("grill") or {}).get("mode") or "auto").strip().lower()
+        if _m in ("off", "auto", "required"):
+            _mode = _m
     except Exception:
-        pass
-    return "auto"
+        _mode = "auto"
+    _GRILL_CFG_CACHE.update({"key": _key, "mode": _mode})
+    return _mode
 
 
 _GRILL_SKIP_WORDS = ("直接做", "不用问", "别问", "按默认", "你自己定", "别废话", "just do it", "go ahead")
@@ -1523,6 +1570,11 @@ def create_enforcement_callbacks(session: dict, session_emit_fn, agent_ref: list
     """
     sid = session.get("id", "")
     es = get_enforcement(sid)
+    try:
+        from tools import skill_contract_gate as _skill_contract_gate
+        _skill_contract_gate.configure_session(session)
+    except Exception:
+        _skill_contract_gate = None
     es.results_dir = session.get("results_dir", "")
     es.conclusions_dir = ""
     # P2(2026-08-10): 预算护栏从 config.yaml debate.budget 读取（缺省 3）
@@ -1683,12 +1735,58 @@ def create_enforcement_callbacks(session: dict, session_emit_fn, agent_ref: list
             _emit("enforcement", action="blocked", message=_ce["message"], code_edit=True)
             return _ce
 
+        # 普通文件/环境操作不属于科研分析：不能被后续知识库门禁误伤。
+        # 真正的科研/复杂代码仍须分别通过 Skill Gate 与 KB Gate。
+        if _skill_contract_gate is not None and _skill_contract_gate.is_ordinary_operation(
+                es, session, tool_name, args):
+            return None
+
         # 2026-11-01: KB 工具门禁 —— 分析/辩论前必须显式查 KB（不靠提示词自觉）
         _kg = knowledge_gate(es, tool_name, args)
         if _kg:
             _emit("enforcement", action="blocked", message=_kg["message"],
                   knowledge_gate=True, require=_kg.get("require"))
             return _kg
+
+        # 2026-12-05：任务级技能租约。只拦科研/复杂代码写改与执行；
+        # skill_view / skill_search 是自救工具，普通文件操作在模块内豁免。
+        if _skill_contract_gate is not None:
+            try:
+                _skill_contract_gate.observe_start(es, session, tool_call_id, tool_name, args)
+                _sg = _skill_contract_gate.check_tool_call(es, session, tool_call_id, tool_name, args)
+                if _sg.get("action") in ("block", "shadow"):
+                    _lease = _sg.get("lease") or {}
+                    _emit("skill_gate", action=_sg.get("action"), task_key=_lease.get("task_key"),
+                          skill=_lease.get("selected_skill"), tool=tool_name,
+                          choices=_sg.get("awaiting_skill_choice") or None,
+                          message=_sg.get("message") or "shadow")
+                if _sg.get("action") == "block":
+                    # 2026-12-06：技能门禁先拦时，也要让“执行前辩论判定”留痕并给出定向要求，
+                    # 否则被 Skill Gate 挡下的脚本永远拿不到辩论信号（辩论回归用例曾因此失败）。
+                    try:
+                        if _is_exec_call(tool_name, args):
+                            _sig = "%s|%s" % (tool_name, str(args)[:400])
+                            _seen = getattr(es, "_skill_gate_debate_seen", None)
+                            if _seen is None:
+                                _seen = es._skill_gate_debate_seen = set()
+                            if _sig not in _seen:
+                                _seen.add(_sig)
+                                if len(_seen) > 80:
+                                    es._skill_gate_debate_seen = set(list(_seen)[-40:])
+                                _dblk, _devs = debate_interceptor(es, tool_name, args)
+                                for _dev in _devs:
+                                    if _dev:
+                                        _emit("enforcement", **_dev)
+                    except Exception as _e_dbg:
+                        _log(f"[skill-gate] 预执行辩论判定异常（不阻塞）: {_e_dbg}", "warn")
+                    return {"blocked": True, "skill_gate": True,
+                            "task_key": (_sg.get("lease") or {}).get("task_key"),
+                            "awaiting_skill_choice": _sg.get("awaiting_skill_choice") or None,
+                            "message": _sg.get("message")}
+            except Exception as _sg_exc:
+                if os.environ.get("MEMOMICS_SKILL_GATE_STRICT") == "1":
+                    raise
+                _log("skill gate fail-open: %r" % _sg_exc, "warning")
 
         if tool_name == "skill_view":
             skill = _detect_tool_name(str(args))
@@ -1878,6 +1976,12 @@ def create_enforcement_callbacks(session: dict, session_emit_fn, agent_ref: list
         es.tool_history.append({"tool": tool_name, "args": str(args)[:200], "time": time.time(), "phase": "complete"})
         if len(es.tool_history) > 200:
             es.tool_history = es.tool_history[-200:]
+
+        if _skill_contract_gate is not None:
+            try:
+                _skill_contract_gate.observe_complete(es, session, tool_call_id, tool_name, args, result)
+            except Exception as _sg_complete_exc:
+                _log("skill gate completion ignored: %r" % _sg_complete_exc, "warning")
 
         if tool_name == "terminal" or (_is_exec_call(tool_name, args) and tool_name != "terminal"):
             es.rail_post_done = False
@@ -2632,6 +2736,17 @@ def knowledge_gate(es: EnforcementState, tool_name: str, args=None):
     if not getattr(es, "results_dir", ""):
         return None
     _d = _args_as_dict(args)
+    tool_name = str(tool_name or "")
+    # 2026-12-06：没有科研领域证据的“分析”不该被要求查知识库
+    # （做网页、画正弦曲线、解释报错都被误伤过）。有领域证据才拦。
+    try:
+        from tools import skill_contract_gate as _sgate
+        _topic_kb = "%s\n%s" % (str(getattr(es, "topic_hint", "") or ""),
+                                str(_d.get("query") or ""))
+        if not _sgate.has_domain_evidence(_topic_kb):
+            return None
+    except Exception:
+        pass
     if tool_name == "terminal":
         if _is_readonly_terminal(str(_d.get("command") or "")):
             return None

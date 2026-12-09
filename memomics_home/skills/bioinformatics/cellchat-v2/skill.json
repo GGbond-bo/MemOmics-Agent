@@ -82,5 +82,15 @@
   "cellchat v2",
   "cellchat"
  ],
- "trigger_level": "RED"
+ "trigger_level": "RED",
+ "skill_gate": {
+  "required_tools": [
+   "execute_r",
+   "terminal",
+   "remote_cluster"
+  ],
+  "required_scripts": [
+   "cellchat_v2_pipeline.R"
+  ]
+ }
 }

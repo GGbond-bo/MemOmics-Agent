@@ -37,6 +37,7 @@ from . import headroom_tool
 from . import guardian
 from . import session_memory
 from . import vision_tool
+from . import layout_review
 from . import reference_library
 from . import literature_library
 from . import remote_cluster

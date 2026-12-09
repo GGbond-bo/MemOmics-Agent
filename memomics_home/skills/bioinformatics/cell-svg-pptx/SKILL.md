@@ -2,7 +2,7 @@
 name: cell-svg-pptx
 description: "把 PNG/JPG/TIFF 图片或论文配图截图转成可编辑的 PowerPoint 原生图形：颜色分层提取真实轮廓生成可拖节点的自由形状，OCR 把文字以原生文本框放回。全本地运行，不需要付费路径识别服务或外部 token。"
 when_to_use: "把图片、截图、论文配图、柱状图/流程图/示意图/热图转成可编辑的 PPT（形状能拖节点、文字能直接改），或先位图转矢量再落 PowerPoint/Illustrator；要的不是贴图而是原生图形。"
-trigger_keywords: ["位图转", "转矢量", "矢量", "图片转PPT", "截图转PPT", "可编辑", "原生图形", "矢量还原", "科研图重建", "插图重绘", "配图重绘", "文字可编辑", "文字去掉", "raster2pptx", "illustration", "图形矢量化"]
+trigger_keywords: ["位图转", "转矢量", "矢量", "图片转PPT", "截图转PPT", "可编辑", "原生图形", "矢量还原", "配图重绘", "文字可编辑", "文字去掉", "raster2pptx", "illustration", "图形矢量化", "cell_su7", "cell_su8"]
 trigger_level: YEL 讨论触发
 ---
 
@@ -112,3 +112,11 @@ $PY scripts/raster2pptx.py --input fig.png --output fig.pptx --engine vtracer
 - [ ] 报告 `quality.verdict` 为 `ok` 或已就 `warn/distorted` 向用户说明
 - [ ] `warnings` 里的 OCR 低置信项已人工核对
 - [ ] 关键数值（百分比、P 值、样本量）逐字核对过——OCR 可能把 `8` 认成 `B`
+
+## Proven Scripts
+
+> Auto-generated from actual analysis runs. Each row records a successful execution.
+
+| 物种 | 组织 | 方向 | 日期 | 脚本 | auto | user | ✔ |
+|------|------|------|------|------|------|------|----|
+| - | figure | figure_rebuild | 2026-12-03 | build_organoid_slide.py + build_organoid_pptx.py | - | - |  |

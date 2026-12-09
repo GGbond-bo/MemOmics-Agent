@@ -20,7 +20,7 @@ import os
 import re
 import time
 from contextlib import contextmanager
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Dict, Iterator, List, Optional
 
@@ -467,18 +467,31 @@ def run_all(home: Optional[str] = None, *, do_distill: bool = True) -> Dict:
         return out
 
 
-def should_auto_run(home: Optional[str] = None, hours: float = 6.0) -> bool:
+def auto_run_schedule(home: Optional[str] = None, hours: float = 6.0) -> Dict:
+    """返回真实自动调度计划：成功 6 小时，失败 15 分钟；从未运行则立即到期。"""
     state = _read_state(_home(home))
-    last = state.get("last_run", "")
-    if not last:
-        return True
-    try:
-        dt = datetime.strptime(last, "%Y-%m-%d %H:%M:%S")
-    except ValueError:
-        return True
-    # 失败只允许退避 15 分钟后重试；成功按正常间隔。
-    interval = min(hours, 0.25) if state.get("last_ok") is False else hours
-    return (datetime.now() - dt).total_seconds() >= interval * 3600
+    now = datetime.now()
+    interval_hours = 0.25 if state.get("last_ok") is False else float(hours)
+    last_raw = str(state.get("last_run") or "")
+    last = None
+    if last_raw:
+        try:
+            last = datetime.strptime(last_raw, "%Y-%m-%d %H:%M:%S")
+        except ValueError:
+            last = None
+    next_at = now if last is None else last + timedelta(hours=interval_hours)
+    seconds = max(0, int((next_at - now).total_seconds()))
+    return {
+        "due": last is None or now >= next_at,
+        "last_run": last_raw,
+        "next_run": next_at.strftime("%Y-%m-%d %H:%M:%S"),
+        "seconds": seconds,
+        "interval_hours": interval_hours,
+    }
+
+
+def should_auto_run(home: Optional[str] = None, hours: float = 6.0) -> bool:
+    return bool(auto_run_schedule(home, hours)["due"])
 
 
 def status(home: Optional[str] = None) -> Dict:
@@ -530,6 +543,7 @@ def status(home: Optional[str] = None) -> Dict:
     out["last_ok"] = state.get("last_ok")
     out["last_errors"] = state.get("errors", [])
     out["attempts"] = state.get("attempts", 0)
+    out["auto_run"] = auto_run_schedule(h)
     return out
 
 
@@ -550,6 +564,9 @@ def render_report(st: Optional[Dict] = None) -> str:
                  f"失效 {rv.get('stale', 0)} / 驳回 {rv.get('rejected', 0)}")
     lines.append(f"- 上次运行：{st.get('last_run') or '（从未）'}；"
                  f"结果={st.get('last_ok') if st.get('last_ok') is not None else '未知'}")
+    auto = st.get("auto_run") or {}
+    if auto:
+        lines.append(f"- 下次自动运行：{auto.get('next_run') or '待计算'}")
     return "\n".join(lines)
 
 

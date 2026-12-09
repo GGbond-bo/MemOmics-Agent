@@ -126,6 +126,7 @@
   "/api/runtime": "public",
   "/api/sandbox/audit": "public",
   "/api/science/search": "public",
+  "/api/self-evolve/review": "public",
   "/api/self-evolve/run": "public",
   "/api/self-evolve/status": "public",
   "/api/sessions": "public",

@@ -410,32 +410,109 @@ logger = logging.getLogger("memomics")
 _SKILLS_WARMED = False
 
 # ── 自进化（沉淀 + 同步）──────────────────
-_EVO_STATE = {"running": False, "last": None}
+import threading as _evo_threading
+
+_EVO_STATE = {"running": False, "last": None, "scheduler_started": False,
+              "next_run": "", "last_error": "", "owner": None}
+_EVO_WAKE = None
+_EVO_STATE_LOCK = _evo_threading.RLock()
+_EVO_RUN_SEQ = 0
+_EVO_REVIEW_LOCKS = {}
+_EVO_REVIEW_LOCKS_GUARD = _evo_threading.Lock()
+
+
+def _claim_evo_run():
+    """进程内运行所有权：只有拥有者能清除 running，重叠调用明确返回 busy。"""
+    global _EVO_RUN_SEQ
+    with _EVO_STATE_LOCK:
+        if _EVO_STATE.get("running"):
+            return None
+        _EVO_RUN_SEQ += 1
+        owner = _EVO_RUN_SEQ
+        _EVO_STATE["running"] = True
+        _EVO_STATE["owner"] = owner
+        return owner
+
+
+def _release_evo_run(owner):
+    if owner is None:
+        return
+    with _EVO_STATE_LOCK:
+        if _EVO_STATE.get("owner") == owner:
+            _EVO_STATE["running"] = False
+            _EVO_STATE["owner"] = None
+
+
+def _evo_review_lock(skill, signature):
+    key = (str(skill), str(signature))
+    with _EVO_REVIEW_LOCKS_GUARD:
+        return _EVO_REVIEW_LOCKS.setdefault(key, _evo_threading.RLock())
+
 
 
 def _self_evolve_autostart() -> None:
-    """启动时在后台跑一次自进化（默认 6 小时一次）。
-
-    必须在线程里跑：distill 要读 5MB+ 日志，同步执行会堵事件循环。
-    """
+    """常驻调度：启动 20 秒后首检，之后成功每 6 小时、失败每 15 分钟检查。"""
+    global _EVO_WAKE
     import threading
 
-    def _run():
-        try:
-            import time as _t
-            _t.sleep(20)  # 避开启动峰值
-            from memomics import self_evolve as _se
-            if not _se.should_auto_run(MEMOMICS_HOME_DIR):
-                return
-            _EVO_STATE["running"] = True
-            _EVO_STATE["last"] = _se.run_all(MEMOMICS_HOME_DIR)
-            print("[evo] 自进化已跑完", flush=True)
-        except Exception as _e:  # noqa: BLE001
-            print("[evo] 自进化跑失败: %r" % (_e,), flush=True)
-        finally:
-            _EVO_STATE["running"] = False
+    if _EVO_STATE.get("scheduler_started"):
+        return
+    wake = threading.Event()
+    _EVO_WAKE = wake
+    _EVO_STATE["scheduler_started"] = True
 
-    threading.Thread(target=_run, name="self-evolve", daemon=True).start()
+    def _run():
+        first = True
+        while True:
+            owner = None
+            try:
+                from memomics import self_evolve as _se
+                schedule = _se.auto_run_schedule(MEMOMICS_HOME_DIR)
+                delay = 20 if first else max(5, int(schedule.get("seconds") or 0))
+                first = False
+                _EVO_STATE["next_run"] = schedule.get("next_run") or ""
+                if wake.wait(delay):
+                    wake.clear()
+                    continue
+                if not _se.should_auto_run(MEMOMICS_HOME_DIR):
+                    continue
+                owner = _claim_evo_run()
+                if owner is None:
+                    # 本进程的手动运行仍持有着状态，过一会儿再看。
+                    if wake.wait(30):
+                        wake.clear()
+                    continue
+                result = _se.run_all(MEMOMICS_HOME_DIR)
+                _EVO_STATE["last"] = result
+                if result.get("skipped") == "already_running":
+                    # 其它进程持锁：本进程立即释放显示状态，再单独退避。
+                    _release_evo_run(owner)
+                    owner = None
+                    _EVO_STATE["last_error"] = "already_running"
+                    if wake.wait(60):
+                        wake.clear()
+                elif result.get("ok"):
+                    _EVO_STATE["last_error"] = ""
+                    print("[evo] 自进化已跑完", flush=True)
+                else:
+                    _EVO_STATE["last_error"] = "; ".join(result.get("errors") or ["run failed"])
+                    print("[evo] 自进化跑失败: %s" % _EVO_STATE["last_error"], flush=True)
+            except Exception as _e:  # noqa: BLE001
+                first = False
+                _release_evo_run(owner)
+                owner = None
+                _EVO_STATE["last_error"] = "%s: %s" % (_e.__class__.__name__, _e)
+                print("[evo] 自进化跑失败: %r" % (_e,), flush=True)
+                if wake.wait(15 * 60):
+                    wake.clear()
+            finally:
+                _release_evo_run(owner)
+
+    try:
+        threading.Thread(target=_run, name="self-evolve", daemon=True).start()
+    except Exception:
+        _EVO_STATE["scheduler_started"] = False
+        raise
 
 
 @app.get("/api/self-evolve/status")
@@ -443,28 +520,106 @@ async def self_evolve_status():
     """自进化现状：沉淀了什么、放在哪、多少没被用上。"""
     try:
         from memomics import self_evolve as _se
+        st = _se.status(MEMOMICS_HOME_DIR)
         return {"ok": True, "running": _EVO_STATE["running"],
-                "status": _se.status(MEMOMICS_HOME_DIR),
-                "report": _se.render_report(_se.status(MEMOMICS_HOME_DIR))}
+                "scheduler_started": bool(_EVO_STATE.get("scheduler_started")),
+                "next_run": (st.get("auto_run") or {}).get("next_run", ""),
+                "status": st, "report": _se.render_report(st)}
     except Exception as _e:  # noqa: BLE001
         return {"ok": False, "error": "%s: %s" % (_e.__class__.__name__, _e)}
 
 
 @app.post("/api/self-evolve/run")
 async def self_evolve_run(do_distill: bool = True):
-    """手动跑一次自进化（幂等、可重复）。"""
+    """手动运行；进程内重叠与跨进程锁占用都明确返回 busy。"""
+    owner = _claim_evo_run()
+    if owner is None:
+        return JSONResponse({"ok": False, "busy": True, "error": "already_running"}, status_code=409)
+
     def _go():
         from memomics import self_evolve as _se
         return _se.run_all(MEMOMICS_HOME_DIR, do_distill=do_distill)
+
     try:
-        _EVO_STATE["running"] = True
         res = await asyncio.get_event_loop().run_in_executor(None, _go)
         _EVO_STATE["last"] = res
-        return {"ok": True, "result": res}
+        if res.get("skipped") == "already_running":
+            return JSONResponse({"ok": False, "busy": True, "error": "already_running", "result": res}, status_code=409)
+        return {"ok": bool(res.get("ok")), "result": res}
     except Exception as _e:  # noqa: BLE001
         return {"ok": False, "error": "%s: %s" % (_e.__class__.__name__, _e)}
     finally:
-        _EVO_STATE["running"] = False
+        _release_evo_run(owner)
+        if _EVO_WAKE is not None:
+            _EVO_WAKE.set()
+
+
+@app.get("/api/self-evolve/review")
+async def self_evolve_review_queue(limit: int = 5):
+    """待验证队列（只读）：默认只给面板最相关的少量候选。"""
+    try:
+        from pathlib import Path as _Path
+        from memomics import evolution_review as _er
+        n = max(1, min(int(limit or 5), 30))
+        q = await asyncio.get_event_loop().run_in_executor(
+            None, lambda: _er.queue(_Path(MEMOMICS_HOME_DIR), limit=n))
+        return {"ok": True, "queue": q}
+    except Exception as _e:  # noqa: BLE001
+        return {"ok": False, "error": "%s: %s" % (_e.__class__.__name__, _e)}
+
+
+@app.post("/api/self-evolve/review")
+async def self_evolve_review_submit(payload: dict = None, request: Request = None):
+    """提交候选评审；verified 只接受四步闸门证据，不在 Web 进程执行任意脚本。"""
+    payload = payload or {}
+    token = (request.headers.get("x-memory-token", "") if request else "") \
+        or str(payload.get("token", ""))
+    if token != _memory_api_token():
+        return JSONResponse({"error": "Unauthorized: missing/invalid memory API token"}, status_code=401)
+    skill = str(payload.get("skill") or "").strip()
+    signature = str(payload.get("signature") or "").strip()
+    verdict = str(payload.get("verdict") or "").strip().lower()
+    evidence = str(payload.get("evidence") or "").strip()
+    if verdict not in ("candidate", "verified", "stale", "rejected"):
+        return JSONResponse({"error": "invalid verdict"}, status_code=400)
+    if verdict == "verified" and payload.get("confirmed") is not True:
+        return JSONResponse({"error": "verified 需要布尔值 confirmed=true，并确认已在隔离工作区完成四步闸门"}, status_code=400)
+    try:
+        from pathlib import Path as _Path
+        from memomics import self_evolve as _se
+        from memomics import evolution_review as _er
+        from memomics.error_record import normalize_signature as _norm_sig
+        home = _Path(MEMOMICS_HOME_DIR)
+        gate = payload.get("gate") if isinstance(payload.get("gate"), dict) else {}
+
+        def _go():
+            # 同一候选的查队列、追加评审和侧车同步必须是一个进程内原子段。
+            with _evo_review_lock(skill, signature):
+                queue = _er.queue(home, limit=10000)
+                candidate = next((c for c in queue.get("candidates", [])
+                                  if c.get("skill") == skill and c.get("signature") == signature), None)
+                if candidate is None:
+                    return 404, {"error": "候选不存在或已完成评审，请刷新队列"}
+                if verdict == "verified":
+                    expected = _norm_sig(signature)
+                    before_fp = _norm_sig(gate.get("fingerprint"))
+                    negative_fp = _norm_sig(gate.get("negative_fingerprint"))
+                    if before_fp != expected or negative_fp != expected:
+                        return 400, {"error": "四步闸门指纹必须绑定当前候选签名"}
+                result = _se.review_experience(
+                    skill=skill, signature=signature, verdict=verdict, evidence=evidence,
+                    gate=gate, source="webui", home=MEMOMICS_HOME_DIR,
+                    maintenance=candidate.get("maintenance"),
+                    validation_result=str(payload.get("validation_result") or ""))
+                if not result.get("ok"):
+                    return 400, result
+                fresh = _er.queue(home, limit=5)
+                return 200, {"ok": True, "result": result, "queue": fresh}
+
+        status, body = await asyncio.get_event_loop().run_in_executor(None, _go)
+        return JSONResponse(body, status_code=status)
+    except Exception as _e:  # noqa: BLE001
+        return JSONResponse({"error": "%s: %s" % (_e.__class__.__name__, _e)}, status_code=500)
 
 
 def _schedule_evolution_sweep(session, before_count: int = 0) -> None:
@@ -3874,6 +4029,13 @@ async def _trigger_agent_turn(session, message):
             except Exception:
                 pass
             _wake_msg = ("[系统唤醒] " + str(message or "")).strip()
+            try:
+                from tools import skill_contract_gate as _skill_contract_gate
+                _skill_contract_gate.begin_turn(session, _wake_msg,
+                                                f"self-check-{session.get('_turn_start_ts')}", overlap=False,
+                                                resume=True)
+            except Exception:
+                pass
             try:
                 return agent.run_conversation(_wake_msg, conversation_history=_whist or None, task_id=session["id"])
             except TypeError as _te:
@@ -7361,6 +7523,34 @@ def _semantic_trigger_block(red_hits, user_text: str, lang: str = "zh") -> str:
     return "\n".join(lines) + "\n"
 
 
+def _skill_lease_contract(session_lang: str = "zh") -> str:
+    """任务级技能租约的规则说明（每轮注入一次，模型不用靠被拦才知道怎么走）。"""
+    if str(session_lang).lower().startswith("zh"):
+        return ("【技能租约规则（Skill Gate）】\n"
+                "1. 科研/复杂任务在写代码、跑脚本、远端执行前，必须先 skill_view 加载**当前子任务**匹配的技能；"
+                "普通文件操作、环境安装、纯计算、只读查看不受限。\n"
+                "2. task_plan.md 的 `## Current Phase` 就是租约锚点：换阶段先改 phase，再按新阶段加载技能。\n"
+                "3. 同一回合里要切到另一个分析：先 skill_gate(action='next', task='<子任务：方法+对象>')，"
+                "再 skill_view 新技能。已加载的租约不会被后来的候选排序换掉。\n"
+                "4. 候选不唯一（多个技能都说得通）：**不要自己挑**。先 ask_user 把候选和差异列给用户选，"
+                "用户答复后 skill_gate(action='select', skill='<他选的>')，再 skill_view。\n"
+                "5. 候选都不适用（例如用户明确说不要用某个方法）：先 skill_search，再 "
+                "skill_gate(action='override', reason='<≥20字，写清排除依据>')。\n"
+                "6. 被拦后不要重复提交同一段代码；按上面任一条路走。\n")
+    return ("【Skill lease rules (Skill Gate)】\n"
+            "1. Before writing/running code or submitting remote jobs for a research task, load the skill that "
+            "matches the CURRENT subtask via skill_view. Ordinary file ops, env installs, trivial computation and "
+            "read-only checks are exempt.\n"
+            "2. `## Current Phase` in task_plan.md is the lease anchor: change the phase first, then load the new skill.\n"
+            "3. To switch to another analysis inside one turn: skill_gate(action='next', task='<subtask>') first, "
+            "then skill_view the new skill.\n"
+            "4. When several candidates fit: do NOT pick one yourself. Ask the user with ask_user, then bind their "
+            "choice via skill_gate(action='select', skill='<their choice>').\n"
+            "5. If none of the candidates fit (e.g. the user excluded that method): skill_search, then "
+            "skill_gate(action='override', reason='<why the candidates do not apply>').\n"
+            "6. Never resubmit the same blocked call; take one of the paths above.\n")
+
+
 def _build_skill_injection(intent: str, domain: str, session_lang: str = "zh", user_text: str = "",
                            pinned: list = None, explicit: dict = None) -> str:
     """根据意图+领域构建系统指令（硬注入，LLM无法跳过）
@@ -7403,13 +7593,13 @@ def _build_skill_injection(intent: str, domain: str, session_lang: str = "zh", u
             "",
         ]) + "\n"
     if intent == "chat":
-        return (explicit_prefix + pinned_prefix
+        return (explicit_prefix + pinned_prefix + red_prefix
                 + _semantic_trigger_block(red_hits, user_text, session_lang)
                 + _skill_candidates_block(user_text, session_lang, exclude=red_hits))
     if intent == "self_intro":
         # 2026-09-26: 不再硬注入"必须逐字输出"的成品文案 —— 改成给模型事实参考 +
         # 语境判断要求，由模型决定怎么答（这才是"结合上下文语境"）。
-        return explicit_prefix + pinned_prefix + _semantic_trigger_block(red_hits, user_text, session_lang) + (
+        return explicit_prefix + pinned_prefix + red_prefix + _semantic_trigger_block(red_hits, user_text, session_lang) + (
             "【身份问题参考资料 —— 先判断用户在问什么，再决定怎么答】\n"
             "判断规则：\n"
             "1) 用户在问你的身份/能力（你是谁、你能做什么、介绍一下你自己…）：用下面的事实结合当前对话语境自然作答。"
@@ -7703,7 +7893,7 @@ def _build_skill_injection(intent: str, domain: str, session_lang: str = "zh", u
         lines.append("知识库查询。使用 search_knowledge_base 检索已有知识和经验。" if zh else
                      "Knowledge query. Use search_knowledge_base.")
     
-    return (explicit_prefix + pinned_prefix
+    return (explicit_prefix + pinned_prefix + red_prefix
             + _semantic_trigger_block(red_hits, user_text, session_lang)
             + _skill_candidates_block(user_text, session_lang, exclude=red_hits)
             + "\n".join(lines))
@@ -17686,6 +17876,12 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
             _es.risk_tier = "medium"
         _es.topic_hint = text  # P3(2026-10-12): 辩论门控据此判断题目类型（方案/图/统计/生信）
         _es.results_dir = session.get("results_dir", "")
+        try:
+            from tools import skill_contract_gate as _skill_contract_gate
+            _skill_contract_gate.begin_turn(session, text, f"weixin-{uuid.uuid4().hex[:12]}",
+                                            overlap=bool(session.get("running_agent")))
+        except Exception:
+            pass
         
         # 用 WebUI 同款的 _create_agent 工厂函数
         agent = _create_agent(session_id=sid, session=session)
@@ -19763,7 +19959,7 @@ def skills_catalog(q: str = "", category: str = "", limit: int = 0):  # 2026-10-
         }
         if kw:
             hay = " ".join([name, row["display"], row["description"], row["when_to_use"],
-                            " ".join(row["trigger_keywords"]), row["category"]]).lower()
+                            " ".join(row["trigger_keywords"]), " ".join(row["aliases"]), row["category"]]).lower()
             if kw not in hay:
                 continue
         items.append(row)
@@ -20281,6 +20477,252 @@ async def delete_result_items(sid: str, req: ResultDeleteRequest):
     logger.info("[MemOmics] 结果删除 sid=%s deleted=%d failed=%d", sid, len(deleted), len(failed))
     return {"ok": not failed, "deleted": deleted, "failed": failed,
             "deleted_count": len(deleted), "failed_count": len(failed)}
+
+
+# ============ 会话归档（2026-12-07）：扫描 results/ 目录 + 文件树 + 删除 ============
+# 设计目标：让用户看到每个会话占了多少磁盘、里面有什么，能删整个会话或选中条目。
+# 性能：335 个目录、9GB，首次扫描异步；删除后只重算被删目录。
+
+import shutil as _shutil
+from concurrent.futures import ThreadPoolExecutor as _TPE
+
+_ARCHIVE_SCAN_EXECUTOR = _TPE(max_workers=2, thread_name_prefix="archive-scan")
+_ARCHIVE_CACHE = {"ts": 0.0, "rows": []}
+_ARCHIVE_CACHE_TTL = 30.0  # 30 秒内不重复扫描
+
+
+def _archive_dir_size(path: str) -> tuple:
+    """递归计算目录大小与文件数。返回 (bytes, file_count, dir_count)。"""
+    total = 0
+    nfiles = 0
+    ndirs = 0
+    try:
+        for root, dirs, files in os.walk(path, onerror=lambda e: None):
+            ndirs += len(dirs)
+            for f in files:
+                try:
+                    total += os.path.getsize(os.path.join(root, f))
+                    nfiles += 1
+                except OSError:
+                    pass
+    except Exception:
+        pass
+    return total, nfiles, ndirs
+
+
+def _archive_scan_one(entry: os.DirEntry) -> dict:
+    """扫描单个会话目录。"""
+    sid = entry.name
+    if not re.fullmatch(r"memomics-[0-9a-f]{8}", sid):
+        return None
+    try:
+        size, nfiles, ndirs = _archive_dir_size(entry.path)
+        mtime = os.path.getmtime(entry.path)
+        # 会话标题（如果会话还在内存里）
+        sess = _sessions.get(sid)
+        title = (sess or {}).get("title", "") or sid
+        running = bool((sess or {}).get("running_agent")) or bool((sess or {}).get("is_running"))
+        # 项目归属
+        project_id = None
+        project_name = ""
+        try:
+            meta = _session_metadata().get_session_metadata(sid)
+            if meta:
+                project_id = meta.get("project_id")
+        except Exception:
+            pass
+        return {
+            "sid": sid, "title": title[:60], "path": entry.path,
+            "size_bytes": size, "size_mb": round(size / (1024 * 1024), 2),
+            "file_count": nfiles, "dir_count": ndirs,
+            "last_modified": datetime.fromtimestamp(mtime).strftime("%Y-%m-%d %H:%M:%S"),
+            "is_running": running,
+            "project_id": project_id,
+        }
+    except Exception:
+        return None
+
+
+def _archive_scan_all() -> list:
+    """扫描 results/ 下所有会话目录（带缓存）。"""
+    now = time.time()
+    if now - _ARCHIVE_CACHE["ts"] < _ARCHIVE_CACHE_TTL and _ARCHIVE_CACHE["rows"]:
+        return _ARCHIVE_CACHE["rows"]
+    rows = []
+    try:
+        with os.scandir(RESULTS_DIR) as it:
+            entries = [e for e in it if e.is_dir() and e.name.startswith("memomics-")]
+        # 并行扫描（最多 4 线程）
+        with _TPE(max_workers=4) as pool:
+            for row in pool.map(_archive_scan_one, entries):
+                if row:
+                    rows.append(row)
+    except Exception:
+        pass
+    rows.sort(key=lambda r: r["size_bytes"], reverse=True)
+    _ARCHIVE_CACHE.update({"ts": now, "rows": rows})
+    return rows
+
+
+@app.get("/api/archive/sessions")
+async def archive_sessions():
+    """列出所有会话的归档信息（大小、文件数、最后修改时间），按项目分组。"""
+    rows = await asyncio.to_thread(_archive_scan_all)
+    total = sum(r["size_bytes"] for r in rows)
+    # 项目分组
+    projects = {}
+    try:
+        for p in _session_metadata().list_projects():
+            projects[p["id"]] = p.get("name", p["id"])
+    except Exception:
+        pass
+    groups = {}
+    for r in rows:
+        pid = r.get("project_id") or ""
+        pname = projects.get(pid, "未归类" if not pid else pid)
+        if pid not in groups:
+            groups[pid] = {"project_id": pid, "project_name": pname, "sessions": [], "size_bytes": 0, "size_mb": 0.0}
+        groups[pid]["sessions"].append(r)
+        groups[pid]["size_bytes"] += r["size_bytes"]
+    for g in groups.values():
+        g["size_mb"] = round(g["size_bytes"] / (1024 * 1024), 2)
+        g["sessions"].sort(key=lambda r: r["size_bytes"], reverse=True)
+    group_list = sorted(groups.values(), key=lambda g: g["size_bytes"], reverse=True)
+    return {
+        "ok": True,
+        "sessions": rows,
+        "groups": group_list,
+        "summary": {
+            "total_sessions": len(rows),
+            "total_size_bytes": total,
+            "total_size_mb": round(total / (1024 * 1024), 2),
+            "total_files": sum(r["file_count"] for r in rows),
+            "total_projects": len(groups),
+        },
+    }
+
+
+def _archive_tree_node(path: str, name: str, rel: str) -> dict:
+    """构建文件树节点。"""
+    try:
+        is_dir = os.path.isdir(path)
+        size = 0
+        if is_dir:
+            size, _, _ = _archive_dir_size(path)
+        else:
+            size = os.path.getsize(path)
+        node = {
+            "name": name, "path": rel, "is_dir": is_dir,
+            "size_bytes": size, "size_mb": round(size / (1024 * 1024), 2),
+            "mtime": datetime.fromtimestamp(os.path.getmtime(path)).strftime("%Y-%m-%d %H:%M:%S"),
+        }
+        if is_dir:
+            children = []
+            try:
+                with os.scandir(path) as it:
+                    for entry in sorted(it, key=lambda e: (not e.is_dir(), e.name.lower())):
+                        child_rel = rel + "/" + entry.name if rel else entry.name
+                        children.append(_archive_tree_node(entry.path, entry.name, child_rel))
+            except Exception:
+                pass
+            node["children"] = children
+        return node
+    except Exception:
+        return {"name": name, "path": rel, "is_dir": False, "size_bytes": 0, "size_mb": 0}
+
+
+@app.get("/api/archive/sessions/{sid}/tree")
+async def archive_tree(sid: str):
+    """返回该会话目录的文件树（含每个文件大小）。"""
+    if not re.fullmatch(r"memomics-[0-9a-f]{8}", sid or ""):
+        return JSONResponse({"error": "invalid sid"}, status_code=400)
+    base = os.path.join(RESULTS_DIR, sid)
+    if not os.path.isdir(base):
+        return JSONResponse({"error": "session directory not found"}, status_code=404)
+    tree = await asyncio.to_thread(_archive_tree_node, base, sid, "")
+    return {"ok": True, "sid": sid, "tree": tree}
+
+
+@app.post("/api/archive/sessions/{sid}/delete")
+async def archive_delete(sid: str, request: Request):
+    """删除该会话目录（或选中条目）。需确认令牌。"""
+    if not re.fullmatch(r"memomics-[0-9a-f]{8}", sid or ""):
+        return JSONResponse({"error": "invalid sid"}, status_code=400)
+    try:
+        body = await request.json()
+    except Exception:
+        body = {}
+    paths = body.get("paths") or []  # 空列表 = 删除整个会话目录
+    token = str(body.get("token") or "")
+    # 确认令牌：必须带 confirm=true 且 reason 非空
+    if not body.get("confirm"):
+        return JSONResponse({"error": "需要 confirm=true 确认删除", "need_confirm": True}, status_code=428)
+    # 运行中的会话禁止删除
+    sess = _sessions.get(sid)
+    if sess and (sess.get("running_agent") or sess.get("is_running")):
+        return JSONResponse({"error": "该会话正在运行，不能删除"}, status_code=409)
+    base = os.path.join(RESULTS_DIR, sid)
+    if not os.path.isdir(base):
+        return JSONResponse({"error": "session directory not found"}, status_code=404)
+    root = os.path.abspath(base)
+    deleted, failed = [], []
+    if not paths:
+        # 删除整个会话目录
+        try:
+            _force_rmtree(root)
+            deleted.append(sid)
+            # 从缓存中移除
+            _ARCHIVE_CACHE["rows"] = [r for r in _ARCHIVE_CACHE["rows"] if r["sid"] != sid]
+            _ARCHIVE_CACHE["ts"] = 0  # 强制下次重新扫描
+        except Exception as e:
+            failed.append({"path": sid, "error": str(e)})
+        return {"ok": not failed, "deleted": deleted, "failed": failed,
+                "deleted_count": len(deleted), "failed_count": len(failed),
+                "session_deleted": True, "sid": sid}
+    else:
+        # 删除选中条目
+        for raw in paths[:200]:
+            full = os.path.abspath(raw if os.path.isabs(raw) else os.path.join(root, raw))
+            if full == root or not full.startswith(root + os.sep):
+                failed.append({"path": raw, "error": "Path is outside the session directory"})
+                continue
+            if not os.path.lexists(full):
+                failed.append({"path": raw, "error": "File not found"})
+                continue
+            try:
+                if os.path.isdir(full) and not os.path.islink(full):
+                    _force_rmtree(full)
+                else:
+                    os.remove(full)
+                deleted.append(raw)
+            except Exception as e:
+                failed.append({"path": raw, "error": str(e)})
+        # 只重新计算被删除目录的大小，不重新扫描全部
+        new_size, new_files, new_dirs = _archive_dir_size(root)
+        # 更新缓存中该会话的大小
+        for row in _ARCHIVE_CACHE["rows"]:
+            if row["sid"] == sid:
+                row["size_bytes"] = new_size
+                row["size_mb"] = round(new_size / (1024 * 1024), 2)
+                row["file_count"] = new_files
+                row["dir_count"] = new_dirs
+                break
+        return {"ok": not failed, "deleted": deleted, "failed": failed,
+                "deleted_count": len(deleted), "failed_count": len(failed),
+                "session_deleted": False, "sid": sid,
+                "new_size_bytes": new_size, "new_size_mb": round(new_size / (1024 * 1024), 2),
+                "new_file_count": new_files}
+
+
+@app.post("/api/archive/refresh")
+async def archive_refresh():
+    """强制刷新归档缓存。"""
+    _ARCHIVE_CACHE["ts"] = 0
+    rows = await asyncio.to_thread(_archive_scan_all)
+    total = sum(r["size_bytes"] for r in rows)
+    return {"ok": True, "sessions": rows,
+            "summary": {"total_sessions": len(rows), "total_size_bytes": total,
+                        "total_size_mb": round(total / (1024 * 1024), 2)}}
 
 
 # ============ 结果完成契约（P0-2）：analysis_manifest 协议 ============
@@ -23757,6 +24199,12 @@ async def ws_endpoint(ws: WebSocket):
                     _es.risk_tier = "medium"
                 _es.topic_hint = user_text  # P3(2026-10-12): 辩论门控据此判断题目类型
                 _es.results_dir = session.get("results_dir", "")
+                try:
+                    from tools import skill_contract_gate as _skill_contract_gate
+                    _skill_contract_gate.begin_turn(session, user_text, turn_request_id,
+                                                    overlap=bool(session.get("running_agent")))
+                except Exception:
+                    pass
                 # 2026-08-16: 用户新消息 = 新指令 → 解除审查硬阻断残留（12G Seurat 案例：
                 # rail_review(post) 未通过残留使 execute_r/terminal 一直被拦，死锁）
                 if _enf2.clear_hard_block(session["id"]):
@@ -23909,6 +24357,12 @@ async def ws_endpoint(ws: WebSocket):
                 _skill_ctx = _build_skill_injection(_inj_intent, domain or session.get("domain", ""), session.get("lang", "zh"), user_text,
                                                   pinned=_pinned_skills_get(session["id"]),
                                                   explicit=_explicit_inv)
+                # 2026-12-06：技能租约规则随每轮注入，别让模型只能靠被拦来猜玩法。
+                if _inj_intent not in ("self_intro", "cancel_task"):
+                    try:
+                        _skill_ctx = (_skill_ctx or "") + "\n" + _skill_lease_contract(session.get("lang", "zh"))
+                    except Exception:
+                        pass
                 _pinned_expect_emit(session, user_text)  # P8: 置顶技能触发词命中 → 前端标记「本轮应加载」
                 _red_hit_emit(session, user_text)        # P0-3: RED 命中原因 → 前端 chip 显示「为什么」
                 _skill_invoke_emit(session, _explicit_inv)  # P0-3: 显式点名结果（命中/未知/歧义）→ 前端回显
@@ -28873,7 +29327,7 @@ try:
     # One injected provider is shared by the router (account CRUD/revision
     # checks) and its adapter (native probe/conversion).  Passing neither is
     # the legacy V4/key-router compatibility mode and is never allowed for the
-    # real Windows WebUI registration below.
+    # production WebUI registration below (Windows Credential Manager or macOS Keychain).
     _CLUSTER_CATALOG_CREDENTIAL_STORE = _CredentialManagerStore(MEMOMICS_HOME_DIR)
     _CLUSTER_CATALOG_ADAPTER = _ClusterCatalogAdapter(
         credential_store=_CLUSTER_CATALOG_CREDENTIAL_STORE,

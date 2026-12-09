@@ -759,61 +759,160 @@ def _session_base_map(db_path: Optional[str] = None) -> Dict[str, str]:
     return mapping
 
 
+# token_usage.jsonl 是只追加账本：按文件保存已解析记录与字节水位。
+# 未变化时不再读盘；追加时只读增量。截断/可检测的覆盖写会整份重建。
+# 外部工具若绕过 append 契约做原地历史改写并保留元数据，须调用 clear_cache() 重建。
+_TURN_LEDGER_CACHE: Dict[str, Dict[str, Dict[str, Any]]] = {}
+_TURN_LEDGER_CACHE_LOCK = threading.RLock()
+
+
+def _parse_turn_ledger_line(line: str) -> Optional[Dict[str, Any]]:
+    """把一行流水规范化为内部记录；坏行/半行返回 None，不影响其它会话。"""
+    try:
+        rec = json.loads(line)
+        if not isinstance(rec, dict):
+            return None
+        ts = datetime.fromisoformat(str(rec.get("ts") or "")).timestamp()
+    except (TypeError, ValueError):
+        return None
+    deltas = rec.get("deltas") if isinstance(rec.get("deltas"), dict) else {}
+    return {
+        "ts": ts,
+        "session_id": str(rec.get("session_id") or ""),
+        "model": str(rec.get("model") or "未知模型"),
+        "input_tokens": _nonnegative_int(deltas.get("input_tokens")),
+        "output_tokens": _nonnegative_int(deltas.get("output_tokens")),
+        "cache_read_tokens": _nonnegative_int(deltas.get("cache_read_tokens")),
+        "cache_write_tokens": _nonnegative_int(deltas.get("cache_write_tokens")),
+        "reasoning_tokens": _nonnegative_int(deltas.get("reasoning_tokens")),
+        "api_calls": _nonnegative_int(deltas.get("api_calls")),
+        "llm_ms": _nonnegative_int(deltas.get("llm_ms")),
+    }
+
+
+def _ledger_prefix_matches(fh: Any, cached: Dict[str, Any]) -> bool:
+    """追加前核对旧水位首尾指纹，防止把覆盖写误判成 append。"""
+    offset = int(cached.get("offset") or 0)
+    head = cached.get("head") or b""
+    if head:
+        fh.seek(0)
+        if fh.read(len(head)) != head:
+            return False
+    tail = cached.get("tail") or b""
+    if tail and offset >= len(tail):
+        fh.seek(offset - len(tail))
+        if fh.read(len(tail)) != tail:
+            return False
+    return True
+
+
+def _read_turn_ledger_file(path: str, cached: Optional[Dict[str, Any]],
+                           stat: Any) -> Dict[str, Any]:
+    """读取一个账本文件的新增部分，并返回新的独立缓存状态。"""
+    mtime_ns = int(getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000)))
+    start = 0
+    records: List[Dict[str, Any]] = []
+    old_head = b""
+    old_tail = b""
+    if cached is not None:
+        start = int(cached.get("offset") or 0)
+        # 同尺寸但 mtime 变化可能是覆盖写；缩容一定是重建。只有增长才走 append。
+        if stat.st_size <= int(cached.get("file_size") or 0):
+            start = 0
+        else:
+            records = list(cached.get("records") or [])
+            old_head = cached.get("head") or b""
+            old_tail = cached.get("tail") or b""
+
+    with open(path, "rb") as fh:
+        if start > 0 and not _ledger_prefix_matches(fh, cached or {}):
+            start = 0
+            records = []
+            old_head = b""
+            old_tail = b""
+        fh.seek(start)
+        blob = fh.read()
+
+    complete_size = blob.rfind(b"\n") + 1
+    # JSONL 允许最后一行没有换行：只有能完整解析时才消费；真正的半行留待下次。
+    if complete_size < len(blob):
+        tail_line = blob[complete_size:].strip()
+        if tail_line:
+            try:
+                decoded_tail = tail_line.decode("utf-8")
+            except UnicodeError:
+                decoded_tail = ""
+            if decoded_tail and _parse_turn_ledger_line(decoded_tail) is not None:
+                complete_size = len(blob)
+    complete = blob[:complete_size]
+    for raw in complete.split(b"\n"):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeError:
+            continue
+        parsed = _parse_turn_ledger_line(line)
+        if parsed is not None:
+            records.append(parsed)
+
+    offset = start + complete_size
+    head = (complete[:256] if start == 0 else old_head) if offset > 0 else b""
+    tail = ((old_tail if start > 0 else b"") + complete)[-256:] if offset > 0 else b""
+    return {
+        "file_size": stat.st_size,
+        "mtime_ns": mtime_ns,
+        "offset": offset,
+        "head": head,
+        "tail": tail,
+        "records": records,
+    }
+
+
 def _scan_turn_ledger(since_ts: float, results_dir: Optional[str] = None,
                       db_path: Optional[str] = None) -> List[Dict[str, Any]]:
-    """扫描 results/*/token_usage.jsonl 的回合级精确流水（带本地时间戳）。"""
-    base = results_dir or _RESULTS_DIR
+    """扫描回合流水；进程内按文件增量复用，返回时刷新会话通道路由。"""
+    base = os.path.abspath(results_dir or _RESULTS_DIR)
+    root_key = os.path.normcase(base)
     if not os.path.isdir(base):
+        with _TURN_LEDGER_CACHE_LOCK:
+            _TURN_LEDGER_CACHE.pop(root_key, None)
         return []
     sid_map = _session_base_map(db_path)
     out: List[Dict[str, Any]] = []
-
-    def _delta(rec_deltas: Dict[str, Any], key: str) -> int:
-        try:
-            val = int(rec_deltas.get(key) or 0)
-        except (TypeError, ValueError):
-            val = 0
-        return max(0, val)  # 会话重置可能出现负差分，按 0 计
-
-    for name in os.listdir(base):
-        path = os.path.join(base, name, "token_usage.jsonl")
-        if not os.path.isfile(path):
-            continue
-        try:
-            with open(path, "r", encoding="utf-8") as fh:
-                for line in fh:
-                    line = line.strip()
-                    if not line:
-                        continue
-                    try:
-                        rec = json.loads(line)
-                    except ValueError:
-                        continue
-                    if not isinstance(rec, dict):
-                        continue
-                    try:
-                        ts = datetime.fromisoformat(str(rec.get("ts") or "")).timestamp()
-                    except ValueError:
-                        continue
-                    if ts < since_ts:
-                        continue
-                    deltas = rec.get("deltas") if isinstance(rec.get("deltas"), dict) else {}
-                    sid = str(rec.get("session_id") or "")
-                    out.append({
-                        "ts": ts,
-                        "session_id": sid,
-                        "model": str(rec.get("model") or "未知模型"),
-                        "base_url": sid_map.get(sid, ""),
-                        "input_tokens": _delta(deltas, "input_tokens"),
-                        "output_tokens": _delta(deltas, "output_tokens"),
-                        "cache_read_tokens": _delta(deltas, "cache_read_tokens"),
-                        "cache_write_tokens": _delta(deltas, "cache_write_tokens"),
-                        "reasoning_tokens": _delta(deltas, "reasoning_tokens"),
-                        "api_calls": _delta(deltas, "api_calls"),
-                        "llm_ms": _delta(deltas, "llm_ms"),
-                    })
-        except OSError:
-            continue
+    with _TURN_LEDGER_CACHE_LOCK:
+        files = _TURN_LEDGER_CACHE.setdefault(root_key, {})
+        current = set()
+        for name in os.listdir(base):
+            path = os.path.abspath(os.path.join(base, name, "token_usage.jsonl"))
+            if not os.path.isfile(path):
+                continue
+            file_key = os.path.normcase(path)
+            current.add(file_key)
+            try:
+                stat = os.stat(path)
+                cached = files.get(file_key)
+                mtime_ns = int(getattr(stat, "st_mtime_ns", int(stat.st_mtime * 1_000_000_000)))
+                if (cached is not None
+                        and int(cached.get("file_size") or 0) == stat.st_size
+                        and int(cached.get("mtime_ns") or 0) == mtime_ns):
+                    state = cached
+                else:
+                    state = _read_turn_ledger_file(path, cached, stat)
+                    files[file_key] = state
+            except OSError:
+                continue
+            for rec in state["records"]:
+                if rec["ts"] < since_ts:
+                    continue
+                item = dict(rec)
+                item["base_url"] = sid_map.get(item["session_id"], "")
+                out.append(item)
+        # 会话删除后缓存同步退场，避免旧用量继续出现，也避免长期驻留。
+        for file_key in list(files):
+            if file_key not in current:
+                files.pop(file_key, None)
     return out
 
 
@@ -1080,7 +1179,8 @@ def context_insights(window: str = "30d", db_path: Optional[str] = None,
             slot = models[model_key] = dict(_new_insight_bucket(), provider=provider, model=model)
         _add_insight_row(slot, row, estimated)
 
-    # 一次读完所有流水：窗口内记录精确归日，同时累计到 session 级用于历史对账。
+    # 从进程内增量缓存取全部流水：窗口内记录精确归日，同时累计到 session 级用于历史对账。
+    # 未变化的账本不重复读盘，append 只解析新增行；窗口切换不会触发全量重扫。
     all_turns = _scan_turn_ledger(0, results_dir, db_path)
     exact_by_sid: Dict[str, Dict[str, int]] = {}
     for turn in all_turns:
@@ -1221,5 +1321,8 @@ def overview(configured: Dict[str, Dict[str, Any]], display_names: Optional[Dict
 
 
 def clear_cache() -> None:
+    """清空额度与流水缓存（测试、故障排查及外部账本迁移后使用）。"""
     with _cache_lock:
         _cache.pop("overview", None)
+    with _TURN_LEDGER_CACHE_LOCK:
+        _TURN_LEDGER_CACHE.clear()

@@ -2142,7 +2142,7 @@ var I18N = {
     'sk_clear':'清空','sk_done':'完成','sk_loading':'加载中…',
     'sk_used_times':'本会话已加载 {0} 次','sk_not_used':'本会话尚未加载','sk_expected':'本轮命中触发词，应优先加载',
     'sk_unpin':'取消置顶','sk_pin':'置顶此技能','sk_pinned_n':'已置顶 {0}/{1}','sk_hint_n':'已置顶 {0}/{1}（优先使用，非独占）',
-    'sk_no_match':'没有匹配的技能','sk_max':'最多置顶 {0} 个技能','sk_disabled':'已禁用','sk_kw':'触发：',
+    'sk_no_match':'没有匹配的技能','sk_max':'最多置顶 {0} 个技能','sk_disabled':'已禁用','sk_kw':'触发：','sk_aliases':'别名：',
     'sk_no_session':'请先创建或选择一个会话','sk_missed':'⚠️ 本轮命中了置顶技能触发词，但未加载：{0}',
     'sk_files':'技能文件（点击查看内容）',
     'sk3_hit_title':'本轮命中','sk3_hit_why':'为什么是它：命中触发词「{0}」，走 {1} 规则',
@@ -2245,7 +2245,7 @@ var I18N = {
     'sk_clear':'Clear','sk_done':'Done','sk_loading':'Loading…',
     'sk_used_times':'Loaded {0} time(s) in this session','sk_not_used':'Not loaded yet in this session','sk_expected':'Trigger matched this turn — load it first',
     'sk_unpin':'Unpin','sk_pin':'Pin this skill','sk_pinned_n':'Pinned {0}/{1}','sk_hint_n':'Pinned {0}/{1} (priority, not exclusive)',
-    'sk_no_match':'No matching skill','sk_max':'At most {0} pinned skills','sk_disabled':'disabled','sk_kw':'Triggers:',
+    'sk_no_match':'No matching skill','sk_max':'At most {0} pinned skills','sk_disabled':'disabled','sk_kw':'Triggers:','sk_aliases':'Aliases:',
     'sk_no_session':'Create or select a session first','sk_missed':'⚠️ Pinned skill triggers matched this turn but were not loaded: {0}',
     'sk_files':'Skill files (click to view content)',
     'sk3_hit_title':'Matched this turn','sk3_hit_why':'Why: matched trigger "{0}" via {1}',
@@ -4161,11 +4161,45 @@ document.addEventListener('DOMContentLoaded', applyUILang);
     <!-- 记忆面板 -->
     <div id="panel-memory" style="display:none;">
       <div class="info-header">🧠 外置记忆 (跨会话)
-        <button onclick="governMemory()" title="记忆体检（只读）：占用/余量、条目分层、可归档候选；确认后才归档（先整档备份，内容一字不删）" style="float:right;font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🧹 治理</button>
+        <div style="float:right;display:flex;gap:5px;">
+          <button onclick="toggleSelfEvolvePanel()" title="查看自进化运行状态、下次调度与待验证经验" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🧬 自进化</button>
+          <button onclick="governMemory()" title="只读体检；有候选时才显示归档按钮" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🧹 检查记忆</button>
+        </div>
       </div>
       <div style="padding:10px 14px;">
         <div style="font-size:11px;color:var(--text-light);margin-bottom:8px;">Agent 的记忆会跨会话保留。可分别查看、编辑、追加和删除 Agent 记忆与用户偏好。</div>
         <div id="memory-usage" style="margin-bottom:10px;"></div>
+        <div id="memory-governance-summary" style="margin-bottom:8px;font-size:12px;"></div>
+        <details id="memory-governance-details" style="margin-bottom:10px;font-size:11px;color:var(--text-light);">
+          <summary style="cursor:pointer;">治理技术详情</summary>
+          <div id="memory-governance-detail" style="padding:6px 0;line-height:1.6;">点击「检查记忆」生成只读体检。</div>
+        </details>
+        <div id="self-evolve-panel" style="display:none;margin-bottom:12px;padding:9px;border:1px solid var(--border);border-radius:7px;background:var(--bg);">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;">
+            <b style="font-size:12px;">🧬 自进化</b>
+            <div style="display:flex;gap:5px;">
+              <button id="evo-run-btn" onclick="runSelfEvolve()" style="font-size:11px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;background:var(--panel);color:var(--text);cursor:pointer;">立即运行</button>
+              <button onclick="loadSelfEvolveStatus()" style="font-size:11px;padding:3px 8px;border:1px solid var(--border);border-radius:4px;background:var(--panel);color:var(--text);cursor:pointer;">刷新</button>
+            </div>
+          </div>
+          <div id="evo-status" style="margin-top:6px;font-size:11px;color:var(--text-light);">读取中…</div>
+          <div id="evo-queue" style="margin-top:8px;"></div>
+          <div id="evo-review-form" style="display:none;margin-top:8px;padding-top:8px;border-top:1px solid var(--border);">
+            <div id="evo-review-title" style="font-size:12px;font-weight:600;"></div>
+            <div id="evo-review-candidate" style="margin:4px 0;font-size:11px;color:var(--text-light);"></div>
+            <textarea id="evo-review-evidence" placeholder="复现记录路径 / 验证摘要 / 驳回或失效理由（必填）" style="width:100%;height:64px;padding:6px;border:1px solid var(--border);border-radius:4px;background:var(--panel);color:var(--text);font-size:11px;resize:vertical;"></textarea>
+            <div id="evo-gate-fields" style="display:grid;grid-template-columns:1fr 1fr;gap:5px;margin-top:6px;font-size:11px;">
+              <label>原脚本应失败<select id="evo-gate-before"><option value="">请选择</option><option>FAIL</option><option>PASS</option></select></label>
+              <label>未改副本应失败<select id="evo-gate-negative"><option value="">请选择</option><option>FAIL</option><option>PASS</option></select></label>
+              <label>修复后应通过<select id="evo-gate-fixed"><option value="">请选择</option><option>FAIL</option><option>PASS</option></select></label>
+              <label>既有对照应通过<select id="evo-gate-control"><option value="">请选择</option><option>FAIL</option><option>PASS</option></select></label>
+            </div>
+            <div style="display:flex;gap:5px;margin-top:7px;">
+              <button id="evo-review-submit" onclick="submitEvolutionReview()" style="font-size:11px;padding:4px 10px;border:none;border-radius:4px;background:var(--primary);color:#fff;cursor:pointer;">提交评审</button>
+              <button onclick="closeEvolutionReview()" style="font-size:11px;padding:4px 10px;border:1px solid var(--border);border-radius:4px;background:var(--panel);color:var(--text);cursor:pointer;">取消</button>
+            </div>
+          </div>
+        </div>
         <div id="memory-entries" style="margin-bottom:10px;"></div>
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
           <div id="memory-entry-tabs" role="tablist" aria-label="记忆类别" style="display:flex;gap:4px;padding:3px;background:var(--bg);border:1px solid var(--border);border-radius:7px;">
@@ -4268,6 +4302,55 @@ document.addEventListener('DOMContentLoaded', applyUILang);
     把知识库 / 技能 / 记忆打包带走（自动脱敏）。导入不用在这里——直接在对话框里说「导入这个包 &lt;路径&gt;」即可。
   </div>
   <button onclick="bundleOpenExport()" style="font-size:13px;padding:8px 18px;">📦 导出资产包</button>
+</div>
+
+<!-- 2026-12-07：会话归档——模态框形式，查看各会话目录大小、文件树、删除 -->
+<div class="settings-group" id="archive-group">
+  <div style="font-weight:600;margin-bottom:6px;">🗄️ 会话归档</div>
+  <div style="font-size:11px;color:var(--text-light);margin-bottom:10px;">
+    查看各会话的本地目录、占用空间与文件列表；可删除整个会话或选中文件。
+  </div>
+  <button onclick="archiveOpen()" style="font-size:13px;padding:10px 24px;border-radius:8px;background:linear-gradient(135deg,#667eea 0%,#764ba2 100%);border:none;color:#fff;font-weight:600;cursor:pointer;box-shadow:0 2px 8px rgba(102,126,234,0.3);transition:all 0.2s;" onmouseover="this.style.transform='translateY(-1px)';this.style.boxShadow='0 4px 12px rgba(102,126,234,0.4)'" onmouseout="this.style.transform='';this.style.boxShadow='0 2px 8px rgba(102,126,234,0.3)'">
+    🗄️ 打开会话归档
+  </button>
+</div>
+
+<!-- 会话归档模态框 -->
+<div id="archive-modal" style="display:none;position:fixed;inset:0;z-index:9999;background:rgba(0,0,0,0.5);backdrop-filter:blur(4px);">
+  <div style="position:absolute;inset:5% 8%;background:var(--bg);border-radius:16px;box-shadow:0 20px 60px rgba(0,0,0,0.3);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);">
+    <!-- 顶部：标题 + 总览 + 关闭 -->
+    <div style="padding:20px 24px;border-bottom:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;background:linear-gradient(135deg,rgba(102,126,234,0.05) 0%,rgba(118,75,162,0.05) 100%);">
+      <div style="display:flex;align-items:center;gap:16px;">
+        <div style="font-size:20px;font-weight:700;color:var(--text);">🗄️ 会话归档</div>
+        <div id="archive-summary" style="font-size:12px;color:var(--text-light);"></div>
+      </div>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <button onclick="archiveRefresh()" id="archive-refresh-btn" style="font-size:12px;padding:6px 14px;border-radius:6px;background:var(--border);border:none;color:var(--text);cursor:pointer;" title="重新扫描">🔄 刷新</button>
+        <button onclick="archiveClose()" style="font-size:20px;padding:4px 12px;border-radius:6px;background:transparent;border:none;color:var(--text-light);cursor:pointer;line-height:1;" title="关闭">✕</button>
+      </div>
+    </div>
+    <!-- 主体：左侧会话列表 + 右侧文件树 -->
+    <div style="flex:1;display:flex;overflow:hidden;">
+      <!-- 左侧：会话列表 -->
+      <div style="width:40%;border-right:1px solid var(--border);overflow-y:auto;padding:12px;">
+        <div style="font-size:12px;font-weight:600;color:var(--text-light);margin-bottom:10px;padding:0 4px;">会话列表（按大小排序）</div>
+        <div id="archive-session-list"></div>
+      </div>
+      <!-- 右侧：文件树 -->
+      <div style="flex:1;overflow-y:auto;padding:12px;">
+        <div id="archive-detail-header" style="font-size:12px;font-weight:600;color:var(--text-light);margin-bottom:10px;padding:0 4px;">选择左侧会话查看详情</div>
+        <div id="archive-tree-container"></div>
+      </div>
+    </div>
+    <!-- 底部：操作栏 -->
+    <div style="padding:12px 24px;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-between;background:var(--panel);">
+      <div id="archive-status" style="font-size:11px;color:var(--text-light);"></div>
+      <div style="display:flex;gap:8px;">
+        <button onclick="archiveDeleteSelected()" id="archive-delete-selected" style="font-size:12px;padding:6px 16px;border-radius:6px;background:#3a2020;border:1px solid #ff8fa3;color:#ff8fa3;cursor:pointer;display:none;">🗑️ 删除选中</button>
+        <button onclick="archiveClose()" style="font-size:12px;padding:6px 16px;border-radius:6px;background:var(--border);border:none;color:var(--text);cursor:pointer;">关闭</button>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="settings-group">
@@ -4631,6 +4714,7 @@ const _sessionScopedEventTypes = new Set([
   'tool_progress', 'tool_gen', 'status', 'notice', 'notice_clear',
   'new_figure', 'event', 'steer_sent', 'clarify', 'todos', 'todos_update',
   'goal_update', 'context_usage', 'resource_state', 'timeout', 'final_answer',
+  'skill_gate',
   'ask_form', 'ask_form_answered', 'error'
 ]);
 
@@ -5308,6 +5392,13 @@ function _dropComposerImages(sid, list) {
   st.images = st.images.filter(function(img) { return sent.indexOf(img && img.dataUrl) < 0; });
 }
 
+function _dropComposerChips(sid, list) {
+  if (!sid || !list || !list.length) return;
+  var st = _composerBySid[sid];
+  if (!st || !Array.isArray(st.chips)) return;
+  st.chips = st.chips.filter(function(p) { return list.indexOf(p) < 0; });
+}
+
 // 剪贴板里有没有可粘贴的文字（text/plain 或 text/html 都算）
 function _clipboardHasText(cd) {
   try {
@@ -5424,6 +5515,15 @@ function attachInsertPath(p) {
   ta.selectionStart = ta.selectionEnd = ta.value.length;
   if (typeof autoResizeInput === 'function') autoResizeInput();
   if (_attachChips.indexOf(p) < 0) _attachChips.push(p);
+  _renderChips();
+}
+function _clearAttachChips(list) {
+  // 只清本次实际发送的那批路径，上传期间新加的 chip 不受影响。
+  if (list && list.length) {
+    _attachChips = _attachChips.filter(function(p) { return list.indexOf(p) < 0; });
+  } else {
+    _attachChips = [];
+  }
   _renderChips();
 }
 function attachRemoveChip(i) {
@@ -5769,6 +5869,7 @@ async function send(background) {
   var _steerTarget = (typeof agentRunning !== 'undefined' && agentRunning && targetSid && !background && _currentRunningSid === targetSid);
   // 捕获发起时的那一批图片：上传期间切会话，不能把新会话的附件清掉/带过去。
   var _sendImages = pendingImages.slice();
+  var _sendChips = _attachChips.slice();
   var imageUrls = [];
   if (_sendImages.length) {
     document.getElementById('send').disabled = true;
@@ -5779,6 +5880,8 @@ async function send(background) {
     // agent 运行中，发 steer 中途引导
     if (_stillHere) addUserMsg(text, imageUrls);
     ws.send(JSON.stringify({ type: 'steer', content: text, session_id: targetSid, images: imageUrls }));
+    _clearAttachChips(_sendChips);
+    _dropComposerChips(targetSid, _sendChips);
     clearPendingImages(_sendImages);
     _dropComposerImages(targetSid, _sendImages);
     if (_stillHere) {
@@ -5793,6 +5896,8 @@ async function send(background) {
     clearPendingImages(_sendImages);
     _dropComposerImages(targetSid, _sendImages);
     ws.send(JSON.stringify({ type: 'chat', message: text, session_id: targetSid, background: background, images: imageUrls }));
+    _clearAttachChips(_sendChips);
+    _dropComposerChips(targetSid, _sendChips);
     return;
   }
   addUserMsg(text, imageUrls);
@@ -5822,6 +5927,8 @@ async function send(background) {
     updateLiveStatus(0, 0, null, false);
     _startLiveStatusTicker();
   ws.send(JSON.stringify({ type: 'chat', message: text, session_id: targetSid, background: background, images: imageUrls }));
+  _clearAttachChips(_sendChips);
+  _dropComposerChips(targetSid, _sendChips);
 }
 
 // === P3(2026-09-22): 意图确认弹窗（ask_form） ===
@@ -17145,12 +17252,14 @@ function _skpItemHtml(it) {
   var sel = _p8Pinned(it.name);
   var lv = it.trigger_level ? '<span class="lv' + (String(it.trigger_level).indexOf('RED') >= 0 ? ' red' : '') + '">' + _p8Esc(it.trigger_level) + '</span>' : '';
   var kw = (it.trigger_keywords || []).slice(0, 6).join(' · ');
+  var aliases = (it.aliases || []).slice(0, 4).join(' · ');
   return '<div class="skp-item' + (sel ? ' sel' : '') + (it.disabled ? ' dis' : '') + '" onclick="togglePinSkill(\'' + _p8JsArg(it.name) + '\')">' +
     '<span class="cb">' + (sel ? '☑' : '☐') + '</span>' +
     '<span style="flex:1;min-width:0;">' +
       '<span class="t">' + _p8Esc(it.display || it.name) + '</span> ' + lv +
       (it.disabled ? ' <span class="lv">' + _p8Esc(t('sk_disabled')) + '</span>' : '') +
       '<div class="d">' + _p8Esc(it.description || '') + '</div>' +
+      (aliases ? '<div class="d">' + _p8Esc(t('sk_aliases')) + ' ' + _p8Esc(aliases) + '</div>' : '') +
       (kw ? '<div class="d">' + _p8Esc(t('sk_kw')) + ' ' + _p8Esc(kw) + '</div>' : '') +
     '</span></div>';
 }
@@ -17164,7 +17273,7 @@ function renderSkillPicker() {
   for (var i = 0; i < _p8.catalog.length; i++) {
     var it = _p8.catalog[i];
     if (q) {
-      var hay = [it.name, it.display, it.description, it.when_to_use, (it.trigger_keywords || []).join(' '), it.category].join(' ').toLowerCase();
+      var hay = [it.name, it.display, it.description, it.when_to_use, (it.trigger_keywords || []).join(' '), (it.aliases || []).join(' '), it.category].join(' ').toLowerCase();
       if (hay.indexOf(q) < 0) continue;
     }
     var c = it.category || '-';
@@ -17383,7 +17492,8 @@ async function _sk3SlashMaybe() {
   for (var i = 0; i < cat.length; i++) {
     var n = String(cat[i].name || '');
     if (!n || cat[i].disabled) continue;
-    if (n.toLowerCase().indexOf(q) === 0) out.push(cat[i]);
+    var aliasHit = (cat[i].aliases || []).some(function(a) { return String(a).toLowerCase().indexOf(q) === 0; });
+    if (n.toLowerCase().indexOf(q) === 0 || aliasHit) out.push(cat[i]);
     if (out.length >= 8) break;
   }
   _sk3.slash = out; _sk3.sel = 0; _sk3.open = true;
@@ -20218,55 +20328,49 @@ async function deleteMemoryEntry(index) {
 
 // 治理第一步：体检（只读）。2026-09-24 重做：老实现点了只重算索引，用户看到"治理没有用"。
 async function governMemory() {
-  var result = document.getElementById('memory-result');
-  result.textContent = '体检中…（只读，不改任何记忆）';
+  var result = document.getElementById('memory-governance-summary');
+  var detail = document.getElementById('memory-governance-detail');
+  result.textContent = '正在做只读体检…';
   result.style.color = 'var(--text-light)';
   try {
     var r = await fetch('/api/memory/govern', {
-      method: 'POST',
-      headers: {'Content-Type':'application/json'},
+      method: 'POST', headers: {'Content-Type':'application/json'},
       body: JSON.stringify({mode: 'dry', threshold: 0.7})
     });
     var d = await r.json();
-    if (d.error && !d.candidates) {
-      result.style.color = 'var(--danger)';
-      result.textContent = '❌ ' + d.error;
-      return;
-    }
+    if (d.error && !d.candidates) throw new Error(d.error);
     renderMemoryUsage(d.usage);
     var f = d.files || {};
-    var lines = Object.keys(f).map(function(n) {
-      var x = f[n] || {};
-      return escapeHtml(n) + '：' + (x.chars || 0) + '/' + (x.limit || 0) + ' 字符（' + (x.pct === null ? '-' : x.pct) + '%，余 ' + (x.headroom || 0) + '）· ' + (x.entries || 0) + ' 条';
-    });
     var cands = d.candidates || [];
-    var html = '<div style="font-size:12px;">🧪 <b>' + T('记忆体检（本次未改动任何内容）') + '</b></div>' +
-      '<div style="font-size:11px;color:var(--text-light);margin:4px 0;">' + lines.join('<br>') + '</div>' +
-      '<div style="font-size:11px;color:var(--text-light);">分层 ' +
-        Object.keys(d.layers || {}).map(function(k){ return k + ':' + d.layers[k]; }).join(' ') + ' · ' + escapeHtml(d.note || '') + '</div>' +
-      '<div style="font-size:12px;margin-top:6px;">可归档（条目自标 imp ≤ ' + d.threshold + '）：<b>' + cands.length + '</b>' + T(' 条，预计释放 ') + '<b>' + (d.freed_estimate || 0) + '</b> 字符' +
-        (d.skipped_too_short ? T('（另有 ') + d.skipped_too_short + T(' 条太短、换索引行腾不出地方，已跳过）') : '') + '</div>';
+    var total = d.total_entries || 0;
+    detail.innerHTML = Object.keys(f).map(function(n) {
+      var x = f[n] || {};
+      return escapeHtml(n) + '：' + (x.chars || 0) + '/' + (x.limit || 0) + ' 字符 · ' + (x.entries || 0) + ' 条';
+    }).join('<br>') +
+      '<br>常驻/外置/归档：L1=' + ((d.layers || {}).L1 || 0) + ' / L2=' + ((d.layers || {}).L2 || 0) + ' / L3=' + ((d.layers || {}).L3 || 0) +
+      '<br>归档条件：条目自标 imp ≤ ' + d.threshold + '，且实际能释放空间。' + escapeHtml(d.note || '') +
+      (cands.length ? '<div style="max-height:120px;overflow:auto;margin-top:5px;">' + cands.slice(0, 12).map(function(c) {
+        return '· [' + escapeHtml(c.target) + '] imp=' + c.imp + ' · ' + escapeHtml((c.preview || '').slice(0, 60));
+      }).join('<br>') + '</div>' : '');
     if (cands.length) {
-      html += '<div style="font-size:11px;color:var(--text-light);max-height:120px;overflow:auto;margin:6px 0;background:var(--bg);padding:6px;border-radius:4px;">' +
-        cands.slice(0, 12).map(function(c) {
-          return '· [' + escapeHtml(c.target) + '] imp=' + c.imp + ' ' + c.chars + ' 字符 · ' + escapeHtml((c.preview || '').slice(0, 40));
-        }).join('<br>') + (cands.length > 12 ? '<br>… 其余 ' + (cands.length - 12) + T(' 条') : '') + '</div>' +
-        '<button class="save-btn" style="background:var(--warning);font-size:12px;" onclick="applyMemoryGovern(' + d.threshold + ')">归档这 ' + cands.length + ' 条（先备份，内容不删）</button>';
+      result.style.color = 'var(--text)';
+      result.innerHTML = '可归档 <b>' + cands.length + '</b> 条，预计释放 <b>' + (d.freed_estimate || 0) + '</b> 字符。' +
+        '<button class="save-btn" style="margin-left:6px;background:var(--warning);font-size:11px;" onclick="applyMemoryGovern(' + d.threshold + ')">确认归档</button>';
     } else {
-      html += '<div style="font-size:11px;color:var(--success);margin-top:6px;">✅ 没有可归档条目 —— 记忆里没有"自标低价值"的条目，不必动。</div>';
+      result.style.color = 'var(--success)';
+      result.textContent = '✅ 状态良好：共 ' + total + ' 条常驻记忆，当前无需治理。';
     }
-    result.innerHTML = html;
-    result.style.color = 'var(--text)';
   } catch(e) {
     result.style.color = 'var(--danger)';
-    result.textContent = '❌ 网络错误: ' + e.message;
+    result.textContent = '❌ 记忆体检失败：' + e.message;
   }
 }
 
 // 治理第二步：确认后归档（需要 token；服务端先备份再改，内容进 archive 永不删除）
 async function applyMemoryGovern(threshold) {
-  if (!confirm('归档 imp ≤ ' + threshold + ' 的低价值条目？\n\n· 会先把 MEMORY.md / USER.md / index.json 备份到 memories/.backup/\n· 归档内容一字不删，进 memories/archive/<月份>.md\n· 原位置只留一行索引，随时可回滚')) return;
-  var result = document.getElementById('memory-result');
+  if (!confirm('归档 imp ≤ ' + threshold + ' 的低价值条目？\n\n· 会先备份 MEMORY.md / USER.md / index.json\n· 原文进入 memories/archive/，不会物理删除\n· 原位置只留短索引，可回滚')) return;
+  var result = document.getElementById('memory-governance-summary');
+  var detail = document.getElementById('memory-governance-detail');
   result.textContent = '归档中…';
   result.style.color = 'var(--text-light)';
   try {
@@ -20284,9 +20388,9 @@ async function applyMemoryGovern(threshold) {
     if (d.ok) {
       var arch = d.archived || [];
       result.style.color = 'var(--success)';
-      result.innerHTML = '✅ 已归档 <b>' + arch.length + '</b>' + T(' 条，释放 ') + '<b>' + (d.freed || 0) + '</b> 字符 · MEMORY.md ' +
-        ((d.before || {})['MEMORY.md'] || 0) + ' → ' + ((d.after || {})['MEMORY.md'] || 0) + ' 字符' +
-        '<div style="font-size:11px;color:var(--text-light);margin-top:4px;">备份：' + escapeHtml(d.backup || '') + '<br>归档：' + escapeHtml(d.archive_file || '') + '（内容一字未删）</div>';
+      result.innerHTML = '✅ 已归档 <b>' + arch.length + '</b> 条，释放 <b>' + (d.freed || 0) + '</b> 字符。';
+      detail.textContent = '备份：' + (d.backup || '') + '；归档：' + (d.archive_file || '');
+      document.getElementById('memory-governance-details').open = false;
       loadMemory();
     } else {
       result.style.color = 'var(--danger)';
@@ -20295,6 +20399,140 @@ async function applyMemoryGovern(threshold) {
   } catch(e) {
     result.style.color = 'var(--danger)';
     result.textContent = '❌ 网络错误: ' + e.message;
+  }
+}
+
+var evoCandidates = [];
+var evoReviewIndex = -1;
+var evoReviewVerdict = '';
+var evoReviewCandidate = null;
+var evoStatusRequest = 0;
+
+function toggleSelfEvolvePanel() {
+  var panel = document.getElementById('self-evolve-panel');
+  var opening = panel.style.display === 'none';
+  panel.style.display = opening ? '' : 'none';
+  if (opening) loadSelfEvolveStatus();
+}
+
+async function loadSelfEvolveStatus() {
+  var requestId = ++evoStatusRequest;
+  var status = document.getElementById('evo-status');
+  status.textContent = '读取运行状态与待验证队列…';
+  try {
+    var responses = await Promise.all([
+      fetch('/api/self-evolve/status'),
+      fetch('/api/self-evolve/review?limit=5')
+    ]);
+    var data = await responses[0].json();
+    var queueData = await responses[1].json();
+    if (requestId !== evoStatusRequest) return;
+    if (!data.ok || !queueData.ok) throw new Error(data.error || queueData.error || '状态读取失败');
+    var st = data.status || {};
+    var review = st.review || {};
+    var auto = st.auto_run || {};
+    status.innerHTML = (data.running ? '正在运行' : '空闲') + ' · 常驻调度 ' + (data.scheduler_started ? '已启动' : '未启动') +
+      '<br>上次：' + escapeHtml(st.last_run || '从未') + '（' + (st.last_ok === true ? '成功' : st.last_ok === false ? '失败' : '未知') + '）' +
+      '<br>下次：' + escapeHtml(data.next_run || auto.next_run || '待计算') +
+      '<br>待验证 <b>' + (review.candidate_total || 0) + '</b> · 已验证 ' + (review.verified || 0) +
+      ' · 失效 ' + (review.stale || 0) + ' · 驳回 ' + (review.rejected || 0);
+    evoCandidates = ((queueData.queue || {}).candidates || []).slice(0, 5);
+    var box = document.getElementById('evo-queue');
+    if (!evoCandidates.length) {
+      box.innerHTML = '<div style="font-size:11px;color:var(--success);">✅ 没有带候选修法的待验证条目。</div>';
+    } else {
+      box.innerHTML = '<div style="font-size:11px;font-weight:600;margin-bottom:4px;">优先验证队列（按复发次数）</div>' + evoCandidates.map(function(c, i) {
+        return '<div style="padding:6px 0;border-top:1px solid var(--border);font-size:11px;">' +
+          '<b>' + escapeHtml(c.skill) + '</b> · 复发 ' + (c.count || 0) + ' 次<br>' +
+          escapeHtml(c.error || '') + '<br><span style="color:var(--text-light);">候选：' + escapeHtml(c.candidate_fix || '') + '</span><br>' +
+          '<button onclick="openEvolutionReview(' + i + ',\'verified\')" style="font-size:10px;margin:4px 4px 0 0;">验证</button>' +
+          '<button onclick="openEvolutionReview(' + i + ',\'stale\')" style="font-size:10px;margin:4px 4px 0 0;">标记失效</button>' +
+          '<button onclick="openEvolutionReview(' + i + ',\'rejected\')" style="font-size:10px;margin:4px 4px 0 0;">驳回</button></div>';
+      }).join('');
+    }
+  } catch (e) {
+    if (requestId === evoStatusRequest) status.textContent = '❌ ' + e.message;
+  }
+}
+
+async function runSelfEvolve() {
+  var btn = document.getElementById('evo-run-btn');
+  var status = document.getElementById('evo-status');
+  btn.disabled = true;
+  status.textContent = '正在蒸馏日志并同步经验侧车…';
+  try {
+    var r = await fetch('/api/self-evolve/run?do_distill=true', {method: 'POST'});
+    var d = await r.json();
+    if (!d.ok) throw new Error(d.error || '运行失败');
+    await loadSelfEvolveStatus();
+  } catch (e) {
+    status.textContent = '❌ ' + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function openEvolutionReview(index, verdict) {
+  var c = evoCandidates[index];
+  if (!c) return;
+  evoReviewIndex = index;
+  evoReviewVerdict = verdict;
+  // 冻结身份：队列之后即使刷新/重排，表单也只能提交打开时看到的候选。
+  evoReviewCandidate = {skill: c.skill, signature: c.signature, error: c.error,
+    candidate_fix: c.candidate_fix, maintenance: c.maintenance};
+  document.getElementById('evo-review-form').style.display = '';
+  document.getElementById('evo-review-title').textContent = verdict === 'verified' ? '验证候选（需要四步闸门）' : verdict === 'stale' ? '标记经验失效' : '驳回候选';
+  document.getElementById('evo-review-candidate').textContent = c.skill + ' · ' + c.error;
+  document.getElementById('evo-review-evidence').value = '';
+  document.getElementById('evo-gate-fields').style.display = verdict === 'verified' ? 'grid' : 'none';
+  ['before', 'negative', 'fixed', 'control'].forEach(function(k) { document.getElementById('evo-gate-' + k).value = ''; });
+}
+
+function closeEvolutionReview() {
+  document.getElementById('evo-review-form').style.display = 'none';
+  evoReviewIndex = -1;
+  evoReviewVerdict = '';
+  evoReviewCandidate = null;
+}
+
+async function submitEvolutionReview() {
+  var c = evoReviewCandidate;
+  if (!c) return;
+  var evidence = document.getElementById('evo-review-evidence').value.trim();
+  if (!evidence) { alert('请填写证据或理由'); return; }
+  var body = {skill: c.skill, signature: c.signature, verdict: evoReviewVerdict, evidence: evidence};
+  if (evoReviewVerdict === 'verified') {
+    var gate = {
+      before: document.getElementById('evo-gate-before').value,
+      negative: document.getElementById('evo-gate-negative').value,
+      fixed: document.getElementById('evo-gate-fixed').value,
+      control: document.getElementById('evo-gate-control').value,
+      fingerprint: c.signature, negative_fingerprint: c.signature
+    };
+    if (gate.before !== 'FAIL' || gate.negative !== 'FAIL' || gate.fixed !== 'PASS' || gate.control !== 'PASS') {
+      alert('四步闸门必须依次为 FAIL / FAIL / PASS / PASS'); return;
+    }
+    if (!confirm('确认已在隔离工作区真实完成这四步验证？这里只登记证据，不会替你执行复现。')) return;
+    body.gate = gate;
+    body.validation_result = 'verified';
+    body.confirmed = true;
+  }
+  var btn = document.getElementById('evo-review-submit');
+  btn.disabled = true;
+  try {
+    if (!memoryApiToken) await loadMemory();
+    var r = await fetch('/api/self-evolve/review', {
+      method: 'POST', headers: {'Content-Type':'application/json', 'X-Memory-Token': memoryApiToken},
+      body: JSON.stringify(body)
+    });
+    var d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || ((d.gate_errors || []).join('；')) || '评审失败');
+    closeEvolutionReview();
+    await loadSelfEvolveStatus();
+  } catch (e) {
+    alert(e.message);
+  } finally {
+    btn.disabled = false;
   }
 }
 
@@ -21280,6 +21518,346 @@ function bundleCopyPath() {
   try { navigator.clipboard.writeText(p); } catch (e) { prompt('复制路径：', p); }
 }
 
+// ============ 会话归档（2026-12-07）：模态框形式，按项目分组，可折叠 ============
+var _archiveData = { sessions: [], groups: [], summary: {} };
+var _archiveSelectedSid = null;
+var _archiveSelectedPaths = [];
+var _archiveExpandedDirs = {};  // path → true/false（默认展开）
+var _archiveExpandedProjects = {};  // project_id → true/false（默认展开）
+
+function archiveOpen() {
+  var modal = document.getElementById('archive-modal');
+  if (modal) modal.style.display = 'block';
+  archiveLoad();
+}
+
+function archiveClose() {
+  var modal = document.getElementById('archive-modal');
+  if (modal) modal.style.display = 'none';
+  _archiveSelectedSid = null;
+  _archiveSelectedPaths = [];
+}
+
+function archiveLoad() {
+  var status = document.getElementById('archive-status');
+  var list = document.getElementById('archive-session-list');
+  if (status) status.textContent = '正在扫描…';
+  if (list) list.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-light);">扫描中…</div>';
+  fetch('/api/archive/sessions').then(function (r) { return r.json(); }).then(function (d) {
+    if (!d.ok) { if (status) status.textContent = '加载失败：' + (d.error || ''); return; }
+    _archiveData = d;
+    archiveRenderList();
+    archiveRenderSummary();
+    if (status) status.textContent = '';
+  }).catch(function (e) {
+    if (status) status.textContent = '加载异常：' + e;
+  });
+}
+
+function archiveRefresh() {
+  var btn = document.getElementById('archive-refresh-btn');
+  if (btn) { btn.disabled = true; btn.textContent = '刷新中…'; }
+  fetch('/api/archive/refresh', { method: 'POST' }).then(function (r) { return r.json(); }).then(function (d) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 刷新'; }
+    if (!d.ok) return;
+    _archiveData = d;
+    archiveRenderList();
+    archiveRenderSummary();
+  }).catch(function (e) {
+    if (btn) { btn.disabled = false; btn.textContent = '🔄 刷新'; }
+  });
+}
+
+function archiveRenderSummary() {
+  var el = document.getElementById('archive-summary');
+  if (!el) return;
+  var sum = _archiveData.summary || {};
+  el.innerHTML = '<span style="color:var(--text);font-weight:600;">' + (sum.total_projects || 0) + '</span> 个项目 · ' +
+    '<span style="color:var(--text);font-weight:600;">' + (sum.total_sessions || 0) + '</span> 个会话 · ' +
+    '<span style="color:#667eea;font-weight:600;">' + (sum.total_size_mb || 0).toFixed(1) + '</span> MB · ' +
+    '<span style="color:var(--text);font-weight:600;">' + (sum.total_files || 0) + '</span> 个文件';
+}
+
+function archiveRenderList() {
+  var list = document.getElementById('archive-session-list');
+  if (!list) return;
+  var groups = _archiveData.groups || [];
+  if (!groups.length) {
+    list.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-light);">没有会话目录</div>';
+    return;
+  }
+  var html = '';
+  groups.forEach(function (g) {
+    var pid = g.project_id || '';
+    var isExpanded = _archiveExpandedProjects[pid] !== false;  // 默认展开
+    var projId = 'proj-' + pid.replace(/[^a-zA-Z0-9]/g, '_');
+    // 项目标题（可折叠）
+    html += '<div style="margin-top:12px;margin-bottom:6px;" id="' + projId + '">';
+    html += '<div style="padding:10px 12px;background:linear-gradient(135deg,rgba(102,126,234,0.1) 0%,rgba(118,75,162,0.1) 100%);border-radius:8px;border-left:3px solid #667eea;cursor:pointer;display:flex;align-items:center;justify-content:space-between;" onclick="archiveToggleProject(\'' + pid + '\')">';
+    html += '<div style="display:flex;align-items:center;gap:8px;">';
+    html += '<span style="font-size:12px;color:var(--text-light);width:16px;text-align:center;" id="' + projId + '-toggle">' + (isExpanded ? '▼' : '▶') + '</span>';
+    html += '<div>';
+    html += '<div style="font-size:13px;font-weight:700;color:var(--text);">' + (g.project_name || '未归类') + '</div>';
+    html += '<div style="font-size:11px;color:var(--text-light);margin-top:2px;">' + g.sessions.length + ' 个会话 · ' + g.size_mb.toFixed(2) + ' MB</div>';
+    html += '</div>';
+    html += '</div>';
+    html += '</div>';
+    // 该项目的会话列表（可折叠）
+    html += '<div id="' + projId + '-sessions" style="display:' + (isExpanded ? 'block' : 'none') + ';">';
+    g.sessions.forEach(function (s) {
+      var selected = _archiveSelectedSid === s.sid;
+      var sizeColor = s.size_mb > 100 ? '#ff8fa3' : (s.size_mb > 10 ? '#ffb454' : '#667eea');
+      var bgColor = selected ? 'rgba(102,126,234,0.15)' : 'transparent';
+      var borderColor = selected ? '#667eea' : 'var(--border)';
+      html += '<div onclick="archiveSelectSession(\'' + s.sid + '\')" style="padding:8px 12px;margin-bottom:4px;margin-left:12px;border-radius:6px;background:' + bgColor + ';border:1px solid ' + borderColor + ';cursor:pointer;transition:all 0.15s;" onmouseover="this.style.background=\'rgba(102,126,234,0.08)\'" onmouseout="this.style.background=\'' + bgColor + '\'">';
+      html += '<div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:3px;">';
+      html += '<div style="font-size:12px;font-weight:600;color:var(--text);flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="' + s.title + '">' + (s.title || s.sid) + '</div>';
+      if (s.is_running) html += '<span style="font-size:10px;color:#39d98a;white-space:nowrap;margin-left:4px;">●</span>';
+      html += '</div>';
+      html += '<div style="display:flex;align-items:center;justify-content:space-between;">';
+      html += '<span style="font-size:11px;color:' + sizeColor + ';font-weight:600;">' + s.size_mb.toFixed(2) + ' MB</span>';
+      html += '<span style="font-size:10px;color:var(--text-light);">' + s.file_count + ' 文件</span>';
+      html += '<button onclick="event.stopPropagation();archiveDeleteSession(\'' + s.sid + '\')" style="font-size:10px;padding:2px 6px;border-radius:4px;background:#3a2020;border:1px solid #ff8fa3;color:#ff8fa3;cursor:pointer;" title="删除整个会话">🗑️</button>';
+      html += '</div>';
+      html += '</div>';
+    });
+    html += '</div>';
+    html += '</div>';
+  });
+  list.innerHTML = html;
+}
+
+function archiveToggleProject(pid) {
+  _archiveExpandedProjects[pid] = !_archiveExpandedProjects[pid];
+  var projId = 'proj-' + pid.replace(/[^a-zA-Z0-9]/g, '_');
+  var sessions = document.getElementById(projId + '-sessions');
+  var toggle = document.getElementById(projId + '-toggle');
+  if (sessions) {
+    sessions.style.display = _archiveExpandedProjects[pid] ? 'block' : 'none';
+  }
+  if (toggle) {
+    toggle.textContent = _archiveExpandedProjects[pid] ? '▼' : '▶';
+  }
+}
+
+function archiveSelectSession(sid) {
+  _archiveSelectedSid = sid;
+  _archiveSelectedPaths = [];
+  _archiveExpandedDirs = {};
+  archiveRenderList();
+  archiveLoadTree(sid);
+}
+
+function archiveLoadTree(sid) {
+  var container = document.getElementById('archive-tree-container');
+  var header = document.getElementById('archive-detail-header');
+  if (header) header.textContent = '加载中…';
+  if (container) container.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-light);">加载文件树…</div>';
+  fetch('/api/archive/sessions/' + sid + '/tree').then(function (r) { return r.json(); }).then(function (d) {
+    if (!d.ok) { if (container) container.innerHTML = '<div style="color:#ff8fa3;">加载失败</div>'; return; }
+    var tree = d.tree;
+    var total = tree.size_bytes || 1;
+    if (header) header.innerHTML = '会话 <span style="color:#667eea;">' + sid + '</span> · 共 <span style="color:#667eea;">' + tree.size_mb.toFixed(2) + '</span> MB';
+    if (container) container.innerHTML = archiveRenderTree(tree, 0, total, sid);
+    archiveRenderDeleteButton();
+  }).catch(function (e) {
+    if (container) container.innerHTML = '<div style="color:#ff8fa3;">加载异常</div>';
+  });
+}
+
+function _archiveNodeId(path) {
+  // 用 base64 编码路径生成唯一 ID，避免特殊字符冲突
+  return 'n-' + btoa(unescape(encodeURIComponent(path))).replace(/[^a-zA-Z0-9]/g, '');
+}
+
+function archiveRenderTree(node, depth, totalBytes, sid) {
+  if (!node) return '';
+  var pct = totalBytes > 0 ? (node.size_bytes / totalBytes * 100) : 0;
+  var indent = depth * 20;
+  var icon = node.is_dir ? '📁' : '📄';
+  var sizeColor = node.size_mb > 10 ? '#ff8fa3' : (node.size_mb > 1 ? '#ffb454' : 'var(--text-light)');
+  var barColor = node.is_dir ? '#667eea' : '#764ba2';
+  var nodeId = _archiveNodeId(node.path);
+  var isExpanded = _archiveExpandedDirs[node.path] !== false;  // 默认展开
+  var hasChildren = node.is_dir && node.children && node.children.length > 0;
+  var html = '<div style="margin-bottom:2px;" id="' + nodeId + '">';
+  html += '<div style="display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;background:var(--panel);">';
+  if (hasChildren) {
+    html += '<span onclick="archiveToggleDir(\'' + node.path + '\',\'' + sid + '\')" style="cursor:pointer;font-size:10px;color:var(--text-light);width:16px;text-align:center;user-select:none;" title="折叠/展开" id="' + nodeId + '-toggle">' + (isExpanded ? '▼' : '▶') + '</span>';
+  } else {
+    html += '<span style="width:16px;"></span>';
+  }
+  html += '<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;" title="' + node.path + '">' + icon + ' ' + node.name + '</span>';
+  html += '<span style="font-size:11px;color:' + sizeColor + ';font-weight:600;white-space:nowrap;">' + node.size_mb.toFixed(2) + ' MB</span>';
+  html += '<span style="font-size:10px;color:var(--text-light);white-space:nowrap;width:45px;text-align:right;">' + pct.toFixed(1) + '%</span>';
+  if (!node.is_dir) {
+    html += '<input type="checkbox" data-path="' + node.path + '" onchange="archiveToggleFile(this)" style="cursor:pointer;" title="选中删除">';
+  }
+  html += '</div>';
+  // 占比进度条
+  if (pct > 0.5) {
+    html += '<div style="height:3px;background:var(--border);border-radius:2px;margin:0 8px 4px;overflow:hidden;">';
+    html += '<div style="height:100%;width:' + Math.min(pct, 100) + '%;background:' + barColor + ';border-radius:2px;"></div>';
+    html += '</div>';
+  }
+  // 子目录内容（可折叠）
+  if (hasChildren) {
+    html += '<div id="' + nodeId + '-children" style="display:' + (isExpanded ? 'block' : 'none') + ';">';
+    node.children.forEach(function (child) {
+      html += archiveRenderTree(child, depth + 1, totalBytes, sid);
+    });
+    html += '</div>';
+  }
+  html += '</div>';
+  return html;
+}
+
+function archiveToggleDir(path, sid) {
+  // 切换折叠状态：默认是展开（undefined → 折叠），再点恢复展开
+  _archiveExpandedDirs[path] = _archiveExpandedDirs[path] === false ? true : false;
+  var nodeId = _archiveNodeId(path);
+  var children = document.getElementById(nodeId + '-children');
+  var toggle = document.getElementById(nodeId + '-toggle');
+  if (children) {
+    children.style.display = _archiveExpandedDirs[path] ? 'block' : 'none';
+  }
+  if (toggle) {
+    toggle.textContent = _archiveExpandedDirs[path] ? '▼' : '▶';
+  }
+}
+
+function archiveToggleFile(checkbox) {
+  var path = checkbox.getAttribute('data-path');
+  if (checkbox.checked) {
+    if (!_archiveSelectedPaths.includes(path)) _archiveSelectedPaths.push(path);
+  } else {
+    _archiveSelectedPaths = _archiveSelectedPaths.filter(function (p) { return p !== path; });
+  }
+  archiveRenderDeleteButton();
+}
+
+function archiveRenderDeleteButton() {
+  var btn = document.getElementById('archive-delete-selected');
+  if (!btn) return;
+  if (_archiveSelectedPaths.length > 0) {
+    btn.style.display = 'inline-block';
+    btn.textContent = '🗑️ 删除选中 (' + _archiveSelectedPaths.length + ')';
+  } else {
+    btn.style.display = 'none';
+  }
+}
+
+function archiveDeleteSelected() {
+  if (!_archiveSelectedPaths.length || !_archiveSelectedSid) return;
+  if (!confirm('确定删除选中的 ' + _archiveSelectedPaths.length + ' 个文件？\n\n此操作不可恢复。')) return;
+  var status = document.getElementById('archive-status');
+  if (status) status.textContent = '删除中…';
+  fetch('/api/archive/sessions/' + _archiveSelectedSid + '/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: true, paths: _archiveSelectedPaths })
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (status) status.textContent = '';
+    if (!d.ok) { alert('删除失败：' + (d.error || '')); return; }
+    _archiveSelectedPaths = [];
+    archiveRenderDeleteButton();
+    // 只更新受影响的会话，不重新加载整个列表
+    archiveUpdateSessionSize(_archiveSelectedSid, d.new_size_bytes, d.new_size_mb, d.new_file_count);
+    archiveLoadTree(_archiveSelectedSid);
+  }).catch(function (e) {
+    if (status) status.textContent = '';
+    alert('删除异常：' + e);
+  });
+}
+
+function archiveDeleteSession(sid) {
+  if (!confirm('确定删除会话 ' + sid + ' 的整个目录？\n\n此操作不可恢复，将删除该会话的所有分析产物、图片、脚本和数据。')) return;
+  var status = document.getElementById('archive-status');
+  if (status) status.textContent = '删除中…';
+  fetch('/api/archive/sessions/' + sid + '/delete', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ confirm: true, paths: [] })
+  }).then(function (r) { return r.json(); }).then(function (d) {
+    if (status) status.textContent = '';
+    if (!d.ok) { alert('删除失败：' + (d.error || '')); return; }
+    // 从本地数据中移除该会话，不重新加载整个列表
+    archiveRemoveSession(sid);
+    if (_archiveSelectedSid === sid) {
+      _archiveSelectedSid = null;
+      document.getElementById('archive-tree-container').innerHTML = '';
+      document.getElementById('archive-detail-header').textContent = '选择左侧会话查看详情';
+    }
+  }).catch(function (e) {
+    if (status) status.textContent = '';
+    alert('删除异常：' + e);
+  });
+}
+
+function archiveUpdateSessionSize(sid, newSizeBytes, newSizeMb, newFileCount) {
+  // 更新本地数据中该会话的大小，不重新加载整个列表
+  for (var i = 0; i < _archiveData.groups.length; i++) {
+    var g = _archiveData.groups[i];
+    for (var j = 0; j < g.sessions.length; j++) {
+      if (g.sessions[j].sid === sid) {
+        var oldSize = g.sessions[j].size_bytes;
+        g.sessions[j].size_bytes = newSizeBytes;
+        g.sessions[j].size_mb = newSizeMb;
+        g.sessions[j].file_count = newFileCount;
+        // 更新项目总大小
+        g.size_bytes = g.size_bytes - oldSize + newSizeBytes;
+        g.size_mb = g.size_bytes / (1024 * 1024);
+        break;
+      }
+    }
+  }
+  // 更新总览
+  var totalSize = 0;
+  var totalFiles = 0;
+  _archiveData.groups.forEach(function (g) {
+    totalSize += g.size_bytes;
+    g.sessions.forEach(function (s) { totalFiles += s.file_count; });
+  });
+  _archiveData.summary.total_size_bytes = totalSize;
+  _archiveData.summary.total_size_mb = totalSize / (1024 * 1024);
+  _archiveData.summary.total_files = totalFiles;
+  archiveRenderList();
+  archiveRenderSummary();
+}
+
+function archiveRemoveSession(sid) {
+  // 从本地数据中移除该会话，不重新加载整个列表
+  for (var i = _archiveData.groups.length - 1; i >= 0; i--) {
+    var g = _archiveData.groups[i];
+    for (var j = g.sessions.length - 1; j >= 0; j--) {
+      if (g.sessions[j].sid === sid) {
+        g.size_bytes -= g.sessions[j].size_bytes;
+        g.size_mb = g.size_bytes / (1024 * 1024);
+        g.sessions.splice(j, 1);
+        break;
+      }
+    }
+    // 如果项目没有会话了，移除项目
+    if (g.sessions.length === 0) {
+      _archiveData.groups.splice(i, 1);
+    }
+  }
+  // 更新总览
+  var totalSize = 0;
+  var totalFiles = 0;
+  var totalSessions = 0;
+  _archiveData.groups.forEach(function (g) {
+    totalSize += g.size_bytes;
+    totalSessions += g.sessions.length;
+    g.sessions.forEach(function (s) { totalFiles += s.file_count; });
+  });
+  _archiveData.summary.total_size_bytes = totalSize;
+  _archiveData.summary.total_size_mb = totalSize / (1024 * 1024);
+  _archiveData.summary.total_files = totalFiles;
+  _archiveData.summary.total_sessions = totalSessions;
+  _archiveData.summary.total_projects = _archiveData.groups.length;
+  archiveRenderList();
+  archiveRenderSummary();
+}
+
 // Retired flat configuration actions remain inert for old session-switch callers.
 window._mmInvalidateInstallKeyPanel = function _mmInvalidateInstallKeyPanel() { return 0; }
 
@@ -22040,6 +22618,8 @@ let ctxInsightRange = '30d';
 let ctxInsightRequest = 0;
 let ctxInsightRetryTimer = null;
 let ctxInsightRetryLeft = 0;
+// 三个时间窗分别保留最后一次成功快照：再次打开先渲染，后台再对账刷新。
+let ctxInsightSnapshots = { today: null, '7d': null, '30d': null };
 
 function switchContextView(view) {
   ctxPanelView = view === 'insights' ? 'insights' : 'current';
@@ -22156,10 +22736,20 @@ async function loadContextInsights(force, isRetry) {
   if (!status || !body) return;
   var requestedRange = ctxInsightRange;
   var requestId = ++ctxInsightRequest;
+  var cached = ctxInsightSnapshots[requestedRange] || null;
   status.className = 'ctx-insight-status';
-  status.textContent = '正在汇总全部会话的 Token 消耗…';
-  status.style.display = '';
-  body.style.display = 'none';
+  if (cached) {
+    // stale-while-revalidate：旧图保持可读，只用小状态行提示后台更新。
+    renderContextInsights(cached);
+    status.className = 'ctx-insight-status';
+    status.textContent = '正在后台更新… 上次成功统计 ' + (cached.generated_at || '刚刚');
+    status.style.display = '';
+    body.style.display = '';
+  } else {
+    status.textContent = '正在汇总全部会话的 Token 消耗…';
+    status.style.display = '';
+    body.style.display = 'none';
+  }
   if (refresh) refresh.classList.add('spinning');
   try {
     var url = '/api/context/insights?range=' + encodeURIComponent(requestedRange) +
@@ -22169,6 +22759,7 @@ async function loadContextInsights(force, isRetry) {
       var legacyData = await loadLegacyContextInsights(requestedRange);
       if (requestId !== ctxInsightRequest || requestedRange !== ctxInsightRange) return;
       ctxInsightRetryLeft = 0;
+      ctxInsightSnapshots[requestedRange] = legacyData;
       renderContextInsights(legacyData);
       return;
     }
@@ -22177,21 +22768,31 @@ async function loadContextInsights(force, isRetry) {
     if (!response.ok || data.error) throw new Error(data.error || ('HTTP ' + response.status));
     ctxInsightRetryLeft = 0;
     if (ctxInsightRetryTimer) { clearTimeout(ctxInsightRetryTimer); ctxInsightRetryTimer = null; }
+    ctxInsightSnapshots[requestedRange] = data;
     renderContextInsights(data);
   } catch (e) {
     if (requestId !== ctxInsightRequest) return;
+    var stale = ctxInsightSnapshots[requestedRange] || cached;
     // 服务重启、WS 重连或旧进程尚未退出时，一次 404 不应永久卡在面板上。
-    // 最多自动补两次；切换范围/视图或手动刷新会重新计数并作废旧定时器。
+    // 有快照时重试只更新状态行，不再撤掉用户正在看的图表。
     if (ctxInsightRetryLeft > 0 && ctxPanelView === 'insights') {
       ctxInsightRetryLeft--;
+      if (stale) renderContextInsights(stale);
       status.className = 'ctx-insight-status';
-      status.textContent = '请求暂时失败（' + e.message + '），正在自动重试…';
+      status.textContent = (stale ? '后台更新暂时失败，正在自动重试；当前保留上次结果。'
+        : '请求暂时失败（' + e.message + '），正在自动重试…');
       status.style.display = '';
-      body.style.display = 'none';
+      body.style.display = stale ? '' : 'none';
       ctxInsightRetryTimer = setTimeout(function () {
         ctxInsightRetryTimer = null;
         loadContextInsights(force, true);
       }, 1500);
+    } else if (stale) {
+      renderContextInsights(stale);
+      status.className = 'ctx-insight-status error';
+      status.textContent = '后台更新失败，当前显示上次成功结果：' + e.message;
+      status.style.display = '';
+      body.style.display = '';
     } else {
       status.className = 'ctx-insight-status error';
       status.textContent = '上下文洞察查询失败：' + e.message;

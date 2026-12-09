@@ -3,6 +3,9 @@ import json
 import os
 import re
 import logging
+import threading
+import time
+from collections import OrderedDict
 
 logger = logging.getLogger(__name__)
 
@@ -297,6 +300,138 @@ def _is_report_step(module_id, method_name=""):
     return False
 
 
+_IMAGE_CHECK_VERSION = 2
+_IMAGE_CACHE_MAX = 256
+_IMAGE_CACHE = OrderedDict()
+_IMAGE_CACHE_LOCK = threading.RLock()
+_TABLE_SUMMARY_RE = re.compile(r"csv|tsv|table|summary|summar|aggregate|统计|汇总|表格|摘要", re.I)
+_VISUAL_STEP_RE = re.compile(
+    r"plot|figure|chart|heatmap|umap|violin|volcano|scatter|visuali[sz]|绘图|图表|热图|火山图|小提琴|可视化", re.I)
+
+
+def _cached_image_result(path, signature):
+    with _IMAGE_CACHE_LOCK:
+        key = (os.path.realpath(path), _IMAGE_CHECK_VERSION, signature)
+        cached = _IMAGE_CACHE.get(key)
+        if cached is None:
+            return None
+        _IMAGE_CACHE.move_to_end(key)
+        return {"issues": list(cached["issues"]), "warnings": list(cached["warnings"]),
+                "unique_count": cached["unique_count"],
+                "unique_count_is_lower_bound": cached.get("unique_count_is_lower_bound", False),
+                "cache_hit": True}
+
+
+def _store_image_result(path, signature, result):
+    with _IMAGE_CACHE_LOCK:
+        key = (os.path.realpath(path), _IMAGE_CHECK_VERSION, signature)
+        _IMAGE_CACHE[key] = {
+            "issues": list(result["issues"]),
+            "warnings": list(result["warnings"]),
+            "unique_count": result["unique_count"],
+            "unique_count_is_lower_bound": result.get("unique_count_is_lower_bound", False),
+        }
+        _IMAGE_CACHE.move_to_end(key)
+        while len(_IMAGE_CACHE) > _IMAGE_CACHE_MAX:
+            _IMAGE_CACHE.popitem(last=False)
+
+
+def _visible_image(img):
+    """把调色板/alpha 归一成实际可见像素，不把隐藏 RGB 当成内容。"""
+    from PIL import Image
+    if img.mode == 'P':
+        img = img.convert('RGBA')
+    if 'A' not in img.getbands():
+        return img
+    alpha = img.getchannel('A')
+    low, high = alpha.getextrema()
+    if high == 0:
+        return None
+    if low == 255:
+        return img
+    visible = Image.new(img.mode, img.size, 0)
+    visible.paste(img, (0, 0), alpha)
+    return visible
+
+
+def _inspect_image_health(fpath, fsize=None):
+    """全图可见像素线性检查 + LRU；不用 np.unique 排序，也不抽样。"""
+    for _attempt in range(2):
+        try:
+            stat = os.stat(fpath)
+            signature = (stat.st_size, stat.st_mtime_ns)
+            fsize = stat.st_size
+        except OSError:
+            return {"issues": [f"无法读取图片大小: {os.path.basename(fpath)}"], "warnings": [],
+                    "unique_count": 0, "cache_hit": False}
+        cached = _cached_image_result(fpath, signature)
+        if cached is not None:
+            return cached
+
+        result = {"issues": [], "warnings": [], "unique_count": 0,
+                  "unique_count_is_lower_bound": False, "cache_hit": False}
+        cacheable = True
+        try:
+            from PIL import Image
+            with Image.open(fpath) as source:
+                img = _visible_image(source)
+                if img is None:
+                    result["unique_count"] = 1
+                else:
+                    colors = img.getcolors(maxcolors=4096)
+                    if colors is None:
+                        result["unique_count"] = 4097
+                        result["unique_count_is_lower_bound"] = True
+                    else:
+                        result["unique_count"] = len(colors)
+                    if img.mode == 'F':
+                        import numpy as _np
+                        arr = _np.asarray(img)
+                        if arr.size > 0:
+                            na_ratio = _np.isnan(arr.astype(float)).sum() / arr.size
+                            if na_ratio > 0.1:
+                                result["issues"].append(
+                                    f"图片含 {na_ratio*100:.1f}% NA 值: {os.path.basename(fpath)} — 画图不全，必须重新生成")
+            small = fsize < 5 * 1024
+            if result["unique_count"] <= 2:
+                result["issues"].append(
+                    f"图片几乎全为单一颜色 ({result['unique_count']} 种值): {os.path.basename(fpath)} — 可能是空白图，必须重新生成")
+            elif small:
+                result["warnings"].append(
+                    f"图片较小 ({fsize}B): {os.path.basename(fpath)} — 全图检测到至少 {result['unique_count']} 种颜色，判定为有效内容（非空白/非错误图），已放行；"
+                    "如为交付图请人工确认分辨率是否足够")
+        except ImportError:
+            cacheable = False
+            if fsize < 5 * 1024:
+                result["issues"].append(f"图片太小 ({fsize}B): {os.path.basename(fpath)} — 可能是空白图或错误图，必须重新生成")
+            result["warnings"].append("Pillow 未安装，未执行像素健康检查；此结果不写入图片缓存。")
+        except Exception:
+            result["issues"].append(f"图片可能损坏无法打开: {os.path.basename(fpath)} — 必须重新生成")
+
+        try:
+            after_stat = os.stat(fpath)
+            if (after_stat.st_size, after_stat.st_mtime_ns) != signature:
+                continue
+        except OSError:
+            continue
+        if cacheable:
+            _store_image_result(fpath, signature, result)
+        return result
+    return {
+        "issues": [f"图片在审查期间持续变化，未得到一致快照: {os.path.basename(fpath)} — 请文件稳定后重试"],
+        "warnings": [], "unique_count": 0, "cache_hit": False,
+    }
+
+
+def _is_tabular_summary_step(module_id, method_name, result_files):
+    """仅真正的 CSV/TSV 表格汇总免图；任何可视化意图仍优先要求图片。"""
+    if _VISUAL_STEP_RE.search(f"{module_id or ''} {method_name or ''}"):
+        return False
+    if not any(f.lower().endswith(('.csv', '.tsv')) for f in result_files):
+        return False
+    return bool(_TABLE_SUMMARY_RE.search(f"{module_id or ''} {method_name or ''}"))
+
+
 def _post_review(module_id, method_name, output_dir, code_executed, required_packages=None,
                  location="auto", node="", env=""):
     """Post-analysis review（结果里标明这次分析在哪儿跑的：本机/集群/云）。"""
@@ -311,63 +446,43 @@ def _post_review(module_id, method_name, output_dir, code_executed, required_pac
     figure_count = 0
     result_files = []
 
+    review_started = time.perf_counter()
+    image_cache_hits = 0
+    image_cache_misses = 0
+    image_bytes_read = 0
+
     # Check output directory
     if output_dir and os.path.exists(output_dir):
-        # 问题7: 图片健康度检测（强化版）
-        import os as _os
         figure_issues = []
         figure_warnings = []
         for root, dirs, files in os.walk(output_dir):
             for f in files:
-                fpath = _os.path.join(root, f)
-                if f.lower().endswith(('.png', '.jpg', '.jpeg', '.svg', '.tiff')):
+                fpath = os.path.join(root, f)
+                if f.lower().endswith(('.png', '.jpg', '.jpeg', '.svg', '.tiff', '.tif')):
                     figure_count += 1
-                    # 问题7: 检测图片大小（<5KB；2026-10-04 修误报：小图先看像素证据再判定）
-                    fsize = None
                     try:
-                        fsize = _os.path.getsize(fpath)
-                    except Exception:
+                        fsize = os.path.getsize(fpath)
+                    except OSError:
                         figure_issues.append(f"无法读取图片大小: {f}")
-                    small = fsize is not None and fsize < 5 * 1024
-                    small_handled = False  # 像素检测已确认的小图（有内容→放行/空白→已有 issue）
-                    # 用 PIL 检测空白/NA (只查 PNG/JPG)
-                    if f.lower().endswith(('.png', '.jpg', '.jpeg')):
-                        try:
-                            from PIL import Image
-                            import numpy as _np
-                            img = Image.open(fpath)
-                            arr = _np.array(img)
-                            # 检测全白/全黑/全单一色
-                            if arr.size > 0:
-                                if arr.ndim == 3:
-                                    flat = arr.reshape(-1, arr.shape[-1])
-                                else:
-                                    flat = arr.flatten()
-                                unique_count = len(_np.unique(flat, axis=0)) if arr.ndim == 3 else len(_np.unique(flat))
-                                small_handled = True
-                                if unique_count <= 2:
-                                    figure_issues.append(f"图片几乎全为单一颜色 ({unique_count} 种值): {f} — 可能是空白图，必须重新生成")
-                                elif small:
-                                    figure_warnings.append(
-                                        f"图片较小 ({fsize}B): {f} — 像素检测到 {unique_count} 种颜色，判定为有效内容（非空白/非错误图），已放行；"
-                                        f"如为交付图请人工确认分辨率是否足够"
-                                    )
-                                # 检测 NA 比例
-                                if _np.any(_np.isnan(arr.astype(float)) if arr.dtype.kind == 'f' else False):
-                                    na_ratio = _np.isnan(arr.astype(float)).sum() / arr.size
-                                    if na_ratio > 0.1:
-                                        figure_issues.append(f"图片含 {na_ratio*100:.1f}% NA 值: {f} — 画图不全，必须重新生成")
-                        except ImportError:
-                            pass  # PIL 未安装则跳过深度检测
-                        except Exception:
-                            figure_issues.append(f"图片可能损坏无法打开: {f} — 必须重新生成")
-                    # 小图且无法用像素检测确认（SVG/TIFF/无 PIL）→ 维持原严格判定
-                    if small and not small_handled:
+                        continue
+                    if f.lower().endswith(('.png', '.jpg', '.jpeg', '.tiff', '.tif')):
+                        health = _inspect_image_health(fpath, fsize)
+                        figure_issues.extend(health["issues"])
+                        figure_warnings.extend(health["warnings"])
+                        if health.get("cache_hit"):
+                            image_cache_hits += 1
+                        else:
+                            image_bytes_read += fsize
+                            image_cache_misses += 1
+                    elif fsize < 5 * 1024:
+                        # SVG/TIFF 保留原来的小文件严格判定，但不展开成全像素数组。
                         figure_issues.append(f"图片太小 ({fsize}B): {f} — 可能是空白图或错误图，必须重新生成")
                 elif f.lower().endswith(('.csv', '.tsv', '.rds', '.h5ad', '.txt', '.json')):
                     result_files.append(f)
-        # 图片数量检查（强制；报告/加载类步骤豁免——本身不产图，否则死锁）
-        if figure_count == 0 and not _is_report_step(module_id, method_name):
+        table_summary = _is_tabular_summary_step(module_id, method_name, result_files)
+        if table_summary and figure_count == 0:
+            figure_warnings.append("检测到结构化表格结果，按表格内容验收，不强制补图。")
+        elif figure_count == 0 and not _is_report_step(module_id, method_name):
             if _ploc["location"] == "cluster":
                 figure_issues.append(
                     "未生成任何图片 — 每步至少 1 张图，必须重新执行。"
@@ -378,13 +493,12 @@ def _post_review(module_id, method_name, output_dir, code_executed, required_pac
                 figure_issues.append(
                     "未生成任何图片 — 每步至少 1 张图，必须重新执行。"
                     "⚠️ 云平台任务：图可能还在云端产物目录里，先下载/挂载到本机（或指给 output_dir）再复审。")
-            else: 
+            else:
                 figure_issues.append("未生成任何图片 — 每步至少 1 张图，必须重新执行")
         elif figure_count < 2 and module_id in ('clustering', 'deg', 'cellchat', 'trajectory', 'annotation', 'spatial', 'atac'):
             figure_issues.append(f"图片数量不足 ({figure_count} 张) — 关键步骤({module_id})至少需要 2-3 张图，必须补充")
         if not result_files:
             warnings.append("No result files found in output directory")
-        # 问题7: 图片健康度问题作为 issues（阻断）；小图有像素证据时降级为 warning（2026-10-04）
         issues.extend(figure_issues)
         warnings.extend(figure_warnings)
     elif output_dir:
@@ -393,9 +507,9 @@ def _post_review(module_id, method_name, output_dir, code_executed, required_pac
     # Check code quality (强化版)
     if code_executed:
         code_lines = code_executed.strip().split('\n')
-        # 代码行数检查（报告/加载类步骤豁免——天然短，否则死锁）
+        # 行数不是分析质量证据：短脚本只提醒核对目标，不再据此强制补代码/复审。
         if len(code_lines) < 10 and not _is_report_step(module_id, method_name):
-            issues.append(f"代码过短 ({len(code_lines)} 行) — 可能偷懒，必须写完整分析代码")
+            warnings.append(f"代码较短 ({len(code_lines)} 行) — 请核对是否已满足本步骤验收项")
         if len(code_lines) > 500:
             warnings.append(f"代码过长 ({len(code_lines)} 行) — 建议拆分")
         # 代码分段执行检查（禁止 && 连接多步骤）
@@ -490,6 +604,14 @@ def _post_review(module_id, method_name, output_dir, code_executed, required_pac
         "evolution_reminder": evolution_reminder,
         "code_packages": list(code_packages) if 'code_packages' in dir() and code_packages else [],
         "unregistered_packages": unregistered,
+        "review_metrics": {
+            "duration_ms": round((time.perf_counter() - review_started) * 1000, 2),
+            "image_cache_hits": image_cache_hits,
+            "image_cache_misses": image_cache_misses,
+            "image_file_bytes_on_miss": image_bytes_read,
+            "image_color_scan_max_colors": 4096,
+            "image_scan_mode": "full-visible-linear",
+        },
     }
 
 
