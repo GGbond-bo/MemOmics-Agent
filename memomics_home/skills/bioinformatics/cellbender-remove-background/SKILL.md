@@ -16,6 +16,13 @@ prerequisites:
   python_packages: []
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行工作流（2026-12-19 实测升级）**：本技能自带真实脚本，`scripts/run.py` 不再是 TODO 占位。
+> - 查看入口：`python scripts/run.py --list`（JSON：可用脚本、默认入口、参数）
+> - 运行：`python scripts/run.py --script <scripts/脚本名> -- <脚本参数>`
+> - 依赖策略：Python/R 包按任务执行环境检查，缺什么装什么并写 MemOmics 环境台账（不预装）。
+
 ## ⛔ MemOmics 强制规则（不可违反，优先级最高）
 
 > 本 skill 已集成到 MemOmics-Agent 自进化生信分析平台。使用本 skill 前，必须先通过 skill_view 加载本文件。以下规则覆盖所有默认行为。

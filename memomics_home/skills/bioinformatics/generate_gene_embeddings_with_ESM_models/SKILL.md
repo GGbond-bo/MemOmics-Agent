@@ -24,6 +24,12 @@ prerequisites:
 
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行实现（2026-12-19 实测升级）**：`scripts/run.py` 已对接 vendored Biomni `biomni.tool.genomics.generate_gene_embeddings_with_ESM_models`（v0.0.8 真实函数，非 TODO）。
+> - 查看参数：`python scripts/run.py --schema`；执行：`python scripts/run.py --params '{"参数":"值"}'`
+> - 输出 JSON：`{"ok": true, "action": ..., "result": ...}`；缺 Python 包时在**当前执行解释器**按需安装并写入 MemOmics 环境台账（`memomics_home/env_on_demand.json`）。
+
 # Generate Gene Embeddings With Esm Models
 
 Generate average protein embeddings for a list of Ensembl gene IDs using ESM (Evolutionary Scale Modeling) protein language models. This function fetches all protein isoform sequences for each gene, computes embeddings for each isoform using the specified ESM model and layer, then averages the embeddings across all isoforms to create a single representative embedding per gene. The embeddings are saved as PyTorch tensors for future use. Memory-friendly implementation with rolling averages, small batch processing, and automatic memory management. Automatically handles GPU/CPU device selection and includes error recovery for out-of-memory situations by falling back to single-sequence processing.

@@ -8,6 +8,13 @@ short-description: Identify causal genes and therapeutic targets from GWAS using
 detailed-description: "Identifies genes whose genetically regulated expression mediates disease risk and determines therapeutic directionality (inhibit vs activate). Combines TWAS association testing with colocalization analysis to distinguish causal genes from LD artifacts, Mendelian Randomization for causal inference, and druggability scoring for target prioritization. Use when you have genome-wide GWAS summary statistics (N > 5,000) and want to: (1) identify effector genes for drug targeting, (2) establish causal evidence for gene-disease relationships, or (3) prioritize targets by genetic support. Supports FUSION (comprehensive) and S-PrediXcan (fast) with GTEx v8 expression weights across 54 tissues."
 starting-prompt: Find causal genes and therapeutic targets from my GWAS results . .
 ---
+
+<!-- memomics:executable-action -->
+> ✅ **可执行工作流（2026-12-19 实测升级）**：本技能自带真实脚本，`scripts/run.py` 不再是 TODO 占位。
+> - 查看入口：`python scripts/run.py --list`（JSON：可用脚本、默认入口、参数）
+> - 运行：`python scripts/run.py --script <scripts/脚本名> -- <脚本参数>`
+> - 依赖策略：Python/R 包按任务执行环境检查，缺什么装什么并写 MemOmics 环境台账（不预装）。
+
 ---
 
 ## ⛔ MemOmics 强制规则（不可违反，优先级最高）

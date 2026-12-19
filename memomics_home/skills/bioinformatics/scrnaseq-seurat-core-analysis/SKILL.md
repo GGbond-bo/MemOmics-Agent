@@ -8,6 +8,13 @@ short-description: Complete single-cell RNA-seq analysis using Seurat from raw d
 detailed-description: Complete single-cell RNA-seq analysis using Seurat v5 from raw data to cell type annotation. Use when you have 10X Chromium, Drop-seq, or other scRNA-seq data requiring QC, normalization, clustering, and visualization. Implements current best practices including ambient RNA correction (SoupX), batch-aware adaptive QC (MAD), doublet detection (DoubletFinder), SCTransform normalization, batch integration (Harmony/CCA), multi-resolution clustering, and pseudobulk differential expression for condition comparisons. Best for human or mouse data with 500+ cells per sample. Produces publication-ready plots and annotated Seurat objects.
 starting-prompt: "Analyze my single-cell RNA-seq data using Seurat from QC through cell type annotation. Generate a PDF report with an intro, methods, results, conclusions and figures from all of the analyses you perform."
 ---
+
+<!-- memomics:executable-action -->
+> ✅ **可执行工作流（2026-12-19 实测升级）**：本技能自带真实脚本，`scripts/run.py` 不再是 TODO 占位。
+> - 查看入口：`python scripts/run.py --list`（JSON：可用脚本、默认入口、参数）
+> - 运行：`python scripts/run.py --script <scripts/脚本名> -- <脚本参数>`
+> - 依赖策略：Python/R 包按任务执行环境检查，缺什么装什么并写 MemOmics 环境台账（不预装）。
+
 ---
 
 ## ⛔ MemOmics 强制规则（不可违反，优先级最高）

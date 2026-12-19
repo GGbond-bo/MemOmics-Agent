@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "source": {
+    "name": "Biomni data lake",
+    "upstream": "snap-stanford/biomni v0.0.8 env_desc.py",
+    "base_url": "https://biomni-release.s3.amazonaws.com/data_lake/",
+    "note": "Biomni full data lake is ~11GB. MemOmics auto-downloads only small files (<=10 MiB each) on first use; large files are catalogued but not downloaded."
+  },
+  "packs": {
+    "ddinter": {
+      "title": "DDInter 2.0 drug-drug interactions",
+      "description": "DDInter 2.0 drug interaction CSVs by therapeutic category; used by four pharmacology actions.",
+      "license_note": "Upstream DDInter 2.0 terms apply; keep source attribution when sharing derived results.",
+      "files": [
+        {
+          "name": "ddinter_alimentary_tract_metabolism.csv",
+          "size": 3343434,
+          "sha256": "a22ca451d2b755ca2331886f7e00540c86f555f9f55704a59a19c691251f52e0",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_alimentary_tract_metabolism.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_antineoplastic.csv",
+          "size": 3885702,
+          "sha256": "f54f4486cc00344f8c86508c31c2ca3fad6d1d37ec3af5bcf609b4bbda5507ef",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_antineoplastic.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_antiparasitic.csv",
+          "size": 317460,
+          "sha256": "83f8c0edb20d09ef29b8500b48f9623e208379525688ade9e70a7df2d8749d55",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_antiparasitic.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_blood_organs.csv",
+          "size": 867726,
+          "sha256": "76de5115a55587f0e822e1096b684fd3ddde058fbefcbb19896df58820ace130",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_blood_organs.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_dermatological.csv",
+          "size": 1520704,
+          "sha256": "c0627ec39965dbe27829e4934cd20d71eb079f4e373287678737bba9423a306a",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_dermatological.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_hormonal.csv",
+          "size": 705088,
+          "sha256": "f0f925f0ba1ee68c4668d3e7a6732719b34623b22a0f5d017f9090e59f63c88e",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_hormonal.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_respiratory.csv",
+          "size": 1793766,
+          "sha256": "1c39c3d4a6e41659b7a988538d7f363867592abc6f41a815de8746f6e2150574",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_respiratory.csv",
+          "auto_download": true
+        },
+        {
+          "name": "ddinter_various.csv",
+          "size": 700777,
+          "sha256": "353973fb300453946aea95733e8fb52338e4b59426d2ce6ca318363d4f84f10a",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/ddinter_various.csv",
+          "auto_download": true
+        }
+      ],
+      "tier": "small",
+      "auto_download": true
+    },
+    "czi_census": {
+      "title": "CZI Cell Census dataset metadata v4",
+      "description": "Cell ontology cell-type list for scRNA cluster annotation.",
+      "license_note": "CZI Census metadata terms apply.",
+      "files": [
+        {
+          "name": "czi_census_datasets_v4.parquet",
+          "size": 376421,
+          "sha256": "a99be951b8710616edc6ba5af1bc5c219d71f725a83bae74a12207ad0166b348",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/czi_census_datasets_v4.parquet",
+          "auto_download": true
+        }
+      ],
+      "tier": "small",
+      "auto_download": true
+    },
+    "hpo": {
+      "title": "Human Phenotype Ontology (hp.obo)",
+      "description": "HPO ontology used for phenotype term name lookup.",
+      "license_note": "HPO release terms apply.",
+      "files": [
+        {
+          "name": "hp.obo",
+          "size": 10058110,
+          "sha256": "2260c921cd489108787aa0321ba10508b4e2dedfaf33f66448d3637a1041ab12",
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/hp.obo",
+          "auto_download": true
+        }
+      ],
+      "tier": "small",
+      "auto_download": true
+    }
+  },
+  "action_requirements": {
+    "query_drug_interactions": [
+      "ddinter"
+    ],
+    "check_drug_combination_safety": [
+      "ddinter"
+    ],
+    "analyze_interaction_mechanisms": [
+      "ddinter"
+    ],
+    "find_alternative_drugs_ddinter": [
+      "ddinter"
+    ],
+    "annotate_celltype_scRNA": [
+      "czi_census"
+    ]
+  },
+  "helper_packs": {
+    "get_hpo_names": [
+      "hpo"
+    ]
+  },
+  "large_optional_packs": {
+    "txgnn": {
+      "title": "TxGNN drug repurposing predictions",
+      "description": "TxGNN name mapping and precomputed prediction tables.",
+      "license_note": "Upstream TxGNN/Biomni release terms apply.",
+      "files": [
+        {
+          "name": "txgnn_name_mapping.pkl",
+          "size": 1618512,
+          "sha256": null,
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/txgnn_name_mapping.pkl",
+          "auto_download": false
+        },
+        {
+          "name": "txgnn_prediction.pkl",
+          "size": 68272378,
+          "sha256": null,
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/txgnn_prediction.pkl",
+          "auto_download": false
+        }
+      ],
+      "tier": "large_optional",
+      "auto_download": false
+    },
+    "sgrna_human": {
+      "title": "CRISPR knockout sgRNA library (human)",
+      "description": "Human sgRNA knockout library used by design_knockout_sgrna.",
+      "license_note": "Upstream library terms apply.",
+      "files": [
+        {
+          "name": "sgRNA_KO_SP_human.txt",
+          "size": 379198983,
+          "sha256": null,
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/sgRNA_KO_SP_human.txt",
+          "auto_download": false
+        }
+      ],
+      "tier": "large_optional",
+      "auto_download": false
+    },
+    "sgrna_mouse": {
+      "title": "CRISPR knockout sgRNA library (mouse)",
+      "description": "Mouse sgRNA knockout library used by design_knockout_sgrna.",
+      "license_note": "Upstream library terms apply.",
+      "files": [
+        {
+          "name": "sgRNA_KO_SP_mouse.txt",
+          "size": 372277534,
+          "sha256": null,
+          "url": "https://biomni-release.s3.amazonaws.com/data_lake/sgRNA_KO_SP_mouse.txt",
+          "auto_download": false
+        }
+      ],
+      "tier": "large_optional",
+      "auto_download": false
+    }
+  },
+  "large_action_requirements": {
+    "retrieve_topk_repurposing_drugs_from_disease_txgnn": [
+      "txgnn"
+    ],
+    "design_knockout_sgrna": {
+      "param": "species",
+      "map": {
+        "human": [
+          "sgrna_human"
+        ],
+        "mouse": [
+          "sgrna_mouse"
+        ]
+      },
+      "default": [
+        "sgrna_human"
+      ]
+    }
+  },
+  "thresholds": {
+    "small_file_max_bytes": 10485760,
+    "policy": "only files <=10 MiB are auto-downloaded; larger packs are catalogued but never fetched automatically (manual opt-in only)"
+  }
+}

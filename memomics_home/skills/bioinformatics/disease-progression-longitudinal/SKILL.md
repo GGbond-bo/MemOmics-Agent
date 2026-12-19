@@ -8,6 +8,13 @@ short-description: Reconstruct disease progression trajectories from longitudina
 detailed-description: Analyze time-series patient data (RNA-seq, proteomics, metabolomics) to reconstruct consensus disease trajectories using TimeAx multiple alignment. Orders samples by disease pseudotime, identifies trajectory-associated features, and validates against clinical outcomes. Handles irregular sampling patterns and works with cross-sectional or longitudinal cohorts.
 starting-prompt: Analyze disease progression trajectories from longitudinal patient omics data
 ---
+
+<!-- memomics:executable-action -->
+> ✅ **可执行工作流（2026-12-19 实测升级）**：本技能自带真实脚本，`scripts/run.py` 不再是 TODO 占位。
+> - 查看入口：`python scripts/run.py --list`（JSON：可用脚本、默认入口、参数）
+> - 运行：`python scripts/run.py --script <scripts/脚本名> -- <脚本参数>`
+> - 依赖策略：Python/R 包按任务执行环境检查，缺什么装什么并写 MemOmics 环境台账（不预装）。
+
 ---
 
 ## ⛔ MemOmics 强制规则（不可违反，优先级最高）

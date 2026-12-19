@@ -24,6 +24,13 @@ prerequisites:
 
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行工作流（2026-12-19 实测升级）**：本技能自带真实脚本，`scripts/run.py` 不再是 TODO 占位。
+> - 查看入口：`python scripts/run.py --list`（JSON：可用脚本、默认入口、参数）
+> - 运行：`python scripts/run.py --script <scripts/脚本名> -- <脚本参数>`
+> - 依赖策略：Python/R 包按任务执行环境检查，缺什么装什么并写 MemOmics 环境台账（不预装）。
+
 # DoubletFinder 去双胞
 
 DoubletFinder通过模拟人工双胞在PC空间中检测doublets。参数自适应: pK通过BCparamOpt优化; 衰老样本→预期双胞数+20%; 免疫细胞丰富→+10%。所有10x数据都应做双胞检测

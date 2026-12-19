@@ -518,6 +518,53 @@ class Task:
             self.data["summary"] = str(text)[:600]
         self.flush()
 
+    def _save_execution_receipt(self) -> None:
+        """Persist the observed terminal task data without inventing hashes."""
+        explicit_results_dir = self.data.get("results_dir") or ""
+        results_dir = explicit_results_dir or self.data.get("session_dir") or ""
+        if not results_dir:
+            return
+        results_dir = os.path.abspath(os.fspath(results_dir))
+        # new_task() historically defaults session_dir to the repository/cwd.
+        # That fallback is not evidence of a session results directory.
+        if (not explicit_results_dir
+                and os.path.normcase(results_dir) == os.path.normcase(os.path.abspath(_REPO))):
+            return
+        try:
+            from .execution_receipts import derive_execution_hashes, save_execution_receipt
+        except ImportError:
+            # ``python memomics/bio_tools/task_run.py`` has no package context.
+            from execution_receipts import derive_execution_hashes, save_execution_receipt
+
+        cwd = self.data.get("cwd") or results_dir
+        outputs = []
+        for declared in self.data.get("outputs") or []:
+            path = os.fspath(declared)
+            if not os.path.isabs(path):
+                path = os.path.join(cwd, path)
+            outputs.append(os.path.abspath(path))
+        results_dir_for_hash = results_dir
+        hash_input = dict(self.data)
+        hash_input["results_dir"] = results_dir_for_hash
+        derived, hash_details = derive_execution_hashes(hash_input, outputs)
+        receipt = {
+            "run_id": self.task_id,
+            "status": self.data.get("status"),
+            "exit_code": self.data.get("exit_code"),
+            "stages": self.data.get("stages") or [],
+            "params": self.data.get("params") or {},
+            "log": self.data.get("log") or "",
+            "outputs": outputs,
+            # A task contract alone does not prove these digests.  Callers may
+            # supply real SHA-256 values; otherwise save explicit nulls.
+            "input_hash": self.data.get("input_hash") or derived["input_hash"],
+            "code_hash": self.data.get("code_hash") or derived["code_hash"],
+            "environment_hash": self.data.get("environment_hash") or derived["environment_hash"],
+            "output_hash": self.data.get("output_hash") or derived["output_hash"],
+            "hash_details": hash_details,
+        }
+        save_execution_receipt(results_dir, receipt)
+
     def finish(self, status: str, error: str = "", exit_code=None) -> None:
         with self._lock:
             self.data["status"] = status
@@ -550,6 +597,14 @@ class Task:
                 self.data["summary"] = self._auto_summary(status)
             self.data["alive"] = False
         self.flush()
+        try:
+            self._save_execution_receipt()
+        except Exception as exc:
+            # The task's real terminal state is already durable.  Receipt
+            # failures stay visible without turning finish() into a new crash.
+            with self._lock:
+                self.data["receipt_error"] = ("%s: %s" % (type(exc).__name__, exc))[:1000]
+            self.flush()
 
     def handle_marker(self, line: str) -> bool:
         """解析 #TASK: 标记行（跨语言打点通道）。返回是否命中。"""

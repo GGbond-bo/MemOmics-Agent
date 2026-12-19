@@ -24,6 +24,12 @@ prerequisites:
 
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行实现（2026-12-19 实测升级）**：`scripts/run.py` 已对接 vendored Biomni `biomni.tool.genomics.generate_embeddings_with_state`（v0.0.8 真实函数，非 TODO）。
+> - 查看参数：`python scripts/run.py --schema`；执行：`python scripts/run.py --params '{"参数":"值"}'`
+> - 输出 JSON：`{"ok": true, "action": ..., "result": ...}`；缺 Python 包时在**当前执行解释器**按需安装并写入 MemOmics 环境台账（`memomics_home/env_on_demand.json`）。
+
 # Generate Embeddings With State
 
 Generate State embeddings for single-cell RNA-seq data using the SE-600M model. This function downloads the SE-600M model from Hugging Face, installs required dependencies (git-lfs, uv, arc-state), and generates embeddings for the input AnnData object. The SE-600M model is a state-of-the-art embedding model for single-cell data that can capture complex biological patterns and cell states. Features include real-time streaming output, automatic retry with reduced batch size on failure, GPU detection and warnings, and input validation.

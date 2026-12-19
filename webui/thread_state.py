@@ -81,7 +81,7 @@ _KEYS = {
         "_last_msg _messages_loaded _late_steer"
     ),
     "llm": (
-        "agent model_config running_agent running_task "
+        "agent model_config running_agent running_task is_running "
         "_pending_global_model_config _reset_agent_after_turn _api_calls _proc_hist"
     ),
     "turn": (

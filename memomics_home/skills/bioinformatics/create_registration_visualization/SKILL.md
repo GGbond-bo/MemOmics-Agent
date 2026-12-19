@@ -24,6 +24,12 @@ prerequisites:
 
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行实现（2026-12-19 实测升级）**：`scripts/run.py` 已对接 MemOmics 真实实现 `memomics.bio_tools.biomni_extra_actions.create_registration_visualization`。
+> - `python scripts/run.py --schema`；`python scripts/run.py --params '{"fixed_image_path":"...","moving_image_path":"...","registered_image_path":"...","output_dir":"..."}'`
+> - 缺 nibabel 等依赖时在**当前执行解释器**按需安装并记录到 MemOmics 环境管理台账。
+
 # Create Registration Visualization
 
 Create visualization plots for registration results. Generates comparison plots, difference images, overlays, and metric charts.

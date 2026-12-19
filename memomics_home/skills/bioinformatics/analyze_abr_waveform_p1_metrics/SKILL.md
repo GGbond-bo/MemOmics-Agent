@@ -24,6 +24,12 @@ prerequisites:
 
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行实现（2026-12-19 实测升级）**：`scripts/run.py` 已对接 vendored Biomni `biomni.tool.physiology.analyze_abr_waveform_p1_metrics`（v0.0.8 真实函数，非 TODO）。
+> - 查看参数：`python scripts/run.py --schema`；执行：`python scripts/run.py --params '{"参数":"值"}'`
+> - 输出 JSON：`{"ok": true, "action": ..., "result": ...}`；缺 Python 包时在**当前执行解释器**按需安装并写入 MemOmics 环境台账（`memomics_home/env_on_demand.json`）。
+
 # Analyze Abr Waveform P1 Metrics
 
 Extracts P1 amplitude and latency from Auditory Brainstem Response (ABR) waveform data.

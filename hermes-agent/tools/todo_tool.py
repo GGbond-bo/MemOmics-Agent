@@ -15,6 +15,7 @@ Design:
 """
 
 import json
+import copy
 import math
 from typing import Dict, Any, List, Optional
 
@@ -41,6 +42,25 @@ MAX_TODO_ITEMS = 256
 # before it is parsed and re-injected (see AIAgent._hydrate_todo_store).
 MAX_TODO_RESULT_CHARS = 512_000
 _TRUNCATION_MARKER = "… [truncated]"
+
+# Scientific todos carry an execution contract alongside the ordinary plan
+# fields.  These values are replayed with the todo history, so keep the same
+# bounded-input discipline as content/item counts.  Invalid values are omitted
+# (matching estimated_minutes semantics); task_done still fails closed when a
+# resolved todo does not contain the complete contract it needs.
+MAX_TODO_RUN_ID_CHARS = 128
+MAX_TODO_TOOL_CALL_IDS = 256
+MAX_TODO_TOOL_CALL_ID_CHARS = 256
+MAX_TODO_EXPECTED_ARTIFACTS = 256
+MAX_TODO_ARTIFACT_PATH_CHARS = 1024
+MAX_TODO_VALIDATOR_REPORT_CHARS = 1024
+SCIENTIFIC_TODO_FIELDS = (
+    "run_id",
+    "tool_call_ids",
+    "expected_artifacts",
+    "validator_report",
+    "validation_report",  # backwards-compatible alias used by task_done
+)
 
 
 class TodoStore:
@@ -91,6 +111,12 @@ class TodoStore:
                         )
                         if estimated_minutes is not None:
                             existing[item_id]["estimated_minutes"] = estimated_minutes
+                    scientific = TodoStore._scientific_source(t)
+                    for field in SCIENTIFIC_TODO_FIELDS:
+                        if field in scientific:
+                            value = TodoStore._validate_scientific_field(field, scientific[field])
+                            if value is not None:
+                                existing[item_id][field] = value
                 else:
                     # New item -- validate fully and append to end
                     validated = self._validate(t)
@@ -113,8 +139,8 @@ class TodoStore:
         return self.read()
 
     def read(self) -> List[Dict[str, Any]]:
-        """Return a copy of the current list."""
-        return [item.copy() for item in self._items]
+        """Return a deep copy so callers cannot mutate contract lists in place."""
+        return copy.deepcopy(self._items)
 
     def has_items(self) -> bool:
         """Check if there are any items in the list."""
@@ -245,7 +271,57 @@ class TodoStore:
             )
             if estimated_minutes is not None:
                 validated["estimated_minutes"] = estimated_minutes
+        scientific = TodoStore._scientific_source(item)
+        for field in SCIENTIFIC_TODO_FIELDS:
+            if field in scientific:
+                value = TodoStore._validate_scientific_field(field, scientific[field])
+                if value is not None:
+                    validated[field] = value
         return validated
+
+    @staticmethod
+    def _scientific_source(item: Dict[str, Any]) -> Dict[str, Any]:
+        """Read top-level fields, also accepting a nested execution_contract."""
+        nested = item.get("execution_contract")
+        source = dict(nested) if isinstance(nested, dict) else {}
+        source.update({field: item[field] for field in SCIENTIFIC_TODO_FIELDS if field in item})
+        return source
+
+    @staticmethod
+    def _validate_scientific_field(field: str, value: Any):
+        """Return a bounded, JSON-safe scientific field or ``None``."""
+        if field == "run_id":
+            if not isinstance(value, str):
+                return None
+            value = value.strip()
+            return value if value and len(value) <= MAX_TODO_RUN_ID_CHARS else None
+        if field in ("validator_report", "validation_report"):
+            if not isinstance(value, str):
+                return None
+            value = value.strip()
+            return value if value and len(value) <= MAX_TODO_VALIDATOR_REPORT_CHARS else None
+
+        if field == "tool_call_ids":
+            max_items = MAX_TODO_TOOL_CALL_IDS
+            max_chars = MAX_TODO_TOOL_CALL_ID_CHARS
+        elif field == "expected_artifacts":
+            max_items = MAX_TODO_EXPECTED_ARTIFACTS
+            max_chars = MAX_TODO_ARTIFACT_PATH_CHARS
+        else:
+            return None
+        if not isinstance(value, list) or len(value) > max_items:
+            return None
+        normalized = []
+        for entry in value:
+            if not isinstance(entry, str):
+                return None
+            entry = entry.strip()
+            if not entry or len(entry) > max_chars:
+                return None
+            normalized.append(entry)
+        # Empty lists are retained deliberately: task_done must see and reject
+        # an incomplete scientific contract instead of treating it as legacy.
+        return normalized
 
     @staticmethod
     def _validate_estimated_minutes(value: Any) -> Optional[float]:
@@ -353,7 +429,9 @@ TODO_SCHEMA = {
         "- merge=true: update existing items by id, add any new ones\n\n"
         "Each item: {id: string, content: string, "
         "status: pending|in_progress|waiting_review|completed|cancelled, "
-        "estimated_minutes?: positive finite number}\n"
+        "estimated_minutes?: positive finite number}. Scientific execution "
+        "items may additionally bind run_id, tool_call_ids, "
+        "expected_artifacts and validator_report.\n"
         "List order is priority. Only ONE item in_progress at a time. "
         "Mark items completed immediately after each item's real output is "
         "verified, then move the next pending item to in_progress; do not "
@@ -398,6 +476,33 @@ TODO_SCHEMA = {
                                 "must be a positive, finite number"
                             ),
                             "exclusiveMinimum": 0
+                        },
+                        "run_id": {
+                            "type": "string",
+                            "maxLength": MAX_TODO_RUN_ID_CHARS,
+                            "description": "Optional real execution receipt ID bound to this item"
+                        },
+                        "tool_call_ids": {
+                            "type": "array",
+                            "maxItems": MAX_TODO_TOOL_CALL_IDS,
+                            "items": {"type": "string", "maxLength": MAX_TODO_TOOL_CALL_ID_CHARS},
+                            "description": "Actual tool calls that must be cross-checked against the execution receipt"
+                        },
+                        "expected_artifacts": {
+                            "type": "array",
+                            "maxItems": MAX_TODO_EXPECTED_ARTIFACTS,
+                            "items": {"type": "string", "maxLength": MAX_TODO_ARTIFACT_PATH_CHARS},
+                            "description": "Required non-empty files, relative to the session results directory"
+                        },
+                        "validator_report": {
+                            "type": "string",
+                            "maxLength": MAX_TODO_VALIDATOR_REPORT_CHARS,
+                            "description": "Optional results-relative memomics.validator_report.v1 path"
+                        },
+                        "validation_report": {
+                            "type": "string",
+                            "maxLength": MAX_TODO_VALIDATOR_REPORT_CHARS,
+                            "description": "Alias of validator_report for older callers"
                         }
                     },
                     "required": ["id", "content", "status"]

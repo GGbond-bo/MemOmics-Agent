@@ -121,6 +121,27 @@ def _now() -> float:
     return time.time()
 
 
+def _on_demand_view() -> dict:
+    """按需依赖安装台账（执行时缺包安装的记录；实时读，不用等环境重扫）。"""
+    try:
+        from memomics.bio_tools import on_demand_env as _od
+        return _od.ledger_view()
+    except Exception as exc:
+        return {"ok": False, "environments": [], "package_count": 0,
+                "recent_history": [], "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
+def _data_resource_view() -> dict:
+    """data lake 数据资源状态（按需下载的 pack/文件/台账；实时读，不触发下载）。"""
+    try:
+        from memomics.bio_tools import data_resources as _dr
+        return _dr.status()
+    except Exception as exc:
+        return {"ok": False, "packs": [], "pack_count": 0, "total_files": 0,
+                "installed_files": 0, "installed_packs": 0,
+                "error": "%s: %s" % (type(exc).__name__, exc)}
+
+
 def _iso(ts=None) -> str:
     return time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(ts if ts else _now()))
 
@@ -1662,6 +1683,10 @@ def build_report(force: bool = False, cluster: bool = True, cache_only: bool = F
     cache_only=True：只用缓存，不触发任何探测（WebUI 接口用，保证秒回）。
     """
     local = cached_local() if cache_only else scan_local(force=force)
+    if isinstance(local, dict):
+        local = dict(local)
+        local["on_demand"] = _on_demand_view()
+        local["data_resources"] = _data_resource_view()
     if cache_only:
         cluster_data = cached_cluster() if cluster else None
     else:
@@ -1771,6 +1796,22 @@ def agent_digest(report: dict = None) -> str:
                      % "；".join("%s = %s" % (k, str(v)[:70]) for k, v in pairs))
     for warn in (report.get("warnings") or local.get("warnings") or [])[:5]:
         lines.append("- ⚠️ %s" % warn)
+    try:
+        from memomics.bio_tools import on_demand_env as _od
+        _od_view = local.get("on_demand") if isinstance(local.get("on_demand"), dict) else _od.ledger_view()
+        _od_line = _od.compact_digest(_od_view)
+        if _od_line:
+            lines.append("- %s" % _od_line)
+    except Exception:
+        pass
+    try:
+        from memomics.bio_tools import data_resources as _dr
+        _dr_view = local.get("data_resources") if isinstance(local.get("data_resources"), dict) else _dr.status()
+        _dr_line = _dr.compact_digest(_dr_view)
+        if _dr_line:
+            lines.append("- %s" % _dr_line)
+    except Exception:
+        pass
     lines.append("需要更细的清单（每个解释器的包版本、每个节点的目录/工具、集群队列）→ 调 "
                  "env_inventory 工具（action=overview / local / cluster / refresh / markdown）。")
     return "\n".join(lines)
@@ -1843,6 +1884,54 @@ def render_markdown(report: dict = None, force: bool = False, cache_only: bool =
             line += "；声明的共享库%s被主力解释器挂载（实测 sys.path）" % (
                 "已" if py_block.get("declared_shared_mounted") else "**没有**")
         out += [line, ""]
+    od = local.get("on_demand") if isinstance(local.get("on_demand"), dict) else _on_demand_view()
+    if od.get("environments"):
+        out += ["## 按需安装记录（执行时缺包安装 → 当前执行解释器）", "",
+                "- 台账：`%s`（更新时间 %s；环境数 %d；按需包 %d）" % (
+                    od.get("ledger_path") or "", od.get("updated_at") or "?", 
+                    len(od.get("environments") or []), od.get("package_count") or 0), ""]
+        od_rows = []
+        for env in od.get("environments") or []:
+            pkgs = "、".join("%s %s" % (p.get("name"), p.get("version") or "")
+                            for p in (env.get("packages") or [])[:12]) or "（暂无成功包）"
+            if len(env.get("packages") or []) > 12:
+                pkgs += " 等 %d 个" % len(env.get("packages") or [])
+            od_rows.append([env.get("env_id"), env.get("interpreter"),
+                            env.get("python_version") or "-", pkgs, env.get("updated_at") or "-"])
+        out += [_md_table(["环境 ID", "解释器", "Python", "已按需安装的包", "更新时间"], od_rows), ""]
+        recent = od.get("recent_history") or []
+        if recent:
+            hist_rows = []
+            for h in recent[:10]:
+                installed = "、".join(i.get("dist") or i.get("import") or ""
+                                     for i in (h.get("installed") or [])) or "-"
+                missing = "、".join(m.get("dist") or m.get("import") or ""
+                                   for m in (h.get("missing") or [])) or "-"
+                hist_rows.append([h.get("ts") or "", h.get("action") or "", h.get("status") or "",
+                                  installed, missing, (h.get("message") or "")[:80]])
+            out += ["最近按需安装历史：", "",
+                    _md_table(["时间", "动作", "状态", "本次安装", "仍缺", "说明"], hist_rows), ""]
+    drv = local.get("data_resources") if isinstance(local.get("data_resources"), dict) else _data_resource_view()
+    if drv.get("packs"):
+        out += ["## 数据资源（data lake · 按需下载）", "",
+                "- 数据湖目录：`%s`" % (drv.get("data_lake_dir") or ""),
+                "- 已装 %s/%s 个 pack，%s/%s 个文件，%.1f MB；台账：`%s`" % (
+                    drv.get("installed_packs") or 0, drv.get("pack_count") or 0,
+                    drv.get("installed_files") or 0, drv.get("total_files") or 0,
+                    int(drv.get("installed_bytes") or 0) / 1048576.0, drv.get("ledger_path") or ""), ""]
+        dr_rows = []
+        for p in drv.get("packs") or []:
+            missing_names = "、".join(m.get("name", "") for m in (p.get("missing") or [])[:4])
+            if len(p.get("missing") or []) > 4:
+                missing_names += " 等"
+            dr_rows.append([
+                p.get("id"), p.get("title") or "",
+                "%s/%s" % (p.get("installed_files") or 0, p.get("total_files") or 0),
+                "%.1f / %.1f MB" % (int(p.get("installed_bytes") or 0) / 1048576.0,
+                                    int(p.get("expected_bytes") or 0) / 1048576.0),
+                p.get("state") or "", missing_names or "-",
+            ])
+        out += [_md_table(["pack", "内容", "文件", "已装/预期大小", "状态", "缺失文件"], dr_rows), ""]
     r_rows = []
     for item in (local.get("r") or {}).get("installs") or []:
         if item.get("missing_key"):
@@ -1946,6 +2035,8 @@ SCHEMA = {
         "refresh（强制重新探测：本机约 5-20 秒，集群每节点最长 60 秒）/ "
         "verify（**便宜地再确认一遍**：毫秒级，指纹没变就直接复用清单，变了才重扫 —— "
         "分析开工前用它，代替无脑重扫）/ "
+        "on_demand（按需依赖安装台账：哪个执行解释器缺什么包、装了什么版本、最近历史；实时读） / "
+        "data_resources（data lake 数据资源：pack/文件是否已下载、大小/哈希、缺失清单；实时读、不触发下载） / "
         "markdown（人看的报告）。结果有缓存（本机 1 小时 / 集群 10 分钟），不会每次都真探测。"
         "本机清单缓存在 <memomics_home>/env_inventory.json，WebUI 的「🧩 环境管理」面板"
         "与它同源 —— 用户看到的和你用的是同一份。"
@@ -1955,7 +2046,7 @@ SCHEMA = {
         "properties": {
             "action": {
                 "type": "string",
-                "enum": ["overview", "local", "cluster", "refresh", "markdown", "verify"],
+                "enum": ["overview", "local", "cluster", "refresh", "markdown", "verify", "on_demand", "data_resources"],
                 "description": "要哪部分（默认 overview）；verify = 便宜地确认环境有没有变（毫秒级，变了才重扫）",
                 "default": "overview",
             },
@@ -1975,8 +2066,16 @@ def env_inventory_handler(action: str = "overview", node: str = "", **kwargs) ->
     try:
         if action == "verify":
             payload = dict(verify(), local=cached_local())
+            payload["local"] = dict(payload.get("local") or {}, on_demand=_on_demand_view())
+        elif action == "on_demand":
+            payload = {"ok": True, "on_demand": _on_demand_view()}
+        elif action == "data_resources":
+            payload = {"ok": True, "data_resources": _data_resource_view()}
         elif action == "local":
-            payload = {"ok": True, "local": scan_local(force=False)}
+            local_data = dict(scan_local(force=False))
+            local_data["on_demand"] = _on_demand_view()
+            local_data["data_resources"] = _data_resource_view()
+            payload = {"ok": True, "local": local_data}
         elif action == "cluster":
             payload = {"ok": True, "cluster": scan_cluster(force=False, node=node)}
         elif action == "refresh":

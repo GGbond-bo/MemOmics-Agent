@@ -107,24 +107,39 @@ foreach ($f in $skipFiles) { $args += @('/XF', $f) }
 $rc = $LASTEXITCODE
 if ($rc -ge 8) { Write-Host "[X] 覆盖失败（robocopy 退出码 $rc）" -ForegroundColor Red; exit 1 }
 
-# 3) 技能库是发布内容，单独同步（其余 memomics_home 用户数据一律不动）
+# 3) 技能库：只新增本机尚不存在的技能目录；已有技能（内置/用户自装/用户改过）整目录保持原样。
+#    2026-12-20 用户口径：更新不能覆盖用户自己的东西，包括同名 SKILL.md / skill.json / scripts。
+#    已有技能不做字段合并或覆盖；新增技能随包安装，重启后自动进入索引。
 $srcSkills = Join-Path $pkg 'memomics_home\skills'
-if (Test-Path $srcSkills) {
+if (Test-Path -LiteralPath $srcSkills) {
     $dstSkills = Join-Path $install 'memomics_home\skills'
     New-Item -ItemType Directory -Path $dstSkills -Force | Out-Null
-    # 2026-11-16：覆盖前先把用户技能库整份备份 —— 同名技能会被包内（脱敏）版本替换，
-    # 若用户改过同名技能，没有这层备份就找不回来了。
-    $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
-    if ((Test-Path $dstSkills) -and (Get-ChildItem $dstSkills -Recurse -File -ErrorAction SilentlyContinue)) {
-        $bakDir = Join-Path (Join-Path $install 'memomics_home\.backups') ("skills-" + $stamp)
-        New-Item -ItemType Directory -Path $bakDir -Force | Out-Null
-        & robocopy $dstSkills $bakDir /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
-        Write-Host ("  [backup] 旧技能库已备份到 memomics_home\.backups\skills-" + $stamp) -ForegroundColor DarkGray
+    $addedSkills = 0
+    $keptSkills = 0
+    $seen = @{}
+    Get-ChildItem -LiteralPath $srcSkills -Recurse -File -Filter 'SKILL.md' -ErrorAction SilentlyContinue | Sort-Object FullName | ForEach-Object {
+        $sdir = $_.Directory
+        $rel = $sdir.FullName.Substring($srcSkills.Length).TrimStart('\')
+        if ($seen.ContainsKey($rel)) { return }
+        $seen[$rel] = $true
+        $ddir = Join-Path $dstSkills $rel
+        if (Test-Path -LiteralPath $ddir) {
+            $keptSkills++
+            return
+        }
+        $parentDir = Split-Path -Path $ddir -Parent
+        if ($parentDir) { New-Item -ItemType Directory -Path $parentDir -Force | Out-Null }
+        Copy-Item -LiteralPath $sdir.FullName -Destination $ddir -Recurse -Force
+        $addedSkills++
     }
-    & robocopy $srcSkills $dstSkills /E /NFL /NDL /NJH /NJS /NP /R:1 /W:1 | Out-Null
+    Write-Host ("  [skills] 新增 {0} 个；已有技能目录保持原样 {1} 个（不覆盖）" -f $addedSkills, $keptSkills) -ForegroundColor DarkGray
 }
-if (Test-Path (Join-Path $pkg 'memomics_home\SKILLS_INDEX.md')) {
-    Copy-Item (Join-Path $pkg 'memomics_home\SKILLS_INDEX.md') (Join-Path $install 'memomics_home\SKILLS_INDEX.md') -Force
+$pkgIndex = Join-Path $pkg 'memomics_home\SKILLS_INDEX.md'
+$dstIndex = Join-Path $install 'memomics_home\SKILLS_INDEX.md'
+if ((Test-Path -LiteralPath $pkgIndex) -and -not (Test-Path -LiteralPath $dstIndex)) {
+    $idxParent = Split-Path -Path $dstIndex -Parent
+    if ($idxParent) { New-Item -ItemType Directory -Path $idxParent -Force | Out-Null }
+    Copy-Item -LiteralPath $pkgIndex -Destination $dstIndex -Force
 }
 
 $ver = ''

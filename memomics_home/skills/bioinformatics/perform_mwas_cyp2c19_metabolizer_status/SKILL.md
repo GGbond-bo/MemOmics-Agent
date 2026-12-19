@@ -16,6 +16,12 @@ prerequisites:
   r_packages: []
   python_packages: []
 ---
+
+<!-- memomics:executable-action -->
+> ✅ **可执行实现（2026-12-19 实测升级）**：`scripts/run.py` 已对接 vendored Biomni `biomni.tool.pharmacology.perform_mwas_cyp2c19_metabolizer_status`（v0.0.8 真实函数，非 TODO）。
+> - 查看参数：`python scripts/run.py --schema`；执行：`python scripts/run.py --params '{"参数":"值"}'`
+> - 输出 JSON：`{"ok": true, "action": ..., "result": ...}`；缺 Python 包时在**当前执行解释器**按需安装并写入 MemOmics 环境台账（`memomics_home/env_on_demand.json`）。
+
 ### 规则N: 运行记录只是参考，不能跳过审查
 - skill_evolution(action="query_logs") 返回的历史运行日志仅供参数参考
 - 即使有 quality_score=9.0 的历史日志，仍必须执行 rail_review(pre)、debate_analysis、rail_review(post)

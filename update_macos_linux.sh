@@ -106,14 +106,35 @@ EXC=(
 )
 tar -C "$PKG" -cf - "${EXC[@]}" . | tar -C "$INSTALL" -xf -
 
-# 3) 技能库是发布内容，单独同步（memomics_home 其余用户数据一律不动）
-if [ -d "$PKG/memomics_home/skills" ]; then
-  mkdir -p "$INSTALL/memomics_home/skills"
-  tar -C "$PKG/memomics_home" -cf - skills | tar -C "$INSTALL/memomics_home" -xf -
+# 3) 技能库：只新增本机尚不存在的技能目录；已有技能（内置/用户自装/用户改过）整目录保持原样。
+#    2026-12-20 用户口径：更新不能覆盖用户自己的东西，包括同名 SKILL.md / skill.json / scripts。
+SRC_SKILLS="$PKG/memomics_home/skills"
+DST_SKILLS="$INSTALL/memomics_home/skills"
+if [ -d "$SRC_SKILLS" ]; then
+  mkdir -p "$DST_SKILLS"
+  added_skills=0
+  kept_skills=0
+  seen_skills="|"
+  while IFS= read -r -d '' mdfile; do
+    sdir="$(dirname "$mdfile")"
+    rel="${sdir#"$SRC_SKILLS"/}"
+    case "$seen_skills" in *"|$rel|"*) continue ;; esac
+    seen_skills="$seen_skills$rel|"
+    ddir="$DST_SKILLS/$rel"
+    if [ -e "$ddir" ]; then
+      kept_skills=$((kept_skills+1))
+      continue
+    fi
+    mkdir -p "$(dirname "$ddir")"
+    cp -a "$sdir" "$ddir"
+    added_skills=$((added_skills+1))
+  done < <(find "$SRC_SKILLS" -type f -name 'SKILL.md' -print0)
+  echo "  [skills] 新增 $added_skills 个；已有技能目录保持原样 $kept_skills 个（不覆盖）"
 fi
-for f in SKILLS_INDEX.md; do
-  [ -f "$PKG/memomics_home/$f" ] && cp -f "$PKG/memomics_home/$f" "$INSTALL/memomics_home/$f"
-done
+if [ -f "$PKG/memomics_home/SKILLS_INDEX.md" ] && [ ! -e "$INSTALL/memomics_home/SKILLS_INDEX.md" ]; then
+  mkdir -p "$INSTALL/memomics_home"
+  cp -f "$PKG/memomics_home/SKILLS_INDEX.md" "$INSTALL/memomics_home/SKILLS_INDEX.md"
+fi
 
 VER="$(cat "$INSTALL/VERSION" 2>/dev/null | tr -d '\r\n' || true)"
 echo ""

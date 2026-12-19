@@ -328,7 +328,7 @@ def _normalize_verification(raw: dict, source: dict, source_text: str,
       1) 有原文（full 或 abstract；没有 source_text 且没声明 → none）
       2) quote 能在原文里逐字回查（允许页眉/换行噪声）
       3) 章节/图号可定位
-      4) DOI 不自相矛盾（给了 expected_doi 时必须一致；显式 doi_resolved=false 直接否）
+      4) DOI 已明确核实（doi_resolved=True；None/False 均为未核实），且与 expected_doi 一致
     任一不满足 → 该条证据只能是 L0。
     """
     v = raw.get("verification") if isinstance(raw.get("verification"), dict) else {}
@@ -359,7 +359,8 @@ def _normalize_verification(raw: dict, source: dict, source_text: str,
     else:
         doi_match = False
 
-    doi_resolved = _is_true(v.get("doi_resolved")) if "doi_resolved" in v else None
+    doi_resolved = (_is_true(v.get("doi_resolved"))
+                    if v.get("doi_resolved") is not None else None)
     # 幂等：再次归一化一条已经归一化过的 claim（没有新的原文可比）时，
     # 沿用上一次的核实结论，不能因为「这次没传 source_text」就把它打到 L0。
     if not _text(source_text) and v.get("verified") is not None:
@@ -367,13 +368,15 @@ def _normalize_verification(raw: dict, source: dict, source_text: str,
         if v.get("quote_matched") is not None:
             quote_ok = bool(_is_true(v.get("quote_matched")))
     else:
-        verified = bool(
-            mode != "none"
-            and quote_ok is True
-            and loc_ok
-            and doi_match is not False
-            and doi_resolved is not False
-        )
+        verified = True
+    verified = bool(
+        verified
+        and mode != "none"
+        and quote_ok is True
+        and loc_ok
+        and doi_match is not False
+        and doi_resolved is True
+    )
     return {
         "verified": verified,
         "fulltext": mode,
@@ -698,7 +701,7 @@ def normalize_knowledge_evidence(knowledge: dict, source_text: str = "",
     """Normalize/dedupe/cap conclusions and apply the strict L0-L3 guardrails.
 
     doi_resolved: 联网核实的结果（True/False/None），由 source_verifier 提供；
-        注入到没有自带 verification 的 claim 上。None = 未核实（不等于通过）。
+        注入到没有自带 doi_resolved 的 claim 上。None 也注入，表示未核实（不等于通过）。
     """
     if not isinstance(knowledge, dict) or "biology" not in knowledge:
         return knowledge
@@ -707,12 +710,12 @@ def normalize_knowledge_evidence(knowledge: dict, source_text: str = "",
         return knowledge
     out, seen = [], set()
     for idx, raw in enumerate(bio.get("conclusions") or [], 1):
-        if doi_resolved is not None and isinstance(raw, dict):
+        if isinstance(raw, dict):
             _v = raw.get("verification") if isinstance(raw.get("verification"), dict) else {}
             if "doi_resolved" not in _v:
                 raw = dict(raw)
                 _v = dict(_v)
-                _v["doi_resolved"] = bool(doi_resolved)
+                _v["doi_resolved"] = doi_resolved
                 raw["verification"] = _v
         c = normalize_conclusion(raw, index=idx, source_text=source_text,
                                  expected_doi=expected_doi, fulltext=fulltext)

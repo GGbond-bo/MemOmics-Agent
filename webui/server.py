@@ -1361,11 +1361,17 @@ async def _start_memomics_cron_ticker():
     except Exception as e:
         logger.warning(f"[MemOmics] Cron ticker 启动失败（长任务心跳不可用）: {e}")
     # 2026-08-23 迁移 MiMo-Code：启动后台自动检查更新（静默失败，不阻塞启动）
-    try:
-        _background_update_check()
-        logger.info("[MemOmics] 后台自动检查更新已启动（策略: %s）", _get_update_config()["autoupdate"])
-    except Exception:
-        pass
+    # 2026-12-20：pytest/TestClient 启动 lifespan 时不能留下后台联网线程，
+    # 否则后续网络守卫测试会把版本检查请求误捕成自己的外呼（门禁偶发红）。
+    # 测试与显式禁用环境跳过；生产启动保持原行为。
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("MEMOMICS_DISABLE_UPDATE_CHECK") == "1":
+        logger.info("[MemOmics] 后台自动检查更新已跳过（测试/显式禁用环境）")
+    else:
+        try:
+            _background_update_check()
+            logger.info("[MemOmics] 后台自动检查更新已启动（策略: %s）", _get_update_config()["autoupdate"])
+        except Exception:
+            pass
 
 @app.on_event("shutdown")
 async def _stop_memomics_cron_ticker():
@@ -8646,6 +8652,27 @@ _PLANNING_PROMPT = """
 
 ## Task Execution Protocol
 
+### Phase 0: Delegation triage（主动派发检查 · 每轮规划先做，先于 skill_view/todo/第一步执行）
+
+子代理只优先用于以下三类（细则见 SOUL.md 铁律 -7）：
+1. **并行文献抽取**：多个独立基因/通路/疾病/假设的文献检索、筛选、批次证据表抽取（每项须带 DOI/PMID + 原文定位 + 研究类型/样本/结论/局限）。
+2. **批量元数据审计**：≥2 个独立数据集/样本表/队列的只读元数据检查（字段、缺失、批次、临床变量一致性）。
+3. **独立复核复现**：主分析完成后的统计假设审查、只读代码/结果复核、关键结果独立复跑、引用与证据链核验。
+
+判断顺序：
+- 命中三类，且满足任一条件 → **必须先调用 `delegate_task`**（1 个用 `goal/context`，多个用 `tasks` 数组；长耗时外部检索/批量任务用 `background=true`），然后主代理继续主线或做独立工作：
+  - ≥2 个互不依赖、可独立交付的工作包；
+  - 单个但长耗时/后台外部任务，会阻塞对话；
+  - 子任务中间上下文量大，会挤占主会话。
+- **普通分析链**（单数据集 QC→归一化→差异分析→富集→绘图等强依赖步骤）与**小查询/单步小任务**（单次数据库查询、单药对查询、单文件检查、单个图配色修改）由**主代理直接跑**；不派子代理，也不为并行而硬拆。
+- 不派：辩论/多角色（走 debate_analysis）、需要本会话记忆/诉求/资产的、需要用户确认的、最终统计结论/证据链/报告定稿。
+- 重型计算（DESeq2、scanpy 大矩阵、批量建模、AlphaFold 等）走集群任务/后台终端/脚本，不把子代理当计算调度器。
+
+派发要求：
+- 默认并发 2–3（上限 `delegation.max_concurrent_children`）；子代理默认只读，写文件只能写 brief 里指定的独立输出目录，禁止与主代理同时改同一文件。
+- brief 必须写清：目标与范围；输入绝对路径/数据源；允许的工具/目录与时间或数量预算；要求先读技能/MCP 目录；输出合同（`findings[]`、`evidence[]` 含 DOI/PMID/URL 与原文定位、`methods[]`、`negative_findings[]`、`limitations[]`、`uncertainty`、`artifacts[]`、`needs_main_verification[]`）；不塞密钥或无关用户数据。
+- 子代理结果会沉淀为 `[子代理结论]` facts，只作线索：主代理必须回查原始文献/数据、复跑关键验证后才可写入最终结论/报告；最终证据链、统计判断、用户确认和报告由主代理负责。
+
 ### Phase 1: Plan
 
 When the user asks you to perform an analysis task, you MUST:
@@ -8728,6 +8755,26 @@ IMPORTANT:
 """
 
 
+# === 代码动作协议（2026-12-19，P0 动作空间）===
+# Biomni code-as-action 的 MemOmics 等价：不新增标签解析器，execute/observe/solution
+# 分别由现有代码执行工具、真实工具返回、最终答复落地；动作入口走 manifest 真实函数。
+_CODE_ACTION_PROTOCOL = """
+## 代码动作协议（Biomni code-as-action 等价 · 执行真实动作）
+
+按「计划 → execute → observe → solution」闭环行动，每步只验证一个假设：
+- **execute**：用 `execute_python` / `execute_r` / `terminal` 真正运行代码或命令（Python 默认；R 用 execute_r 或 `#!R`；Bash 用 `#!BASH`）。不要只在正文写 `<execute>` 或贴代码而不调用工具。
+- **observe**：读取工具返回的真实 stdout / JSON / 退出码 / 落盘产物；`{"ok": false, ...}` 是失败，按 `error_type` 处理，不得当成成功继续编结论。
+- **solution**：证据与产物足够后给出可核查结论；中间观察不得在正文里伪造或省略为“应该成功”。
+
+已移植动作（Python API / CLI 同一套）：先看 `memomics/bio_tools/biomni_actions_manifest.json`，再执行：
+- 单动作：`python memomics_home/skills/bioinformatics/<skill>/scripts/run.py --schema` 查参数 → `--params '{"参数": "值"}'` 执行；返回 `{"ok": true, "action": "...", "result": ...}`。
+- Lab 工作流：`python .../scripts/run.py --list` → `--script scripts/<文件> -- <参数>`。
+- 缺 Python 包时由运行时装到**当前执行解释器**并写入 `memomics_home/env_on_demand.json`；可用 `env_inventory(action="on_demand")` 读取，不要手工全局 pip 预装。
+
+复杂任务仍按 checklist 推进：完成后勾选，失败标 X 并写清原因后修正；优先调用真实动作入口，不以“准备执行/已分析”替代实际调用与观察。
+"""
+
+
 # === 回复排版策略（2026-10-14）===
 # 用户反馈：交互框的回答"太乱，一半过程一半结论"。规定过程播报与最终结论分层：
 # 中间回合一句话播报、不写半成品结论；收尾回答结论先行、干净有逻辑、自成一体。
@@ -8758,6 +8805,12 @@ _REPLY_STYLE = """
    按用户提问的顺序组织，不堆砌无关细节。
 3. **关键过程**：一段话讲清怎么得到的（做了什么 → 排除了什么 → 关键证据），≤3 行。
 4. **后续建议**（可选，1–2 条）：用户下一步可以做什么。
+
+### 需要用户做选择时（选项交接协议 · 与持久化 PendingDecision 对接）
+- 只要本轮让用户在方案间做选择，必须用**单独成行的编号列表**：先一行写 `**可选处理：**`（或 `请选择：`），下面每行 `1. 做什么 + 关键影响`、`2. …`，最多 4 项，每项一行写清差异。
+- 末尾明确写 `**请直接回复编号（如 1）**`。不要写“1 或 2 都行 / 说一声即可”这种模糊说法；若推荐某项，写 `我建议第 1 项：…`，但不要替用户做选择。
+- 高价或不可逆操作（删除、覆盖、集群提交、正式重出图）优先调用 `ask_user(options=...)` 生成结构化选项；正文编号菜单只作说明，不作为唯一入口。
+- **有明确推荐时**：第一行直接写推荐动作/结论（加粗），再给依据与备选；不要把“我建议 1 或 2”藏到文末。
 
 ### 禁止
 - 禁止过程与结论混杂：不在结论里夹流水账，不把"我打算/我去查/接下来"写进最终回答。
@@ -9292,6 +9345,66 @@ def _build_ask_form_context(session, user_text):
         return "\n".join(_lines)
     except Exception:
         return ""
+
+
+def _pending_decision_path():
+    return os.path.join(MEMOMICS_HOME_DIR, "pending_decisions.json")
+
+
+def _consume_pending_decision_selection(session, user_text, agent=None):
+    """用户回复编号/字母 → 锁定选择、自动落一条待办并返回强约束上下文。"""
+    try:
+        import pending_decision as _pd
+        sid = (session or {}).get("id", "")
+        info = _pd.consume_selection_info(sid, user_text or "", path=_pending_decision_path())
+        ctx = str(info.get("context") or "")
+        if not ctx:
+            return ""
+        if info.get("action") == "selected" and session:
+            dec = info.get("decision") or {}
+            key = info.get("selected_key") or ""
+            selected = str(info.get("selected_text") or "")
+            todo_id = f"decision_{dec.get('id') or ''}"
+            todo_item = {
+                "id": todo_id,
+                "content": f"[已选第{key}项，必须执行] 按用户确认的选项交付实际结果：{selected[:450]}",
+                "status": "pending",
+            }
+            existing = list(_session_todos(session) or [])
+            if not any(str(t.get("id")) == todo_id for t in existing):
+                pub = _sync_session_todos(session, existing + [todo_item], persist=True)
+                try:
+                    _seed_agent_todos(agent, [todo_item], "decision")
+                except Exception as _e_seed:
+                    logger.debug("[pending_decision] seed todo skipped: %s", _e_seed)
+                try:
+                    _session_emit(session, {
+                        "type": "todos_update", "todos": pub,
+                        "ts": datetime.now().strftime("%H:%M:%S"),
+                        "session_id": sid,
+                    })
+                except Exception:
+                    pass
+                try:
+                    _pd.attach_todo(sid, str(dec.get("id") or ""), todo_id,
+                                    path=_pending_decision_path())
+                except Exception:
+                    pass
+        return ctx
+    except Exception as _e:
+        logger.debug("[pending_decision] consume skipped: %s", _e)
+        return ""
+
+
+def _register_pending_decision_from_final(session, assistant_text):
+    """最终回答带“可选处理 1/2/3”菜单时登记为持久决策；普通回答不覆盖旧菜单。"""
+    try:
+        import pending_decision as _pd
+        sid = (session or {}).get("id", "")
+        return _pd.register_from_assistant(sid, assistant_text or "", path=_pending_decision_path())
+    except Exception as _e:
+        logger.debug("[pending_decision] register skipped: %s", _e)
+        return None
 
 
 def _maybe_rollup_history(session, history):
@@ -10250,7 +10363,7 @@ def _create_agent(model_config=None, session_id=None, session=None):
                           # 长输出(大 dsh-ui JSON/mermaid) 会被 max_tokens 截断成半截 JSON。
                           # 显式 8192，与 checkpoint writer 2026-08-22 加固经验一致。
         enabled_toolsets=["terminal", "file", "code_execution", "memomics", "todo", "memory", "skills", "web", "computer_use", "cronjob", "delegation", "image_gen", "session_search", "browser"],
-        ephemeral_system_prompt=skills_index + _PLANNING_PROMPT + "\n\n" + _EXECUTION_POLICY + _REPLY_STYLE + _env_digest_block() + _vision_cap_block(cfg),
+        ephemeral_system_prompt=skills_index + _PLANNING_PROMPT + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE + _env_digest_block() + _vision_cap_block(cfg),
         quiet_mode=True,
         tool_progress_mode="all",
         session_id=session_id or f"memomics-{uuid.uuid4().hex[:8]}",
@@ -15942,6 +16055,8 @@ def _is_keep_path(rel: str, allow_skills: bool = True, allow_version: bool = Tru
     # logs/ 是技能自己沉淀的报错与经验，EVOLVED.md 是脉本侧车；
     # 这些既不进打包，也不该被覆盖（防包里误带）。
     if top == "memomics_home" and len(parts) > 1 and parts[1] == "skills":
+        # 2026-12-20：已存在技能目录由 _apply_overlay 在复制前整目录跳过（仅新增缺失技能）；
+        # 这里继续放行日志/经验侧车的保护判定，避免已存在技能的经验文件被误碰。
         try:
             from memomics.skill_state import is_protected_relpath as _is_protected
             if _is_protected(rel):
@@ -16109,6 +16224,16 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
     except Exception:
         _merge_sj = None
     merged_skills = []
+    # 2026-12-20 用户口径：更新只新增缺失技能；任何已存在的技能目录（产品内置或用户自装/改过）
+    # 整目录保持原样，不覆盖 SKILL.md / skill.json / scripts，也不把新文件混入用户技能。
+    # 在开始复制前记录根目录（含 SKILL.md 或 skill.json 的技能目录），避免新安装的技能被误判成已有。
+    existing_skill_roots = set()
+    _skills_dst = os.path.join(MEMOMICS_DIR, "memomics_home", "skills")
+    if os.path.isdir(_skills_dst):
+        for _sr, _sds, _sfs in os.walk(_skills_dst):
+            if "SKILL.md" in _sfs or "skill.json" in _sfs:
+                _srel = os.path.relpath(_sr, MEMOMICS_DIR).replace("\\", "/").strip("/")
+                existing_skill_roots.add(_srel)
     _UPDATE_TASK["stage"] = "apply"
     copied = 0
     skipped = 0
@@ -16148,6 +16273,16 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
             dirs[:] = keep_dirs
             for fn in files:
                 rel = os.path.join(prefix, rel_sub, fn).replace("\\", "/")
+                rel_norm = rel.lstrip("./")
+                if rel_norm.startswith("memomics_home/skills/"):
+                    _in_existing_skill = False
+                    for _sroot in existing_skill_roots:
+                        if rel_norm == _sroot or rel_norm.startswith(_sroot + "/"):
+                            _in_existing_skill = True
+                            break
+                    if _in_existing_skill:
+                        skipped += 1
+                        continue
                 if _is_keep_path(rel):
                     continue
                 s = os.path.join(root, fn)
@@ -22490,6 +22625,16 @@ async def get_session_goal(sid: str):
     return _goal_payload(session)
 
 
+@app.get("/api/sessions/{sid}/pending_decision")
+async def get_session_pending_decision(sid: str):
+    """持久化待选决策（选项/是否已锁定/用户选了哪项/自动待办 id）；重启后同样可读。"""
+    try:
+        import pending_decision as _pd
+        return _pd.snapshot(sid, path=_pending_decision_path())
+    except Exception as _e:
+        return JSONResponse({"ok": False, "session_id": sid, "error": str(_e)}, status_code=500)
+
+
 @app.put("/api/sessions/{sid}/goal")
 async def put_session_goal(sid: str, req: GoalRequest):
     """P1-1: 设置会话目标（objective 为空 = 无效；要清空请用 DELETE）"""
@@ -24507,7 +24652,7 @@ async def ws_endpoint(ws: WebSocket):
                     pass
                 _skills = _read_skills_index()
                 agent.ephemeral_system_prompt = (_soul_detail + "\n\n" + _skills + _PLANNING_PROMPT
-                                                 + "\n\n" + _EXECUTION_POLICY + _REPLY_STYLE)
+                                                 + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE)
                 if rd:
                     agent.ephemeral_system_prompt += f"\n\n## 当前会话输出目录\n所有 R/Python/终端脚本的输出文件（图片、表格、报告）请保存到：\n`{rd.replace(chr(92), '/')}`\n请使用绝对路径或在脚本开头 `setwd()` / `os.chdir()` 到此目录。\n**脚本落盘约定**：分析/绘图脚本(.py/.r/.sh)统一保存到 `{rd}/scripts/`(用描述性文件名)；重复跑图/统计时，先 `search_files` 查看 `{rd}/scripts/` 已有脚本再复用，不要每次重写。\n"
                     agent.ephemeral_system_prompt += (
@@ -25871,9 +26016,12 @@ async def ws_endpoint(ws: WebSocket):
                         # ── 2026-08-29 注意力聚焦：最新用户消息前放“本轮唯一任务”转向标记 ──
                         # 历史用于理解指代/选项，不是让模型忽略上下文；短选项答复先由确定性机制展开。
                         try:
+                            _decision_ctx = _consume_pending_decision_selection(_session, user_text, _agent)
                             _turn_focus = _build_turn_focus_prompt(conversation_history or [], user_text)
                             if _turn_focus:
                                 conversation_history.append({"role": "system", "content": _turn_focus})
+                            if _decision_ctx:
+                                conversation_history.append({"role": "system", "content": _decision_ctx})
                         except Exception:
                             pass
 
@@ -26086,6 +26234,19 @@ async def ws_endpoint(ws: WebSocket):
                             _chat_content = "✅ 已完成: " + " → ".join(_unique[:6])
                         else:
                             _chat_content = ""
+                        # 2026-12-19：最终回答里的编号/字母选项 → 持久化 PendingDecision，
+                        # 用户下一轮只回“1”时由状态锁定选择，不依赖被压缩的历史文本。
+                        try:
+                            _pd_final_text = _final_authoritative or result or _chat_content or ""
+                            _pd_registered = _register_pending_decision_from_final(_session, _pd_final_text)
+                            if _pd_registered:
+                                logger.info(
+                                    "[pending_decision] session %s: registered id=%s options=%s",
+                                    str(_session.get("id", ""))[:12], _pd_registered.get("id"),
+                                    [o.get("key") for o in (_pd_registered.get("options") or [])],
+                                )
+                        except Exception as _e_pd_reg:
+                            logger.warning("[pending_decision] register failed(不阻断): %s", _e_pd_reg)
                         _session_emit(_session, {"type": "complete", "content": _chat_content, "final_replace": _final_replace, "session_id": _session["id"]})
 
                         # 代码级反"说而不做"：检测到行动承诺但未执行 → 自动补发执行指令

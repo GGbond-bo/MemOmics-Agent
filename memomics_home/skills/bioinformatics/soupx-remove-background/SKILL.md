@@ -24,6 +24,13 @@ prerequisites:
 
 ---
 
+
+<!-- memomics:executable-action -->
+> ✅ **可执行工作流（2026-12-19 实测升级）**：本技能自带真实脚本，`scripts/run.py` 不再是 TODO 占位。
+> - 查看入口：`python scripts/run.py --list`（JSON：可用脚本、默认入口、参数）
+> - 运行：`python scripts/run.py --script <scripts/脚本名> -- <脚本参数>`
+> - 依赖策略：Python/R 包按任务执行环境检查，缺什么装什么并写 MemOmics 环境台账（不预装）。
+
 # SoupX 去污染
 
 SoupX基于soup模型估计环境RNA。轻量级，CPU即可运行。适用于轻度到中度污染，或CellBender不可用时的替代。需要raw+filtered矩阵。参数自适应: 高污染组织→soupFraction上限0.3

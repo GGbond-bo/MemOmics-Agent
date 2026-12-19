@@ -290,6 +290,300 @@ def _methods_of(claim: dict) -> list:
     return dedup
 
 
+_RERUN_KINDS = {"independent_rerun", "rerun"}
+_HOLDOUT_KINDS = {"holdout", "independent_dataset"}
+_REVIEW_KINDS = {
+    "debate", "debate_review", "review", "role_review", "peer_review",
+    "expert_review", "llm_review", "panel_review",
+}
+_REVIEW_SOURCES = {"debate", "review", "role_review", "peer_review", "llm"}
+
+
+def _load_receipt_ids(results_dir: str, raw_ids, *, field: str = "run_ids") -> list:
+    """Load successful, complete receipts; never promote caller self-reports."""
+    from memomics.bio_tools.execution_receipts import load_successful_receipt
+
+    if not isinstance(raw_ids, list) or not raw_ids:
+        raise ValueError(f"verifier 必须提供执行回执 {field}，不能只填 runs/agreement")
+    if any(not isinstance(x, str) or not x.strip() or x != x.strip() for x in raw_ids):
+        raise ValueError(f"verifier.{field} 必须只含非空、无首尾空白的字符串")
+    run_ids = list(raw_ids)
+    if len(set(run_ids)) != len(run_ids):
+        raise ValueError(f"verifier.{field} 不能重复")
+    receipts = [load_successful_receipt(results_dir, rid) for rid in run_ids]
+    if any(r.get("execution_proof") is not True for r in receipts):
+        raise ValueError("复核回执缺少完整 input/code/environment/output hash")
+    return receipts
+
+
+def _execution_receipts(results_dir: str, verifier: dict) -> list:
+    """只从执行器写入的回执加载复核证据，拒绝模型自报的裸 run/agreement。"""
+    raw_ids = verifier.get("run_ids")
+    if raw_ids is None and verifier.get("run_id"):
+        raw_ids = [verifier.get("run_id")]
+    return _load_receipt_ids(results_dir, raw_ids)
+
+
+def _report_ref(verifier: dict, keys: tuple) -> str:
+    """Extract only a path pointer; inline report content has no evidentiary force."""
+    for key in keys:
+        value = verifier.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+        if isinstance(value, dict) and isinstance(value.get("path"), str) and value["path"].strip():
+            return value["path"].strip()
+    return ""
+
+
+def _load_scientific_report(results_dir: str, verifier: dict, kind: str,
+                            keys: tuple, run_ids: list = None) -> tuple:
+    from memomics.bio_tools.scientific_validation import load_validation_evidence
+
+    return load_validation_evidence(
+        results_dir,
+        _report_ref(verifier, keys),
+        kind=kind,
+        expected_run_ids=run_ids,
+        require_passed=True,
+    )
+
+
+def _receipt_method(receipt: dict) -> str:
+    params = receipt.get("params") if isinstance(receipt.get("params"), dict) else {}
+    value = receipt.get("method")
+    if value is None:
+        value = params.get("method")
+    if isinstance(value, list) and len(value) == 1:
+        value = value[0]
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"回执 {receipt.get('run_id')!r} 未记录单一执行方法 params.method")
+    return value.strip()
+
+
+def _method_key(value: str) -> str:
+    return " ".join(str(value or "").split()).casefold()
+
+
+def _validation_check_ok(value) -> bool:
+    if isinstance(value, bool):
+        return value
+    return isinstance(value, dict) and value.get("ok") is True
+
+
+def _receipt_dataset_identity(receipt: dict) -> dict:
+    params = receipt.get("params") if isinstance(receipt.get("params"), dict) else {}
+
+    def first(*keys):
+        for source in (receipt, params):
+            for key in keys:
+                value = source.get(key)
+                if isinstance(value, str) and value.strip():
+                    return value.strip()
+        return ""
+
+    return {
+        "dataset": first("dataset", "dataset_id", "cohort"),
+        "accession": first("accession", "dataset_accession", "gse"),
+    }
+
+
+def _assert_holdout_distinct(holdout_receipts: list, reference_receipts: list) -> None:
+    """Compare accession first when available; otherwise require distinct datasets."""
+    for holdout in holdout_receipts:
+        h = _receipt_dataset_identity(holdout)
+        if not h["dataset"] and not h["accession"]:
+            raise ValueError(f"hold-out 回执 {holdout['run_id']!r} 缺少 dataset/accession")
+        for reference in reference_receipts:
+            r = _receipt_dataset_identity(reference)
+            if not r["dataset"] and not r["accession"]:
+                raise ValueError(f"原始执行回执 {reference['run_id']!r} 缺少 dataset/accession")
+            if h["accession"] and r["accession"]:
+                if h["accession"].casefold() == r["accession"].casefold():
+                    raise ValueError("hold-out accession 与原始执行相同，不能作为独立数据复现")
+                continue
+            if not h["dataset"] or not r["dataset"]:
+                raise ValueError("hold-out 与原始执行缺少可比较的 dataset/accession")
+            if h["dataset"].casefold() == r["dataset"].casefold():
+                raise ValueError("hold-out dataset 与原始执行相同，不能作为独立数据复现")
+
+
+def _claim_reference_run_ids(claim: dict) -> list:
+    """Reuse already validated original-method/rerun receipts for a hold-out report."""
+    for v in reversed((claim or {}).get("verifiers") or []):
+        if not isinstance(v, dict) or v.get("review_only") is True:
+            continue
+        if str(v.get("kind") or "") == "statistical_gate" and v.get("scientific_proof") is True:
+            return list(v.get("run_ids") or [])
+    for v in reversed((claim or {}).get("verifiers") or []):
+        if not isinstance(v, dict) or v.get("review_only") is True:
+            continue
+        if str(v.get("kind") or "") in _RERUN_KINDS and v.get("scientific_proof") is True:
+            return list(v.get("run_ids") or [])
+    return []
+
+
+def _prepare_execution_verifier(results_dir: str, verifier: dict, claim: dict = None) -> dict:
+    if not isinstance(verifier, dict):
+        raise ValueError("verifier 必须是对象")
+    kind = str(verifier.get("kind") or "").strip()
+    if not kind:
+        raise ValueError("verifier.kind 不能为空")
+    kind = kind.casefold().replace("-", "_").replace(" ", "_")
+    out = dict(verifier)
+    out["kind"] = kind
+    source = str(verifier.get("source") or "").strip().casefold()
+    if (kind in _REVIEW_KINDS or source in _REVIEW_SOURCES
+            or verifier.get("review_only") is True
+            or kind not in (_RERUN_KINDS | _HOLDOUT_KINDS
+                            | {"statistical_gate", "wetlab", "human_cohort"})):
+        # Debate/role review remains auditable, but can never satisfy a science gate.
+        out["review_only"] = True
+        out["execution_proof"] = False
+        out["scientific_proof"] = False
+        return out
+
+    receipts = _execution_receipts(results_dir, verifier)
+    out["run_ids"] = [r["run_id"] for r in receipts]
+    out["execution_proof"] = True
+    out["scientific_proof"] = False
+    out["review_only"] = False
+    if kind in _RERUN_KINDS:
+        if len(receipts) < 2:
+            raise ValueError("C1 重跑复核至少需要两个不同的执行回执")
+        hashes = [str(r.get("output_hash") or "") for r in receipts]
+        if len(set(hashes)) == 1:
+            matched = total = len(receipts)
+            out["comparison"] = {"kind": "exact_output_hash", "passed": True,
+                                 "matched": matched, "total": total,
+                                 "output_hashes": dict(zip(out["run_ids"], hashes))}
+        else:
+            report, reference = _load_scientific_report(
+                results_dir, verifier, "comparison",
+                ("comparison_report", "comparison_report_path", "report_path",
+                 "validation_report", "validation_report_path", "report"),
+                out["run_ids"],
+            )
+            report_hashes = report.get("output_hashes")
+            if report_hashes is not None:
+                if not isinstance(report_hashes, dict) or any(
+                        str(report_hashes.get(rid) or "").casefold() != digest.casefold()
+                        for rid, digest in zip(out["run_ids"], hashes)):
+                    raise ValueError("comparison_report.output_hashes 与执行回执不一致")
+            if _validation_check_ok((report.get("checks") or {}).get("exact_output_hash")):
+                raise ValueError("comparison_report 的 exact_output_hash 与不同回执 hash 矛盾")
+            matched = total = len(receipts)
+            out["comparison"] = {
+                "kind": "versioned_report", "passed": True,
+                "matched": matched, "total": total,
+                "checks": dict(report["checks"]), "report": reference,
+            }
+            out["report_path"] = reference["path"]
+            out["report_schema"] = reference["schema"]
+            out["report_sha256"] = reference["sha256"]
+        out["runs"] = len(receipts)
+        out["agreement"] = f"{matched}/{total}"
+        out["scientific_proof"] = True
+    elif kind == "statistical_gate":
+        if len(receipts) < 2:
+            raise ValueError("C2 statistical_gate 至少需要两个不同方法的执行回执")
+        methods = [_receipt_method(receipt) for receipt in receipts]
+        if len({_method_key(method) for method in methods}) < 2:
+            raise ValueError("C2 statistical_gate 的回执必须来自至少两个不同方法")
+        report, reference = _load_scientific_report(
+            results_dir, verifier, "statistical_gate",
+            ("statistical_gate_report", "statistical_report", "report_path",
+             "validation_report", "validation_report_path", "report"),
+            out["run_ids"],
+        )
+        if "methods" in report:
+            reported = report["methods"]
+            if (not isinstance(reported, list)
+                    or any(not isinstance(method, str) for method in reported)
+                    or {_method_key(method) for method in reported}
+                    != {_method_key(method) for method in methods}):
+                raise ValueError("statistical_gate_report.methods 与执行回执方法不一致")
+        out["methods"] = methods
+        out["method_by_run"] = dict(zip(out["run_ids"], methods))
+        out["passed"] = True
+        out["checks"] = dict(report["checks"])
+        out["report_path"] = reference["path"]
+        out["report_schema"] = reference["schema"]
+        out["report_sha256"] = reference["sha256"]
+        out["scientific_proof"] = True
+    elif kind in _HOLDOUT_KINDS:
+        explicit_holdout_ids = verifier.get("holdout_run_ids")
+        if explicit_holdout_ids is None and verifier.get("holdout_run_id"):
+            explicit_holdout_ids = [verifier.get("holdout_run_id")]
+        combined_ids = list(out["run_ids"])
+        if explicit_holdout_ids is not None:
+            holdout_receipts = _load_receipt_ids(
+                results_dir, explicit_holdout_ids, field="holdout_run_ids")
+            explicit_holdout_ids = [receipt["run_id"] for receipt in holdout_receipts]
+            if not set(explicit_holdout_ids).issubset(combined_ids):
+                raise ValueError("holdout_run_ids 必须包含在 verifier.run_ids 中")
+            receipts = holdout_receipts
+            out["run_ids"] = explicit_holdout_ids
+        reference_ids = verifier.get("reference_run_ids")
+        if reference_ids is None:
+            reference_ids = verifier.get("original_run_ids")
+        if reference_ids is None:
+            reference_ids = verifier.get("baseline_run_ids")
+        if reference_ids is None and explicit_holdout_ids is not None:
+            reference_ids = [rid for rid in combined_ids if rid not in set(explicit_holdout_ids)]
+        if reference_ids is None:
+            reference_ids = _claim_reference_run_ids(claim or {})
+        reference_receipts = _load_receipt_ids(
+            results_dir, reference_ids, field="reference_run_ids")
+        reference_ids = [receipt["run_id"] for receipt in reference_receipts]
+        overlap = set(out["run_ids"]) & set(reference_ids)
+        if overlap:
+            raise ValueError(f"hold-out 与原始执行 run_ids 不能重叠: {sorted(overlap)!r}")
+        all_ids = reference_ids + out["run_ids"]
+        report, reference = _load_scientific_report(
+            results_dir, verifier, "holdout",
+            ("holdout_report", "holdout_report_path", "report_path",
+             "validation_report", "validation_report_path", "report"),
+        )
+        report_ids = report["run_ids"]
+        combined_match = len(report_ids) == len(all_ids) and set(report_ids) == set(all_ids)
+        holdout_only_match = ("reference_run_ids" in report
+                              and len(report_ids) == len(out["run_ids"])
+                              and set(report_ids) == set(out["run_ids"]))
+        if not combined_match and not holdout_only_match:
+            raise ValueError("holdout_report.run_ids 与原始/hold-out 执行回执不一致")
+        if "holdout_run_ids" in report:
+            reported_holdout = report["holdout_run_ids"]
+            if (not isinstance(reported_holdout, list)
+                    or set(reported_holdout) != set(out["run_ids"])
+                    or len(reported_holdout) != len(out["run_ids"])):
+                raise ValueError("holdout_report.holdout_run_ids 与 hold-out 回执不一致")
+        if "reference_run_ids" in report:
+            reported_reference = report["reference_run_ids"]
+            if (not isinstance(reported_reference, list)
+                    or set(reported_reference) != set(reference_ids)
+                    or len(reported_reference) != len(reference_ids)):
+                raise ValueError("holdout_report.reference_run_ids 与原始执行回执不一致")
+        if report.get("direction") is not None and str(report["direction"]).strip().casefold() != "consistent":
+            raise ValueError("holdout_report.direction 必须为 consistent")
+        if verifier.get("direction") is not None and str(verifier["direction"]).strip().casefold() != "consistent":
+            raise ValueError("hold-out direction 必须为 consistent")
+        _assert_holdout_distinct(receipts, reference_receipts)
+        out["reference_run_ids"] = reference_ids
+        out["dataset_identities"] = {
+            "holdout": {receipt["run_id"]: _receipt_dataset_identity(receipt) for receipt in receipts},
+            "reference": {receipt["run_id"]: _receipt_dataset_identity(receipt)
+                          for receipt in reference_receipts},
+        }
+        out["direction"] = "consistent"
+        out["passed"] = True
+        out["checks"] = dict(report["checks"])
+        out["report_path"] = reference["path"]
+        out["report_schema"] = reference["schema"]
+        out["report_sha256"] = reference["sha256"]
+        out["scientific_proof"] = True
+    return out
+
+
 def validate_level(claim: dict, requested: str = "") -> tuple:
     """按 roadmap §2.3 的准入门槛校验 C 级 —— 不达标就降级并写原因。
 
@@ -304,20 +598,90 @@ def validate_level(claim: dict, requested: str = "") -> tuple:
     vers = claim.get("verifiers") or []
 
     def _has(kind):
-        return any(str(v.get("kind") or "") == kind for v in vers if isinstance(v, dict))
+        return any(str(v.get("kind") or "") == kind
+                   and v.get("execution_proof") is True
+                   and v.get("review_only") is not True
+                   and bool(v.get("run_ids"))
+                   and len(set(v.get("run_ids") or [])) == len(v.get("run_ids") or [])
+                   for v in vers if isinstance(v, dict))
+
+    def _statistical_gate_ok():
+        for v in vers:
+            if not isinstance(v, dict) or str(v.get("kind") or "") != "statistical_gate":
+                continue
+            methods = v.get("methods") if isinstance(v.get("methods"), list) else []
+            if (v.get("execution_proof") is True and v.get("scientific_proof") is True
+                    and v.get("review_only") is not True and v.get("passed") is True
+                    and len(set(v.get("run_ids") or [])) >= 2
+                    and len({_method_key(method) for method in methods}) >= 2
+                    and isinstance(v.get("checks"), dict)
+                    and all(_validation_check_ok(v["checks"].get(name)) for name in
+                            ("fdr", "multiple_testing", "effect_size", "direction_consistent"))
+                    and v.get("report_schema") == "memomics.statistical_gate_report.v1"
+                    and v.get("report_path") and v.get("report_sha256")):
+                return True
+        return False
+
+    def _holdout_ok():
+        for v in vers:
+            if not isinstance(v, dict) or str(v.get("kind") or "") not in _HOLDOUT_KINDS:
+                continue
+            if (v.get("execution_proof") is True and v.get("scientific_proof") is True
+                    and v.get("review_only") is not True and v.get("direction") == "consistent"
+                    and v.get("reference_run_ids") and v.get("run_ids")
+                    and not (set(v["reference_run_ids"]) & set(v["run_ids"]))
+                    and isinstance(v.get("checks"), dict)
+                    and all(_validation_check_ok(v["checks"].get(name))
+                            for name in ("dataset_distinct", "direction_consistent"))
+                    and v.get("report_schema") == "memomics.holdout_report.v1"
+                    and v.get("report_path") and v.get("report_sha256")):
+                return True
+        return False
 
     def _runs_agree():
         for v in vers:
             if not isinstance(v, dict):
                 continue
-            if str(v.get("kind") or "") in ("independent_rerun", "rerun"):
+            if (str(v.get("kind") or "") in _RERUN_KINDS
+                    and v.get("execution_proof") is True
+                    and v.get("scientific_proof") is True
+                    and v.get("review_only") is not True):
+                if len(set(v.get("run_ids") or [])) < 2:
+                    continue
                 try:
                     runs = int(v.get("runs") or 0)
                 except Exception:
                     runs = 0
                 agg = str(v.get("agreement") or "")
                 m = re.match(r"^(\d+)\s*/\s*(\d+)$", agg.strip())
-                if runs >= 2 and (not agg or (m and m.group(1) == m.group(2))):
+                comparison = v.get("comparison") if isinstance(v.get("comparison"), dict) else {}
+                comparison_kind = str(comparison.get("kind") or "")
+                if comparison_kind == "exact_output_hash":
+                    output_hashes = comparison.get("output_hashes")
+                    comparison_proof = (
+                        isinstance(output_hashes, dict)
+                        and set(output_hashes) == set(v.get("run_ids") or [])
+                        and len({str(digest).casefold() for digest in output_hashes.values()}) == 1
+                        and all(isinstance(digest, str) and re.fullmatch(r"[0-9a-fA-F]{64}", digest)
+                                for digest in output_hashes.values())
+                    )
+                elif comparison_kind == "versioned_report":
+                    reference = comparison.get("report")
+                    comparison_proof = (
+                        isinstance(reference, dict)
+                        and reference.get("schema") == "memomics.comparison_report.v1"
+                        and bool(reference.get("path"))
+                        and isinstance(reference.get("sha256"), str)
+                        and re.fullmatch(r"[0-9a-fA-F]{64}", reference["sha256"]) is not None
+                        and isinstance(comparison.get("checks"), dict)
+                    )
+                else:
+                    comparison_proof = False
+                if (runs >= 2 and runs == len(v.get("run_ids") or []) and m
+                        and m.group(1) == m.group(2) and int(m.group(2)) == runs
+                        and comparison.get("passed") is True
+                        and comparison.get("matched") == runs
+                        and comparison.get("total") == runs and comparison_proof):
                     return True
         return False
 
@@ -331,12 +695,12 @@ def validate_level(claim: dict, requested: str = "") -> tuple:
                 reasons.append("无湿实验/人类队列验证记录 → 降 C3")
                 lv = "C3"
         if lv == "C3":
-            if not (_has("holdout") or _has("independent_dataset")):
+            if not _holdout_ok():
                 reasons.append("无 hold-out 数据集方向一致记录 → 降 C2")
                 lv = "C2"
         if lv == "C2":
             n_methods = len(_methods_of(claim))
-            gate_ok = _has("statistical_gate") or str(claim.get("statistics_gate") or "") == "passed"
+            gate_ok = _statistical_gate_ok()
             if n_methods < 2:
                 reasons.append(f"只有 {n_methods} 种方法（C2 要求 ≥2 种方法同向）→ 降 C1")
                 lv = "C1"
@@ -368,13 +732,15 @@ def add_claim(results_dir: str, statement: str, level: str = "C0",
         "level": str(level or "C0").upper(),
         "level_requested": str(level or "C0").upper(),
         "evidence": dict(evidence or {}),
-        "verifiers": list(verifiers or []),
+        "verifiers": [],
         "cost": dict(cost or {}) or cost_from_session(results_dir),
         "status": status or ("confirmed" if str(level).upper() != "C0" else "draft"),
         "source": source,
         "created_at": _now(),
         "updated_at": _now(),
     }
+    for verifier in (verifiers or []):
+        claim["verifiers"].append(_prepare_execution_verifier(results_dir, verifier, claim))
     if autofill and results_dir:
         auto = autofill_evidence(results_dir)
         for k, v in auto.items():
@@ -414,7 +780,8 @@ def add_verifier(results_dir: str, claim_id: str, verifier: dict, status: str = 
     c = index.get(claim_id)
     if not c:
         raise KeyError(f"claim 不存在: {claim_id}")
-    c.setdefault("verifiers", []).append(dict(verifier or {}))
+    prepared = _prepare_execution_verifier(results_dir, verifier, c)
+    c.setdefault("verifiers", []).append(prepared)
     # 复核时把"运行参数通道"里的方法清单补进证据链（辩论/裁决定的方法往往在登记 claim 之后才落盘）
     try:
         pm = read_params(results_dir, include_history=False).get("params") or {}
@@ -424,7 +791,7 @@ def add_verifier(results_dir: str, claim_id: str, verifier: dict, status: str = 
                 evp.setdefault(k, v)
     except Exception:
         pass
-    for x in ((verifier or {}).get("methods") or []):
+    for x in (prepared.get("methods") or []):
         c.setdefault("methods", [])
         if str(x).strip() and str(x).strip() not in c["methods"]:
             c["methods"].append(str(x).strip())
@@ -751,7 +1118,7 @@ SCHEMA = {
         "actions:\n"
         "  add_claim: 登记一条结论（statement + level C0-C4）\n"
         "  list: 列出本会话已登记的结论（含降级原因）\n"
-        "  verify: 给结论加复核记录（independent_rerun/holdout/statistical_gate/wetlab）→ 可能升 C 级\n"
+        "  verify: 绑定真实执行回执做复核（independent_rerun/holdout/statistical_gate/wetlab）→ 可能升 C 级\n"
         "  status: 改状态（draft/confirmed/refuted/needs_more_evidence/superseded）\n"
         "  ptr: 过程可追溯自检（数据版本/代码/参数/环境/日志 五要件，返回可追溯率）\n"
         "  params: 读「辩论/裁决 → 参数决策」通道（**跑关键分析前必须先读**）\n"
@@ -768,7 +1135,10 @@ SCHEMA = {
             "claim_id": {"type": "string", "description": "verify/status 指定 claim"},
             "status": {"type": "string", "enum": list(_STATUSES)},
             "verifier": {"type": "object",
-                         "description": "复核记录，如 {\"kind\":\"independent_rerun\",\"runs\":3,\"agreement\":\"3/3\"} 或 {\"kind\":\"holdout\",\"dataset\":\"GSE...\",\"direction\":\"consistent\"} 或 {\"kind\":\"statistical_gate\",\"passed\":true}"},
+                          "description": ("科学复核必须绑定真实 run_ids。C1 重跑同 output_hash 自动判一致；不同 hash 需 comparison_report 指向 results 内的 memomics.comparison_report.v1。"
+                                          "C2 需至少两个回执各自记录不同 params.method，并以 statistical_gate_report 指向含 fdr/multiple_testing/effect_size/direction_consistent 检查的 memomics.statistical_gate_report.v1。"
+                                          "C3 需 holdout run_ids + reference_run_ids（或沿用已验证统计回执）及 memomics.holdout_report.v1；报告 run_ids 覆盖原始+hold-out，或以 reference_run_ids 配合仅 hold-out 的 run_ids，checks 含 dataset_distinct/direction_consistent。"
+                                          "debate/role_review 仅保存 review_only 记录，不参与升级。")},
             "topic": {"type": "string", "description": "params_from_decision：决策主题"},
             "decision": {"type": "string", "description": "params_from_decision：决策一句话"},
             "params": {"type": "object", "description": "params_from_decision：要落地的参数"},

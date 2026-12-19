@@ -20776,6 +20776,12 @@ var EM_I18N = {
     em_act_overview: '本机 + 集群全量清单（refresh 会真探测）', em_act_local: '只清点本机', em_act_cluster: '只清点集群（SSH）',
     em_copied: '✅ 报告已复制到剪贴板', em_copy_fail: '复制失败，已改为下载',
     em_cores: '核', em_free: '可用', em_of: '共', em_more: '还有',
+    em_ondemand: '按需装包（执行时缺包安装 → 当前执行解释器）',
+    em_od_hint: '只记录任务执行时实际缺少并安装的包；不预装、不阻塞；台账文件：',
+    em_od_pkgs: '已按需安装', em_od_time: '更新时间', em_od_hist: '最近按需安装历史',
+    em_od_action: '触发动作', em_od_status: '状态', em_od_installed: '本次安装', em_od_missing: '仍缺',
+    em_dataresources: '数据资源（data lake · 按需下载）', em_dr_dir: '数据湖目录',
+    em_dr_large_note: '大文件（>10 MiB）只登记、不自动下载：',
     em_decl: '🔒 用户声明的环境（固定映射）',
     em_decl_hint: '这段是持久声明（探针重扫不会覆盖）：告诉 agent 该用哪个环境、别碰哪些。新用户按自己的集群填一遍即可。',
     em_decl_fill: '✍️ 填写 / 补充环境声明',
@@ -20819,6 +20825,12 @@ var EM_I18N = {
     em_act_overview: 'local + cluster full inventory (refresh really probes)', em_act_local: 'local only', em_act_cluster: 'cluster only (SSH)',
     em_copied: '✅ Report copied to clipboard', em_copy_fail: 'Copy failed, downloading instead',
     em_cores: 'cores', em_free: 'free', em_of: 'of', em_more: 'more',
+    em_ondemand: 'On-demand packages (installed at execution time into the running interpreter)',
+    em_od_hint: 'Only packages actually missing during a task are installed and recorded. Ledger: ',
+    em_od_pkgs: 'Installed on demand', em_od_time: 'Updated', em_od_hist: 'Recent on-demand installs',
+    em_od_action: 'Action', em_od_status: 'Status', em_od_installed: 'Installed', em_od_missing: 'Still missing',
+    em_dataresources: 'Data resources (data lake · on-demand)', em_dr_dir: 'Data lake directory',
+    em_dr_large_note: 'Large files (>10 MiB): catalogued, not auto-downloaded:',
     em_decl: '🔒 Declared environments (fixed mapping)',
     em_decl_hint: 'A persistent declaration (probes never overwrite it): it tells the agent which env to use and what to avoid. New users just fill it in once.',
     em_decl_fill: '✍️ Fill in / extend the declaration',
@@ -21067,6 +21079,58 @@ function emViewLocal(local, warnings) {
              ' <span class="em-mut">' + emEsc(s.source || '') + '</span>'; }).join('<br>'));
     if (mounted === false) srows += emRow('⚠️', '<span class="em-no">' + emT('em_shared_off') + '</span>');
     out += emCard('📦 ' + emT('em_shared'), mounted === false ? 'warn' : 'ok', srows);
+  }
+  var od = local.on_demand || {}, odenvs = od.environments || [];
+  if (odenvs.length) {
+    out += emSec('📦 ' + emT('em_ondemand') + '（' + odenvs.length + '）');
+    out += '<div class="em-hint">' + emEsc(emT('em_od_hint')) + emEsc(od.ledger_path || '') + '</div>';
+    odenvs.forEach(function (env) {
+      var pkgs = env.packages || [];
+      var ptxt = pkgs.map(function (p) {
+        var acts = (p.actions || []).slice(0, 4).join(', ');
+        return emEsc(p.name) + ' ' + emEsc(p.version || '') +
+               (acts ? ' <span class="em-mut">← ' + emEsc(acts) + '</span>' : '');
+      }).join('<br>') || '<span class="em-mut">—</span>';
+      var rows = emRow('env_id', emEsc(env.env_id) + ' · python ' + emEsc(env.python_version || '?'));
+      rows += emRow(emT('em_path'), emEsc(env.interpreter || ''));
+      rows += emRow(emT('em_od_pkgs') + '（' + (env.package_count || 0) + '）', ptxt);
+      rows += emRow(emT('em_od_time'), emEsc(env.updated_at || '-'));
+      out += emCard('📦 ' + emEsc(env.env_id), (env.package_count || 0) ? 'ok' : 'mut', rows);
+    });
+    var odh = od.recent_history || [];
+    if (odh.length) {
+      out += '<div class="em-hint"><b>' + emEsc(emT('em_od_hist')) + '</b></div>';
+      out += '<table class="em-tbl"><tr><th>' + emT('em_od_time') + '</th><th>' + emT('em_od_action') +
+             '</th><th>' + emT('em_od_status') + '</th><th>' + emT('em_od_installed') + '</th><th>' +
+             emT('em_od_missing') + '</th></tr>';
+      odh.slice(0, 12).forEach(function (h) {
+        var ins = (h.installed || []).map(function (i) { return emEsc(i.dist || i.import || ''); }).join('、') || '—';
+        var mis = (h.missing || []).map(function (m) { return emEsc(m.dist || m.import || ''); }).join('、') || '—';
+        out += '<tr><td class="em-mut">' + emEsc(h.ts || '') + '</td><td>' + emEsc(h.action || '') +
+               '</td><td>' + emEsc(h.status || '') + '</td><td>' + ins + '</td><td>' + mis + '</td></tr>';
+      });
+      out += '</table>';
+    }
+  }
+  var dr = local.data_resources || {}, drpacks = dr.packs || [];
+  if (drpacks.length) {
+    out += emSec('🗄️ ' + emT('em_dataresources') + '（' + (dr.installed_packs || 0) + '/' + (dr.pack_count || 0) + ' packs）');
+    out += '<div class="em-hint">' + emEsc(emT('em_dr_dir')) + '：' + emEsc(dr.data_lake_dir || '') + '</div>';
+    var drrows = drpacks.map(function (p) {
+      var miss = (p.missing || []).map(function (m) { return emEsc(m.name || '') + (m.reason ? '（' + emEsc(m.reason) + '）' : ''); }).join('<br>');
+      var stateIcon = p.state === 'installed' ? '✅ ' : (p.state === 'partial' ? '⚠️ ' : '⬜ ');
+      return '<tr><td><b>' + emEsc(p.id || '') + '</b><br><span class="em-mut">' + emEsc(p.title || '') + '</span></td>' +
+             '<td>' + (p.installed_files || 0) + '/' + (p.total_files || 0) + '</td>' +
+             '<td>' + ((p.installed_bytes || 0) / 1048576).toFixed(1) + ' / ' + ((p.expected_bytes || 0) / 1048576).toFixed(1) + ' MB</td>' +
+             '<td>' + stateIcon + emEsc(p.state || '') + (miss ? '<br><span class="em-mut">' + miss + '</span>' : '') + '</td></tr>';
+    }).join('');
+    out += '<table class="em-tbl"><tr><th>Pack</th><th>文件</th><th>大小</th><th>状态</th></tr>' + drrows + '</table>';
+    var drlarge = dr.large_optional || [];
+    if (drlarge.length) {
+      out += '<div class="em-hint">' + emEsc(emT('em_dr_large_note')) + drlarge.map(function (p) {
+        return emEsc((p.files || []).map(function (f) { return f.name + '（' + ((f.expected_size || 0) / 1048576).toFixed(1) + ' MB）'; }).join('、'));
+      }).join('；') + '</div>';
+    }
   }
   var rr = local.r || {}, insts = rr.installs || [];
   out += emSec('📊 ' + emT('em_r'));

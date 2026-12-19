@@ -1,5 +1,9 @@
 {
   "/": "static",
+  "/api/archive/refresh": "public",
+  "/api/archive/sessions": "public",
+  "/api/archive/sessions/{sid}/delete": "public",
+  "/api/archive/sessions/{sid}/tree": "public",
   "/api/ask_form/answer": "public",
   "/api/bundle/activate": "public",
   "/api/bundle/export": "public",
@@ -141,6 +145,7 @@
   "/api/sessions/{sid}/goal": "session",
   "/api/sessions/{sid}/messages": "session",
   "/api/sessions/{sid}/outline": "session",
+  "/api/sessions/{sid}/pending_decision": "session",
   "/api/sessions/{sid}/progress": "session",
   "/api/sessions/{sid}/project": "session",
   "/api/sessions/{sid}/rename": "session",
