@@ -12,7 +12,7 @@ trigger:
   when:
     - 用户要求"把这篇/这些文献提炼进知识库"、"提取知识/参数进知识库"
     - 交互框里上传/指定论文或结果，要求"存进知识库/按证据链入库"
-    - 文献库选中文献后点「🧠 一键知识提取 / ⚡ 一键全流程」
+    - 文献库选中文献后点「🧠 提取入知识库 / ⚡ 一键全流程」
     - 分析/辩论前需要查参数、结论、队列背景（走 search_knowledge，不重新提炼）
     - 用户要求"构建/补充知识库（带证据链）"、"知识库搭建"
     - 需要评估知识库条目可信度（L0-L3）时
@@ -40,7 +40,7 @@ trigger:
 
 把文献库里的文献提炼成**可复核、可检索、可被后续分析引用**的 claim 级知识，而不是整篇论文摘要。
 
-- 执行工具：`kb_extract_from_paper(file_or_title)`（单篇）/ WebUI 文献库「🧠 一键知识提取」/「⚡ 一键全流程」
+- 执行工具：`kb_extract_from_paper(file_or_title)`（单篇）/ WebUI 文献详情「🧠 提取入知识库」/「⚡ 一键全流程」
 - 落盘：人读版 `memomics_home/papers/knowledge/<文件名>.md`；机读条目 `knowledge_base/五级目录/*.yaml`（顶层 `claims` + `evidence_chain`）
 - 方法/参数/QC 继续走 `source_only` 条目，不与生物结论混级
 
@@ -49,7 +49,7 @@ trigger:
 | 入口 | 触发 | 实际调用 |
 |---|---|---|
 | 交互框 | 用户贴论文/指定文献/上传 PDF 后说“提炼进知识库/按证据链入库” | 先 `literature_import`（若还不在库）→ `kb_extract_from_paper(file_or_title)` |
-| 文献库 | 选中文献 → 「🧠 一键知识提取」/「⚡ 一键全流程」 | 同一个 `kb_extract_from_paper`；一键全流程额外做翻译/摘要/双语锚定 |
+| 文献库 | 选中文献 → 「🧠 提取入知识库」/「⚡ 一键全流程」 | 同一个 `kb_extract_from_paper`；一键全流程额外做翻译/摘要/双语锚定 |
 
 两处共用 `evidence_chain.normalize_knowledge_evidence`、`save_knowledge` 和同一份 YAML `claims`；不要为交互框另写一套摘要式入库。
 

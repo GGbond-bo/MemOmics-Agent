@@ -1418,7 +1418,22 @@ def scan_cluster(force: bool = False, node: str = "") -> dict:
             item = dict(it)
             item["cluster"] = cname or ""
             nodes.append(item)
-        reach_total += int(nodes_payload.get("reachable") or 0)
+        # 兼容两种节点返回形态：当前版本给计数，旧探针/测试夹具可能给可达节点名单。
+        _reach = nodes_payload.get("reachable")
+        if isinstance(_reach, (list, tuple, set)):
+            reach_total += len(_reach)
+        elif isinstance(_reach, dict):
+            reach_total += sum(1 for value in _reach.values() if value)
+        elif isinstance(_reach, bool):
+            reach_total += int(_reach)
+        else:
+            try:
+                reach_total += int(_reach or 0)
+            except (TypeError, ValueError):
+                reach_total += sum(
+                    1 for item in (nodes_payload.get("nodes") or [])
+                    if isinstance(item, dict) and item.get("reachable")
+                )
         idle_all.extend(nodes_payload.get("idle_now") or [])
         if nodes_payload.get("summary"):
             summaries.append(("%s: %s" % (cname, nodes_payload["summary"])) if cname

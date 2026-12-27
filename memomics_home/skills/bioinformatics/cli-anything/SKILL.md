@@ -188,7 +188,7 @@ Tool: terminal + write_file
 
 ## 🔬 实战范例：自建 Illustrator harness（本机已验证）
 
-`H:/MemOmics-Agent/results/<sid>/software_control/illustrator/agent-harness/`
+`<安装目录>/results/<sid>/software_control/illustrator/agent-harness/`
 
 **后端选择**：Windows 上 Illustrator 无官方 CLI，但有 **COM 自动化 + ExtendScript**。
 调用链：`cscript.exe` → VBScript `CreateObject("Illustrator.Application")` → `app.DoJavaScriptFile(path)` → 返回 JSON 字符串。

@@ -659,7 +659,7 @@ _ARTIFACT_SAFE_TOOLS = set(_DEBATE_HIGH_IMPACT_TOOLS)   # 报告/入库/结论/�
 # 永不进入判定：读类/审查类/辩论自身（拦了必死锁）+ 会自己触发辩论的工具
 _DEBATE_NEVER_TOOLS = {
     "rail_review", "skill_view", "skill_evolution", "debate_analysis", "search_knowledge",
-    "ask_user", "todo", "read_file", "search_files", "scan_data",
+    "ask_user", "report_progress", "todo", "read_file", "search_files", "scan_data",
     "vision_describe", "session_search", "process", "memory", "web_search", "kb_search",
     # 2026-11-03：账本是门禁自己的工具，拦它 = 死锁
     "evidence_ledger",
@@ -1645,6 +1645,8 @@ def create_enforcement_callbacks(session: dict, session_emit_fn, agent_ref: list
           {"blocked": True, "message": str}   = 阻断（tool_executor 会检查并拦截执行）
         修复类工具（rail_review/skill_evolution/debate_analysis 等）永远放行，避免死锁。
         """
+        if tool_name == "report_progress":
+            return None
         es.tool_history.append({"tool": tool_name, "args": str(args)[:200], "time": time.time(), "phase": "start"})
 
         # 2026-10-18（借鉴 DSH permission-presets）：权限档位门禁 —— 统一在这里强制，
@@ -1658,6 +1660,20 @@ def create_enforcement_callbacks(session: dict, session_emit_fn, agent_ref: list
                 return {"blocked": True, "message": "⛔ " + _p_why}
         except Exception:
             pass
+
+        # 2026-12-24：已配置集群必须保持单一 remote_cluster 通道。历史会话曾先走
+        # 专用工具、随后又在 terminal 手写 ssh/ProxyJump（甚至 scp/kill），绕过节点
+        # 解析、受管路由、回执和审计。这里只拦真正指向已配置节点/跳板的远端调用；
+        # cat ~/.ssh/config、grep 旧脚本等只读审计不受影响。
+        try:
+            from memomics.bio_tools.cluster_route_guard import check_manual_cluster_route
+            _route_block = check_manual_cluster_route(tool_name, args)
+            if _route_block:
+                _msg = _route_block["message"]
+                _emit("enforcement", action="blocked", message=_msg, require=["remote_cluster"])
+                return {"blocked": True, "message": _msg}
+        except Exception as _route_exc:
+            _log(f"[cluster-route] 检测异常（不阻断本地任务）: {_route_exc}", "warning")
 
         # P0-1: es.blocked 置位（rail_review pre/post 未通过）→ 拦截执行类工具
         # 修复类工具不在 _DEBATE_EXEC_TOOLS，天然放行。
@@ -1973,6 +1989,8 @@ def create_enforcement_callbacks(session: dict, session_emit_fn, agent_ref: list
 
     def tool_complete_cb(tool_call_id: str, tool_name: str, args, result):
         """工具执行后拦截 — 自动触发后续动作"""
+        if tool_name == "report_progress":
+            return
         es.tool_history.append({"tool": tool_name, "args": str(args)[:200], "time": time.time(), "phase": "complete"})
         if len(es.tool_history) > 200:
             es.tool_history = es.tool_history[-200:]
@@ -2645,12 +2663,15 @@ def _form_gate(es: EnforcementState, tool_name: str, args=None):
 
 _CODE_EDIT_TTL = _FORM_PENDING_TTL  # 30 分钟无后续自动失效，不永久锁死
 _CODE_EDIT_GATED_TOOLS = {"execute_r", "execute_python", "execute_code", "run_script"}
+# 2026-10-21 用户口径：默认去锁；只有显式 opt-in 才恢复旧门禁。
+# 与 server.py 同源读取，保证默认关闭时即使残留调用也不会置锁/拦执行。
+_CODE_EDIT_ENABLED = os.environ.get("MEMOMICS_CODE_EDIT", "0") == "1"
 
 
 def arm_code_edit(es: EnforcementState, reason: str = "", data=None) -> bool:
-    # 2026-10-21 用户要求：不再用"代码修改模式"锁 —— 按语义判断即可。
-    return False
     """进入代码修改模式：只改不跑。data=记忆里可供验证的数据路径（可空）。"""
+    if not _CODE_EDIT_ENABLED:
+        return False
     es.code_edit = True
     es.code_edit_verify = False          # 新一轮请求 = 重新决策（不沿用上次的同意）
     es.code_edit_reason = str(reason or "")[:300]
@@ -2687,9 +2708,9 @@ def clear_code_edit(es: EnforcementState, grant_exec: bool = False) -> bool:
 
 
 def code_edit_gate(es: EnforcementState, tool_name: str, args=None):
-    # 2026-10-21 用户要求：去掉该锁，一律放行
-    return None
     """代码修改模式：拦执行类工具（None=放行）。"""
+    if not _CODE_EDIT_ENABLED:
+        return None
     if not code_edit_pending(es):
         return None
     _d = _args_as_dict(args)

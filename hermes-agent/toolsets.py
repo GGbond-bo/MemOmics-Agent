@@ -86,7 +86,7 @@ _HERMES_CORE_TOOLS = [
     # 一旦被 progressive disclosure 换成 tool_search 桥，模型会先报「工具不存在」，
     # 再花 2–4 轮 search→describe→call。长尾工具仍按需发现，不在这里。
     "skill_evolution", "execute_python", "execute_r", "remote_cluster",
-    "rail_review", "ask_user",
+    "rail_review", "ask_user", "report_progress",
 ]
 
 # Webhook events may originate from untrusted third-party content (for example,

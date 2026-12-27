@@ -16,6 +16,7 @@ from webui import lit_layout, lit_marks, lit_translation_pdf
 
 _LOCK = threading.Lock()
 _JOBS: dict = {}
+TRANSLATOR_VERSION = "academic-paragraph-v2"
 
 
 def _paths(rel: str):
@@ -115,6 +116,7 @@ def _run(key: str, rel: str, translator) -> None:
             raise RuntimeError("没有得到可写回的有效译文")
         result = lit_translation_pdf.build(rel, layout, translations)
         _update(key, job_file, status="done", pdf_rel=result["rel"],
+                translator_version=TRANSLATOR_VERSION,
                 written=result["written"], truncated=result["truncated"], percent=100)
     except Exception as e:
         _update(key, job_file, status="failed", error=str(e)[:500])
@@ -135,19 +137,35 @@ def status(rel: str, include_translations: bool = False) -> dict:
     job["ok"] = True
     if include_translations:
         job["translations"] = _read_json(blocks_file).get("translations") or {}
+    job.setdefault("translator_version", "legacy-chunked-v1")
     return job
 
 
-def start(rel: str, translator) -> dict:
+def start(rel: str, translator, force: bool = False) -> dict:
     src, job_file, _blocks_file = _paths(rel)
     current = status(rel)
-    if current.get("status") in ("running", "queued", "done"):
+    if current.get("status") in ("running", "queued"):
         return current
+    # 已完成的旧分块译文默认继续复用，避免打开页面就重跑整篇模型；
+    # 只有用户显式点「学术精译」（force=true）才走新学术链路重译。
+    if current.get("status") == "done" and not force:
+        return current
+    if force and current.get("status") == "done":
+        # 失败也保留旧译文内容作回退；新译文按 block 逐步覆盖。
+        try:
+            if os.path.isfile(_blocks_file):
+                backup = _blocks_file + ".legacy-v1.bak"
+                if not os.path.isfile(backup):
+                    import shutil
+                    shutil.copy2(_blocks_file, backup)
+        except Exception:
+            pass
     job_id = uuid.uuid4().hex[:12]
     job = {
         "ok": True, "job_id": job_id, "path": os.path.basename(src),
         "status": "queued", "percent": 0, "pages": 0, "done_pages": 0,
         "total_blocks": 0, "done_blocks": 0, "pdf_rel": "", "error": "",
+        "translator_version": TRANSLATOR_VERSION,
         "created": time.time(), "updated": time.time(),
     }
     with _LOCK:

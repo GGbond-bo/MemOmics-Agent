@@ -90,8 +90,8 @@ def _default_state() -> dict:
 def load_state(results_dir: str) -> dict:
     """读取落盘状态；文件缺失/损坏返回 pending（安全默认：视为新任务）。
 
-    M2 语义：文件存在但没有 armed 字段（升级前旧文件/重启恢复）→ armed=False，
-    即"重启后未重新授权"。文件缺失（全新目录）→ armed=True（用户在场创建）。
+    现行语义：旧文件没有显式 paused_at/activation=paused 时按 armed 迁移；
+    只有显式暂停或跨进程恢复才阻止自动续跑。文件缺失（全新目录）→ armed=True。
     """
     if not results_dir:
         return _default_state()
@@ -151,6 +151,9 @@ def load_state(results_dir: str) -> dict:
             # 文件存在但损坏 = 状态未知：不自动唤醒（保守；缺失文件才视为新任务 armed=True）
             _d = _default_state()
             _d["armed"] = False
+            _d["activation"] = ACTIVATION_PAUSED
+            _d["paused_at"] = time.time()
+            _d["paused_by"] = "task_state 文件损坏"
             return _d
 
 

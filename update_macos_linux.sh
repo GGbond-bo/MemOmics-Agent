@@ -103,10 +103,20 @@ EXC=(
   --exclude='./.venv' --exclude='./venv' --exclude='./python' --exclude='./miniconda'
   --exclude='./miniconda_env' --exclude='./runtime' --exclude='./node_modules' --exclude='./.git'
   --exclude='./.backups' --exclude='./__pycache__' --exclude='./.env' --exclude='./.install_path'
+  --exclude='./environment.json' --exclude='./启动.bat' --exclude='./start.bat' --exclude='./start.sh'
+  --exclude='./start_linux.sh' --exclude='./start_macos.sh'
 )
 tar -C "$PKG" -cf - "${EXC[@]}" . | tar -C "$INSTALL" -xf -
 
-# 3) 技能库：只新增本机尚不存在的技能目录；已有技能（内置/用户自装/用户改过）整目录保持原样。
+# 3) 根目录用户配置/启动器：已有则原样保留；只有缺失时才从包内补模板。
+#    environment.json 保存用户声明的集群/工具路径；启动器可能被用户改过端口。
+for f in environment.json 启动.bat start.bat start.sh start_linux.sh start_macos.sh; do
+  if [ -f "$PKG/$f" ] && [ ! -e "$INSTALL/$f" ]; then
+    cp -f "$PKG/$f" "$INSTALL/$f"
+  fi
+done
+
+# 4) 技能库：只新增本机尚不存在的技能目录；已有技能（内置/用户自装/用户改过）整目录保持原样。
 #    2026-12-20 用户口径：更新不能覆盖用户自己的东西，包括同名 SKILL.md / skill.json / scripts。
 SRC_SKILLS="$PKG/memomics_home/skills"
 DST_SKILLS="$INSTALL/memomics_home/skills"

@@ -13,7 +13,8 @@
   var C = {
     host: null, path: '', data: null, mode: 'split', sync: true, scale: 1,
     pages: {}, current: 1, io: null, lock: 0, lockTimer: null, cleanup: [],
-    active: { page: 0, index: -1 }, ui: {}, pdfRel: '', prefill: {}, prepareTimer: null
+    active: { page: 0, index: -1 }, ui: {}, pdfRel: '', prefill: {}, prepareTimer: null,
+    translatorVersion: ''
   };
 
   var MISSING = '（此段暂未译出）';
@@ -55,6 +56,17 @@
       '.lc-ov.heading{font-weight:700;}',
       '.lc-flash{position:absolute;box-sizing:border-box;border:2px solid #2d8659;background:rgba(45,134,89,.13);border-radius:2px;pointer-events:none;transition:opacity .45s;}',
       '.lc-cards{max-width:860px;margin:0 auto;}',
+      '.lc-reader{max-width:900px;margin:0 auto;padding:2px 20px 42px;font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;line-height:1.86;letter-spacing:.012em;color:#1f2937;}',
+      '.lc-reader-p{position:relative;margin:0 0 15px;padding:3px 8px 3px 10px;border-left:2px solid transparent;border-radius:4px;text-align:justify;text-justify:inter-ideograph;overflow-wrap:normal;word-break:normal;cursor:pointer;transition:background .15s,border-color .15s;}',
+      '.lc-reader-p:hover{background:#f0f7f2;border-left-color:#9dc4ae;}',
+      '.lc-reader-p.is-active{background:#eef8f0;border-left-color:#2d8659;}',
+      '.lc-reader-p.is-heading{margin:22px 0 12px;font-size:16px;font-weight:650;line-height:1.55;text-align:left;letter-spacing:.01em;color:#17324a;}',
+      '.lc-reader-p.is-quiet{font-size:12px;line-height:1.65;color:#667085;text-align:left;}',
+      '.lc-reader-p.is-missing{color:#98a2b3;font-size:12px;text-align:left;}',
+      '.lc-reader-p .retry{margin-left:8px;border:1px solid #e0c98a;background:#fff;color:#8a6d3b;border-radius:4px;padding:0 6px;font-size:11px;cursor:pointer;}',
+      '.lc-reader-src{display:none;margin:6px 0 0;padding-top:6px;border-top:1px dashed #dce3eb;color:#98a2b3;font-size:11px;line-height:1.55;text-align:left;letter-spacing:0;}',
+      '.lc-reader-p.is-active .lc-reader-src{display:block;}',
+      '.lc-reader-empty{padding:16px 10px;border:1px dashed #d8dce3;border-radius:6px;color:#98a2b3;font-size:12px;text-align:center;background:#fff;}',
       '.lc-card{border:1px solid #e3e7ee;border-radius:7px;padding:8px 10px;margin:0 0 8px;background:#fff;cursor:pointer;line-height:1.62;transition:border-color .15s,box-shadow .15s;}',
       '.lc-card:hover{border-color:#9dc4ae;}',
       '.lc-card.is-active{border-color:#2d8659;box-shadow:0 0 0 2px rgba(45,134,89,.16);}',
@@ -156,10 +168,287 @@
 
   /* ---------------- 右侧：结构化译文 ---------------- */
 
+  /* ---------------- 连续中文阅读：自然段重组 ---------------- */
+  // PDF 的一个 block 不等于一个自然段：出版社换页、双栏和断词会把一句话拆成多个 block。
+  // 右侧只重组展示与点击映射，不改翻译缓存的 blockId，也不改原始 PDF。
+  function normalizeReaderText(text) {
+    return String(text || '').replace(/\s+/g, ' ').trim();
+  }
+
+  function joinReaderText(parts) {
+    var out = '';
+    (parts || []).forEach(function (raw) {
+      var t = normalizeReaderText(raw);
+      if (!t) return;
+      if (!out) { out = t; return; }
+      // 英文断词：跨块/跨页的连字符后接小写拉丁字母时直接接上，不留空格
+      if (/[-\u2010-\u2015]$/.test(out) && /^[a-z]/.test(t)) {
+        out = out.replace(/[-\u2010-\u2015]\s*$/, '');
+      } else if (/[A-Za-z0-9]$/.test(out) && /^[A-Za-z0-9]/.test(t)) {
+        out += ' ';
+      }
+      out += t;
+    });
+    return normalizeReaderText(out);
+  }
+
+  function isHeaderFooterBlock(b) {
+    var text = normalizeReaderText(b && b.text);
+    if (!text) return true;
+    var fs = Number(b.font_size || 10);
+    var y = Number((b.rect || {}).y || 0);
+    if (fs <= 8.5 && /author manuscript|available in PMC|et al\.\s*Page\s*\d+/i.test(text)) return true;
+    if ((y < 0.065 || y > 0.9) && fs <= 8.5 && text.length < 180) return true;
+    return false;
+  }
+
+  function sameReaderLayout(a, b) {
+    var ra = (a && a.rect) || {}, rb = (b && b.rect) || {};
+    return Math.abs(Number(ra.x || 0) - Number(rb.x || 0)) < 0.055 &&
+      Math.abs(Number(ra.w || 0) - Number(rb.w || 0)) < 0.12 &&
+      Math.abs(Number(a.font_size || 10) - Number(b.font_size || 10)) <= 1.6;
+  }
+
+  function isContinuationBlock(prev, next) {
+    if (!prev || !next || prev.kind === 'heading' || next.kind === 'heading') return false;
+    if (isHeaderFooterBlock(prev) || isHeaderFooterBlock(next)) return false;
+    if (Number(next.page) - Number(prev.page) > 1 || Number(next.page) < Number(prev.page)) return false;
+    if (!sameReaderLayout(prev, next)) return false;
+    var a = normalizeReaderText(prev.text), z = normalizeReaderText(next.text);
+    if (!a || !z) return false;
+    // 连字符跨行/跨页断词是最明确的续段证据
+    if (/[-\u2010-\u2015]$/.test(a)) return true;
+    var nextLower = /^[a-z]/.test(z);
+    var openSentence = !/[.!?。！？；;：:”’"')\]\}]+$/.test(a);
+    // 下一块以小写开头 = 句子未结束；较长 block 没句号时也允许跨块/跨页续段。
+    // 短标题、作者、单条机构名通常以大写开头，因此不会被错误并成一大段。
+    return openSentence && (nextLower || a.length >= 120);
+  }
+
+  function isReaderHeading(b) {
+    if (!b || b.kind === 'heading') return true;
+    var t = normalizeReaderText(b.text);
+    if (Number(b.lines || 1) > 3 || t.length > 150) return false;
+    return /^[A-Z0-9][A-Z0-9\s:：—–-]{5,}$/.test(t) && !/[.!?。！？]$/.test(t);
+  }
+
+  /* ---------------- 原整篇 Markdown 译文接入（不改文字） ---------------- */
+  function splitOriginalMarkdown(md) {
+    var paras = [], current = null;
+    function push() { if (current) { paras.push(current); current = null; } }
+    String(md || '').split(/\n\s*\n/).forEach(function (seg, idx) {
+      var lines = String(seg || '').split('\n').map(function (x) { return x.trim(); }).filter(Boolean);
+      if (!lines.length) return;
+      lines.forEach(function (ln, li) {
+        var head = /^#{1,6}\s/.test(ln) || /^(摘要|引言|结果|讨论|结论|方法|材料|资源|图形摘要|关键词|作者手稿|作者贡献|利益冲突声明|参考基因组|局限|研究限制|数据与代码可用性|联系方式|资助|致谢)$/.test(ln) ||
+          /^(SUMMARY|INTRODUCTION|RESULTS|DISCUSSION|STAR★Methods|RESOURCE AVAILABILITY|Lead contact|Materials availability|Data and code availability)$/i.test(ln);
+        if (head) push();
+        if (!current) current = { heading: false, quiet: false, blocks: [] };
+        current.heading = current.heading || head;
+        current.blocks.push({ page: null, index: idx, id: 'legacy-' + idx + '-' + li, text: ln });
+      });
+    });
+    push();
+    return paras;
+  }
+
+  function splitLongOriginalParagraph(para) {
+    // 原 PDF→Markdown 的一页常把标题/作者/机构与正文并成一段；这里只按安全边界拆，
+    // 不按英文逗号拆人名，不改变任何译文文字和顺序。
+    var text = (para.originalLines || []).join(' ').trim();
+    if (para.heading || text.length < 360) return [para];
+    var pieces = [];
+    var re = /[^。！？!?；;]+[。！？!?；;]?/g;
+    var m;
+    while ((m = re.exec(text)) !== null) {
+      var s = m[0].trim();
+      if (s) pieces.push(s);
+    }
+    if (pieces.length < 2) return [para];
+    // 避免第一句作者/机构被单独孤立，按约 450 字合并成阅读段，且只句号边界切分。
+    var out = [], cur = '';
+    pieces.forEach(function (s) {
+      if (cur && cur.length + s.length + 1 > 520) {
+        out.push(cur); cur = s;
+      } else {
+        cur = cur ? cur + ' ' + s : s;
+      }
+    });
+    if (cur) out.push(cur);
+    if (out.length < 2) return [para];
+    return out.map(function (textPart, i) {
+      return { rid: para.rid + '-s' + i, startPage: para.startPage, parts: para.parts,
+               heading: false, quiet: false, originalLines: [textPart] };
+    });
+  }
+
+  function originalLineCount(blocks) {
+    return (blocks || []).length;
+  }
+
+  function buildOriginalReaderParas(md, layout) {
+    var groups = splitOriginalMarkdown(md);
+    var paras = [], consumed = 0;
+    var flat = [];
+    (layout || []).forEach(function (p) {
+      (p.blocks || []).forEach(function (b, i) {
+        flat.push({ page: p.page, index: i, id: b.id, block: b });
+      });
+    });
+    groups.forEach(function (g, gi) {
+      var count = Math.max(1, originalLineCount(g.blocks));
+      var para = {
+        rid: 'legacy-' + gi,
+        startPage: 1, // 连续阅读模式使用统一容器，不按 PDF block 拆页
+        parts: [], // 原译 Markdown 按 PDF 页组织，不能错误当作逐 block 对齐
+        heading: !!g.heading,
+        quiet: false,
+        originalLines: g.blocks.map(function (b) { return b.text; }),
+      };
+      paras.push(para);
+    });
+    return paras;
+  }
+
+  function isHeaderFooterOriginal(text) {
+    var t = normalizeReaderText(text);
+    return /author manuscript|available in PMC|Dev Cell\.\s*Author manuscript|^\d+\s*$/.test(t);
+  }
+
+  function joinOriginalParagraph(para) {
+    return (para.originalLines || []).map(function (x) { return normalizeReaderText(x); })
+      .filter(function (x) { return x && !isHeaderFooterOriginal(x); })
+      .join(para.heading ? '\n' : '');
+  }
+
+  function renderOriginalContinuous(host) {
+    host.innerHTML = '';
+    var article = el('article', 'lc-reader');
+    (C.originalReaderParas || []).forEach(function (para) {
+      var displayParas = splitLongOriginalParagraph(para);
+      displayParas.forEach(function (sub) {
+      var node = el('div', 'lc-reader-p' + (para.heading ? ' is-heading' : ''));
+      node.setAttribute('data-rid', sub.rid);
+      sub.el = node;
+      article.appendChild(node);
+      paintOriginalReaderParagraph(sub);
+      });
+    });
+    if (!article.children.length) article.appendChild(el('div', 'lc-reader-empty', '暂无原译文'));
+    host.appendChild(article);
+  }
+
+  function paintOriginalReaderParagraph(para) {
+    if (!para || !para.el) return;
+    var text = joinOriginalParagraph(para);
+    para.el.innerHTML = '';
+    para.el.classList.toggle('is-heading', !!para.heading);
+    if (!text) return;
+    var body = el('div', 'lc-reader-text', text);
+    para.el.appendChild(body);
+    var activeHit = C.active && para.parts.some(function (part) {
+      return part.page === C.active.page && part.index === C.active.index;
+    });
+    para.el.classList.toggle('is-active', !!activeHit);
+    if (activeHit) {
+      var original = (para.parts || []).map(function (p) { return p.block && p.block.text || ''; }).join(' ');
+      if (original) para.el.appendChild(el('div', 'lc-reader-src', normalizeReaderText(original)));
+    }
+  }
+
+  function paintOriginalReaderAll() {
+    (C.originalReaderParas || []).forEach(paintOriginalReaderParagraph);
+  }
+
+  function buildReaderParagraphs(pages) {
+    var paras = [], current = null;
+    (pages || []).forEach(function (p) {
+      (p.blocks || []).forEach(function (b, i) {
+        if (isHeaderFooterBlock(b)) return;
+        var part = { page: p.page, index: i, id: b.id, block: b };
+        var heading = isReaderHeading(b);
+        var quiet = Number(b.font_size || 10) <= 8.5 ||
+          (Number(b.lines || 1) <= 1 && normalizeReaderText(b.text).length < 90);
+        if (!current || heading || !isContinuationBlock(current.lastBlock, b)) {
+          current = { rid: 'r' + paras.length, startPage: p.page, parts: [part],
+                      heading: heading, quiet: quiet, lastBlock: b };
+          paras.push(current);
+        } else {
+          current.parts.push(part);
+          current.lastBlock = b;
+          current.quiet = current.quiet && quiet;
+          // 续段不能继续当标题
+          current.heading = false;
+        }
+      });
+    });
+    return paras;
+  }
+
+  function readerTranslation(part) {
+    var pg = C.pages[part.page];
+    var t = pg && Array.isArray(pg.tr) ? String(pg.tr[part.index] || '') : '';
+    if (!t) t = String((C.prefill || {})[part.id] || '');
+    return t.trim();
+  }
+
+  function paintReaderParagraph(para) {
+    if (!para || !para.el) return;
+    var translated = [], original = [], missing = 0, translatable = 0;
+    para.parts.forEach(function (part) {
+      var b = part.block || {};
+      var src = String(b.text || '');
+      original.push(src);
+      if (!needsTranslation(src)) {
+        translated.push(src);
+        return;
+      }
+      translatable += 1;
+      var t = readerTranslation(part);
+      if (t && t !== normalizeReaderText(src)) translated.push(t);
+      else missing += 1;
+    });
+    var zh = joinReaderText(translated);
+    para.el.classList.remove('is-missing');
+    var activeHit = C.active && para.parts.some(function (part) {
+      return part.page === C.active.page && part.index === C.active.index;
+    });
+    para.el.classList.toggle('is-active', !!activeHit);
+    para.el.classList.toggle('is-heading', !!para.heading);
+    para.el.classList.toggle('is-quiet', !!para.quiet && !para.heading);
+    para.el.innerHTML = '';
+    var body = el('div', 'lc-reader-text');
+    if (zh && (translatable === 0 || missing < translatable)) {
+      body.textContent = zh;
+      if (missing > 0) {
+        var note = el('span', 'lc-reader-note', '（本段部分待译）');
+        note.style.cssText = 'color:#98a2b3;font-size:11px;margin-left:6px;';
+        body.appendChild(note);
+      }
+    } else {
+      para.el.classList.add('is-missing');
+      body.textContent = MISSING;
+      var btn = el('button', 'retry', '重试本页');
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        translatePage(para.startPage, true).then(function () { paintReaderAll(); });
+      });
+      body.appendChild(btn);
+    }
+    para.el.appendChild(body);
+    var srcEl = el('div', 'lc-reader-src', joinReaderText(original));
+    para.el.appendChild(srcEl);
+  }
+
+  function paintReaderAll() {
+    (C.readerParas || []).forEach(paintReaderParagraph);
+  }
+
   function makeRightPage(p) {
     var sec = el('section', 'lc-rpage'); sec.setAttribute('data-page', p.page);
     sec.appendChild(el('div', 'lc-page-label', '译文 · 第 ' + p.page + ' 页'));
     var cards = el('div', 'lc-cards');
+    var reader = el('article', 'lc-reader');
     var pdf = el('div', 'lc-pdf');
     var pdfImg = el('img'); pdfImg.alt = '译文 PDF 第 ' + p.page + ' 页'; pdfImg.draggable = false;
     pdfImg.style.display = 'none';
@@ -180,15 +469,36 @@
     });
     sec.appendChild(pdf);
     sec.appendChild(cards);
-    cards.style.display = 'none';  // 默认双 PDF；文本对照模式再展开
+    sec.appendChild(reader);
+    cards.style.display = 'none';  // 各阅读模式分别显隐
+    reader.style.display = 'none'; // 连续阅读模式再展开
     C.ui.right.appendChild(sec);
     rec.data = p; rec.secR = sec; rec.cardsBox = cards;
     rec.pdfBox = pdf; rec.pdfImg = pdfImg; rec.pdfEmpty = pdfEmpty; rec.pdfRel = '';
+    rec.readerBox = reader;
+    var paras = C.originalMarkdown ? (C.originalReaderParas || []).filter(function (para) {
+      return para.startPage === p.page;
+    }) : (C.readerParas || []).filter(function (para) { return para.startPage === p.page; });
+    if (!paras.length) {
+      reader.appendChild(el('div', 'lc-reader-empty', '本页为图表/扉页，或暂无可连续阅读的段落'));
+    }
+    paras.forEach(function (para) {
+      var node = el('div', 'lc-reader-p' + (para.heading ? ' is-heading' : ''));
+      node.setAttribute('data-rid', para.rid);
+      node.addEventListener('click', function () {
+        var first = para.parts[0];
+        if (first) activate(first.page, first.index, false);
+      });
+      para.el = node;
+      reader.appendChild(node);
+    });
     // 已完成的对照任务直接回填译文，避免打开时再次调用模型
     if (C.prefill && Object.keys(C.prefill).length) {
       rec.tr = (p.blocks || []).map(function (b) { return C.prefill[b.id] || ''; });
       rec.prefilled = true;
       rec.cards.forEach(function (_, i) { paintCard(rec, i, rec.tr[i]); });
+      if (C.originalMarkdown) paintOriginalReaderAll();
+      else paintReaderAll();
     }
     C.pages[p.page] = rec;
     return rec;
@@ -276,7 +586,7 @@
     function run() {
       if (step >= groups.length) {
         pg.busy = false;
-        if (C.ui.status) C.ui.status.textContent = statusFor(n) || ('第 ' + n + ' 页已处理');
+        if (C.ui.status && !C.originalMarkdown) C.ui.status.textContent = statusFor(n) || ('第 ' + n + ' 页已处理');
         if (C.mode === 'split' || C.mode === 'target') ensurePdf(n);
         return Promise.resolve();
       }
@@ -295,6 +605,7 @@
           pg.tr[i] = t;
           paintCard(pg, i, t);
         });
+        paintReaderAll();
         if (C.mode === 'overlay') applyOverlayPage(n);
         step += 1;
         return run();
@@ -321,6 +632,7 @@
       pg.tr = pg.tr || [];
       pg.tr[i] = t;
       paintCard(pg, i, t);
+      paintReaderAll();
       if (C.mode === 'overlay') applyOverlayPage(n);
       // 单段重试后需要重建本页译文 PDF，避免右栏停留在旧内容
       pg.pdfRel = '';
@@ -431,7 +743,9 @@
   /* ---------------- 模式 / 同步 ---------------- */
 
   var MODES = [
-    { id: 'split', label: '双 PDF' },
+    { id: 'split', label: '图文对照' },
+    { id: 'legacy', label: '原译阅读' },
+    { id: 'reader', label: '连续阅读' },
     { id: 'source', label: '仅原文' },
     { id: 'target', label: '仅译文' },
     { id: 'cards', label: '文本对照' },
@@ -439,14 +753,34 @@
   ];
 
   function setMode(m) {
+    if (m === 'reader' && C.originalMarkdown) {
+      // 用户切换「连续对照」时仍复用原译文文字，只改变展示算法，不重跑模型
+      C.originalMarkdown = '';
+      C.originalReaderParas = [];
+    }
+    if (m === 'legacy') {
+      if (C.originalMarkdown) {
+        C.mode = 'legacy';
+        renderOriginalContinuous(C.ui.right);
+        if (C.ui.right) C.ui.right.scrollTop = 0;
+        if (C.ui.status) C.ui.status.textContent = '原整篇译文 · 新排版（未重跑模型）';
+        return;
+      }
+      // 没有原译 Markdown 时也回退到独立的「原整篇译文 + 原 PDF」阅读器，
+      // 不再回退到旧的空模块视图。
+      if (typeof window.litSetCompareMode === 'function') window.litSetCompareMode('legacy');
+      return;
+    }
     C.mode = m;
     var left = C.ui.left, right = C.ui.right;
     var showPdf = (m === 'split' || m === 'target');
+    var isReader = (m === 'reader');
     left.classList.toggle('is-hidden', m === 'target' || m === 'cards');
-    right.classList.toggle('is-hidden', !(showPdf || m === 'cards'));
+    right.classList.toggle('is-hidden', !(showPdf || m === 'cards' || isReader));
     Object.keys(C.pages).forEach(function (k) {
       var pg = C.pages[k];
       if (pg.cardsBox) pg.cardsBox.style.display = m === 'cards' ? '' : 'none';
+      if (pg.readerBox) pg.readerBox.style.display = isReader ? '' : 'none';
       if (pg.pdfBox) pg.pdfBox.style.display = showPdf ? '' : 'none';
     });
     (C.ui.modeBtns || []).forEach(function (b) { b.classList.toggle('on', b.getAttribute('data-mode') === m); });
@@ -461,7 +795,11 @@
       translateSoon();
       ensurePdf(C.current);
     }
-    if (m === 'split' || m === 'source' || m === 'overlay') {
+    if (isReader && !C.originalMarkdown) {
+      translateSoon();
+      paintReaderAll();
+    }
+    if (m === 'reader' || m === 'split' || m === 'source' || m === 'overlay') {
       [C.current - 1, C.current, C.current + 1].forEach(function (n) {
         if (C.pages[n]) ensureImage(n);
       });
@@ -469,7 +807,9 @@
     if (C.ui.status) {
       C.ui.status.textContent = m === 'overlay'
         ? '覆盖模式：仅在已有合格译文时落字，缺译段落保留英文'
-        : (C.sync ? '左右联动已开启' : '左右联动已关闭');
+        : (m === 'split' ? '图文对照：原图、表格与公式保留，仅替换可翻译文字'
+        : (isReader ? '连续阅读：原文保留原始断行，译文按自然段连续排版'
+        : (C.sync ? '左右联动已开启' : '左右联动已关闭')));
     }
   }
 
@@ -535,6 +875,9 @@
       if (pg.boxes.length) pg.boxes.forEach(function (item) { fitBlock(item, pg.frame.clientWidth); });
     });
     if (C.ui.right) C.ui.right.style.fontSize = (13 * C.scale).toFixed(1) + 'px';
+    Object.keys(C.pages).forEach(function (k) {
+      if (C.pages[k].readerBox) C.pages[k].readerBox.style.fontSize = (14 * C.scale).toFixed(1) + 'px';
+    });
     if (C.ui.zoom) C.ui.zoom.textContent = Math.round(C.scale * 100) + '%';
   }
 
@@ -564,6 +907,11 @@
       item.el.classList.add('is-active');
       C.active = { page: n, index: i };
     }
+    (C.readerParas || []).forEach(function (para) {
+      if (!para.el) return;
+      var hit = para.parts.some(function (part) { return part.page === n && part.index === i; });
+      para.el.classList.toggle('is-active', !!hit);
+    });
     var block = (pg.data.blocks || [])[i];
     if (block && pg.frame) flashOn(pg, block);
 
@@ -629,14 +977,23 @@
     var fit = el('button', '', '适宽');
 
     var modeBtns = MODES.map(function (m) {
-      var b = el('button', m.id === 'split' ? 'on' : '', m.label);
+      var b = el('button', m.id === 'legacy' ? 'on' : '', m.label);
       b.setAttribute('data-mode', m.id);
       b.onclick = function () { setMode(m.id); };
       return b;
     });
     var syncBtn = el('button', 'on', '联动 ✓');
     var exportBtn = el('button', '', '导出译文 PDF');
-    var status = el('span', 'lc-status', '左原文 PDF / 右译文 PDF，按页与段落联动');
+    var refineBtn = el('button', '', '学术精译');
+    refineBtn.title = '按原整篇学术翻译链路重译：长段拆句单元、完整上下文、不截断；连续阅读排版不变';
+    refineBtn.onclick = function () {
+      if (!window.confirm('将使用全局默认模型按原整篇学术翻译链路重新精译这篇文献（长段不截断）。已有旧译文会保留作回退。继续？')) return;
+      refine(C.host, C.path);
+    };
+    var status = el('span', 'lc-status',
+      C.translatorVersion === 'academic-paragraph-v2'
+        ? '学术精译 · 连续对照'
+        : '旧分块译文 · 连续对照（可点「学术精译」提升质量）');
 
     [prev, next, pg, total, el('span', 'lc-sep'), out, zoom, inn, fit,
       el('span', 'lc-sep')].forEach(function (x) { bar.appendChild(x); });
@@ -644,6 +1001,7 @@
     bar.appendChild(el('span', 'lc-sep'));
     bar.appendChild(syncBtn);
     bar.appendChild(exportBtn);
+    bar.appendChild(refineBtn);
     bar.appendChild(status);
 
     var body = el('div', 'lc-body');
@@ -671,11 +1029,13 @@
     };
     exportBtn.onclick = exportPdf;
 
+    C.readerParas = buildReaderParagraphs(d.pages || []);
     (d.pages || []).forEach(function (p) {
       makeLeftPage(p);
       makeRightPage(p);
     });
     applyScale();
+    paintReaderAll();
 
     left.addEventListener('scroll', function () { syncFrom(left); });
     right.addEventListener('scroll', function () { syncFrom(right); });
@@ -697,6 +1057,12 @@
       Object.keys(C.pages).forEach(function (k) { ensureImage(Number(k)); });
     }
 
+    // build() 创建完所有页面后必须真正应用默认模式，否则 readerBox 仍隐藏、PDF 占位仍显示。
+    if (C.originalMarkdown) {
+      C.originalReaderParas = buildOriginalReaderParas(C.originalMarkdown, C.data.pages || []);
+      C.mode = 'legacy';
+    }
+    setMode(C.mode);
     goto(1);
   }
 
@@ -708,9 +1074,12 @@
     if (C.prepareTimer) clearTimeout(C.prepareTimer);
     C.io = null; C.pages = {}; C.data = null; C.host = null; C.lock = 0;
     C.pdfRel = ''; C.prefill = {}; C.prepareTimer = null;
+    C.readerParas = []; C.active = { page: 0, index: -1 }; C.translatorVersion = '';
+    C.originalMarkdown = ''; C.originalReaderParas = [];
   }
 
-  function prepare(host, path) {
+  function prepare(host, path, options) {
+    options = options || {};
     style(); close();
     C.host = host; C.path = path;
     host.innerHTML = '<div class="lc-empty">正在检查对照翻译状态…</div>';
@@ -743,7 +1112,9 @@
           return;
         }
         // 任务真正完成后才进入双 PDF 对照
-        return open(host, path, { pdfRel: d.pdf_rel, translations: d.translations || {} });
+        return open(host, path, { pdfRel: d.pdf_rel, translations: d.translations || {},
+                                  translatorVersion: d.translator_version || '',
+                                  mode: options.mode || 'split' });
       });
     }
 
@@ -759,13 +1130,13 @@
     }
 
     function start() {
-      host.innerHTML = '<div class="lc-empty">正在创建对照翻译任务…</div>';
+      host.innerHTML = '<div class="lc-empty">正在创建' + (options.force ? '学术精译' : '对照翻译') + '任务…</div>';
       return fetch('/api/lit/compare_job', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: path })
+        body: JSON.stringify({ path: path, force: !!options.force })
       }).then(function (r) { return r.json(); }).then(function (d) {
         if (d.ok === false) { failed(d); return; }
-        if (d.status === 'done') return ready();
+        if (d.status === 'done' && !options.force) return ready();
         progress(d);
         C.prepareTimer = setTimeout(poll, 500);
       }).catch(function (e) { failed({ error: e.message || e }); });
@@ -773,10 +1144,15 @@
 
     return fetch('/api/lit/compare_job?path=' + encodeURIComponent(path), { cache: 'no-store' })
       .then(function (r) { return r.json(); }).then(function (d) {
-        if (d.status === 'done' && d.pdf_rel) return ready();
+        if (d.status === 'done' && d.pdf_rel && !options.force) return ready();
         if (d.status === 'running' || d.status === 'queued') { progress(d); return poll(); }
         return start();
       }).catch(function (e) { failed({ error: e.message || e }); });
+  }
+
+  function refine(host, path) {
+    return prepare(host, path, { force: true,
+                                 mode: C.mode === 'reader' ? 'reader' : 'split' });
   }
 
   function open(host, path, options) {
@@ -785,7 +1161,11 @@
     C.host = host; C.path = path; C.data = null; C.pages = {};
     C.pdfRel = String(options.pdfRel || '');
     C.prefill = options.translations || {};
-    C.current = 1; C.scale = 1; C.mode = 'split'; C.sync = true;
+    C.translatorVersion = String(options.translatorVersion || '');
+    C.originalMarkdown = String(options.originalMarkdown || '');
+    C.current = 1; C.scale = 1;
+    C.mode = C.originalMarkdown ? 'legacy' : String(options.mode || 'split');
+    C.sync = true;
     host.innerHTML = '<div class="lc-empty">正在读取原始版面…</div>';
     return fetch('/api/lit/layout?path=' + encodeURIComponent(path), { cache: 'no-store' })
       .then(function (r) { return r.json(); })
@@ -802,5 +1182,15 @@
       });
   }
 
-  window.LitCompare = { open: open, prepare: prepare, close: close, _state: C };
+  if (typeof window !== 'undefined') {
+  window.LitCompare = { open: open, prepare: prepare, refine: refine, close: close, _state: C };
+  }
+  if (typeof module !== 'undefined' && module.exports) {
+    module.exports = { buildReaderParagraphs: buildReaderParagraphs, joinReaderText: joinReaderText,
+                       normalizeReaderText: normalizeReaderText, isContinuationBlock: isContinuationBlock,
+                       isHeaderFooterBlock: isHeaderFooterBlock,
+                       buildOriginalReaderParas: buildOriginalReaderParas,
+                       splitOriginalMarkdown: splitOriginalMarkdown,
+                       joinOriginalParagraph: joinOriginalParagraph };
+  }
 })();

@@ -40,6 +40,7 @@ from . import vision_tool
 from . import layout_review
 from . import reference_library
 from . import literature_library
+from . import literature_dedup
 from . import remote_cluster
 # 2026-11-09：集群 ImageJ 定量（imagej 工具）。依赖 remote_cluster 的 SSH 连接池，
 # 必须排在它之后导入，避免循环导入时拿到半初始化的模块。
@@ -50,8 +51,14 @@ from . import cloud_connector
 # 真机事故：13-gsea 会话里模型自己推理出"工具列表里没有 ask_user"，导致铁律 28/35 的
 # 开工前意图确认流程整体失效（门禁还一直提示"开工前意图没确认"），agent 只能猜着做。
 from . import ask_user
+from . import progress_report
 from . import weixin_session_investigate
 from . import evidence_table
 from . import prisma_flow
 # 2026-10-07：通道余额/套餐额度 + 本机用量台账（对标 DSH「使用统计」）。
 from . import provider_quota
+# 自注册模块必须显式导入；否则模型工具表中不存在这些能力。
+from . import bundle_tool
+from . import cluster_kernel
+from . import dataset_cache
+from . import task_done

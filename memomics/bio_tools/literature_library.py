@@ -11,6 +11,8 @@
   - 同步注册进全局引用库（BibTeX/RIS，save_reference global_lib）
 - list_library(): 列出全部文献（用户导入 + agent 下载的 work/papers 索引合并）
 """
+import contextlib
+import copy
 import difflib
 import hashlib
 import json
@@ -20,6 +22,7 @@ import re
 import shutil
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
@@ -36,6 +39,11 @@ from memomics.bio_tools.evidence_chain import (
 logger = logging.getLogger("memomics.literature_library")
 
 DOI_RE = re.compile(r"\b10\.\d{4,9}/[-._;()/:A-Za-z0-9]+\b")
+_DOI_PREFIX_RE = re.compile(r"^(?:(?:https?://)?(?:dx\.)?doi\.org/|doi\s*:\s*)", re.IGNORECASE)
+_DOI_LABELED_RE = re.compile(
+    r"(?:https?://(?:dx\.)?doi\.org/|doi\s*:\s*)(10\.\d{4,9}/[-._;()/:A-Za-z0-9]+)",
+    re.IGNORECASE,
+)
 _DOI_JUNK = ("wileyonlinelibrary", "sciencedirect", "tandfonline", "onlinelibrary",
              "springer", "elsevier", "wiley", "logosociety", "societylogo",
              "logo", "academic", ".com", ".pdf", "pdf")
@@ -43,11 +51,14 @@ _CROSSREF_UA = {"User-Agent": "MemOmics-Library/1.1 (mailto:research@localhost)"
 
 
 def _clean_doi(raw: str) -> str:
-    """清洗 PDF 文本里抓到的 DOI：去尾部标点与出版商水印（WILEY/logo 等）。
+    """清洗 PDF 文本里抓到的 DOI：去 doi: / doi.org 前缀、尾部标点与出版商水印。
 
     例: "10.1111/acel.70485WILEYlogoSocietylogo" → "10.1111/acel.70485"
     """
-    s = (raw or "").strip().rstrip(".,;)]}>\"'")
+    s = (raw or "").strip()
+    for _ in range(2):
+        s = _DOI_PREFIX_RE.sub("", s).strip()
+    s = s.rstrip(".,;)]}>\"'")
     while s:
         low = s.lower()
         cut = None
@@ -58,15 +69,136 @@ def _clean_doi(raw: str) -> str:
         if cut is None:
             break
         s = s[:cut].rstrip(".,;-_/()[]")
+    s = s.rstrip(".,;)]}>\"'")
     return s
 
 
+def canon_doi(raw: str) -> str:
+    """规范化 DOI（小写、无前缀、无水印），非法则返回空串。用于跨来源查重。"""
+    s = _clean_doi(raw)
+    if not s or not re.match(r"^10\.\d{4,9}/", s, re.IGNORECASE):
+        return ""
+    if any(ch.isspace() for ch in s):
+        return ""
+    return s.lower()
+
+
+def is_supplement_doi(raw: str) -> bool:
+    """判断 DOI 后缀是否是补充材料专用后缀（如 PeerJ 的 /supp-1）。"""
+    c = canon_doi(raw)
+    if not c or "/" not in c:
+        return False
+    suffix = c.split("/", 1)[1]
+    return bool(re.search(r"(?:^|[._/\-])supp(?:l(?:ement(?:ary)?)?)?(?:$|[._/\-]|\d)", suffix))
+
+
+def _raw_crossref_kind(item: dict):
+    """从 Crossref work JSON 提取 (entry_type, is_supplement)。
+
+    注意主论文的 relation 可能含 is-supplemented-by（指向它的补充材料），
+    只有 is-supplement-to（本条是被补充对象指向主文的补充件）或 type=component 才算补充材料。
+    """
+    it = item or {}
+    t = str(it.get("type") or "").strip().lower()
+    st = str(it.get("subtype") or "").strip().lower()
+    rel = it.get("relation") if isinstance(it.get("relation"), dict) else {}
+    is_supp = bool(t == "component" or "supplement" in st or rel.get("is-supplement-to"))
+    if is_supp:
+        return "supplement", True
+    if t == "posted-content" or "preprint" in st:
+        return "preprint", False
+    if t == "proceedings-article":
+        return "inproceedings", False
+    if t in ("journal-article", ""):
+        return "article", False
+    return t, False
+
+
+_GENERIC_TITLE_PATTERNS = (
+    r"^(?:supplementary|supplemental)\s+(?:figure|fig\.?|table|materials?|information|data)s?\s*\d*$",
+    r"^(?:extended\s+data\s+)?(?:figure|fig\.?|table|scheme)\s+[sS]?\d+[a-z]?$",
+    r"^(?:supplementary|supplemental)\s+information$",
+    r"^(?:abstract|summary|introduction|graphical abstract)$",
+)
+
+
+def _looks_like_supplement_title(title: str) -> bool:
+    t = re.sub(r"\s+", " ", str(title or "").strip().lower())
+    if not t:
+        return False
+    if re.match(r"^(?:supplementary|supplemental|supplement)\b", t):
+        return True
+    if re.match(r"^fig(?:ure)?\.?\s*s\d+\b", t):
+        return True
+    return False
+
+
+def _is_generic_title(title: str) -> bool:
+    """标题是否为跨论文高度通用的图/表/标签文本——这类字符串绝不能拿去 Crossref 认领 DOI。
+
+    实测事故：Supplementary Figure 1（22 字符）与 PeerJ 的 Figure S1: Supplementary Figure
+    的 SequenceMatcher 相似度达 0.755，按书目检索会直接错配到别家论文的补充图 DOI。
+    """
+    t = re.sub(r"\s+", " ", str(title or "").strip().lower()).rstrip(".:")
+    if not t:
+        return True
+    for pat in _GENERIC_TITLE_PATTERNS:
+        if re.match(pat, t, re.IGNORECASE):
+            return True
+    alnum = [ch for ch in t if ch.isalnum()]
+    return len(alnum) < 10
+
+
+def _text_looks_like_supplement(text: str) -> bool:
+    head = (text or "")[:500].lower()
+    if not re.search(r"\bsupplement(?:ary|al)\s+(?:figure|table|information|material|appendix)\b", head):
+        return False
+    return "abstract" not in head and "introduction" not in head
+
+
+def _candidate_dois(text: str, max_n: int = 6) -> list:
+    """从文本按优先级提取候选 DOI：显式 doi:/doi.org 标注优先，其次正文出现顺序；去重。
+
+    返回 [(clean_doi, canon_doi, is_supp_suffix), ...]。
+    """
+    raw_list = []
+    t = text or ""
+    for m in _DOI_LABELED_RE.finditer(t):
+        raw_list.append((0, m.start(), m.group(1)))
+    for m in DOI_RE.finditer(t):
+        raw_list.append((1, m.start(), m.group(0)))
+    raw_list.sort(key=lambda x: (x[0], x[1]))
+    out, seen = [], set()
+    for _, _, raw in raw_list:
+        cd = _clean_doi(raw)
+        nd = canon_doi(cd)
+        if not nd or nd in seen:
+            continue
+        seen.add(nd)
+        out.append((cd, nd, is_supplement_doi(nd)))
+        if len(out) >= max_n:
+            break
+    return out
+
+
+def _norm_title_key(title: str) -> str:
+    return "".join(ch for ch in str(title or "").lower() if ch.isalnum())
+
+
 def _library_dir() -> str:
+    # 与 webui/lit_marks.papers_root() 保持一致：显式指定 papers 目录时优先用它。
+    pd = os.environ.get("MEMOMICS_PAPERS_DIR", "")
+    if pd:
+        return os.path.abspath(pd)
     hh = os.environ.get("MEMOMICS_HOME", "")
     if hh:
         return os.path.join(hh, "papers")
     here = Path(__file__).resolve().parent.parent.parent
     return str(here / "memomics_home" / "papers")
+
+
+def _index_file() -> str:
+    return os.path.join(_library_dir(), ".pdf_index.json")
 
 
 def _agent_papers_index() -> str:
@@ -196,83 +328,164 @@ def _crossref_by_doi(doi: str, timeout: float = 15.0) -> dict:
         pmid = str(_pmid or "")
     except Exception:
         pass
+    _et, _is_supp = _raw_crossref_kind(m)
     return {"title": (m.get("title") or [""])[0], "journal": journal,
-            "authors": authors, "year": year, "doi": doi,
-            "volume": volume, "issue": issue, "pages": pages, "pmid": pmid}
+            "authors": authors, "year": year, "doi": canon_doi(doi) or _clean_doi(doi),
+            "volume": volume, "issue": issue, "pages": pages, "pmid": pmid,
+            "entry_type": _et, "is_supplement": _is_supp, "type": m.get("type") or ""}
+
+
+def _crossref_search_by_title(guess: str, min_ratio: float = 0.72) -> dict:
+    """Crossref 书目检索兜底（严格防张冠李戴）。
+
+    - 通用图/表标签、补充材料标签一律不查（避免跨期刊认领同名 Figure S1 的 DOI）；
+    - 排除同行评审记录、Crossref component / 补充材料条目、带 /supp 后缀的 DOI；
+    - 规范化标题相似度阈值默认 0.72（旧值 0.55 曾把 NDRG1 误配到书章节）。
+    """
+    g = re.sub(r"\s+", " ", str(guess or "").strip())
+    if not g or _is_generic_title(g) or _looks_like_supplement_title(g):
+        return {}
+    import urllib.parse
+    import urllib.request
+    url = ("https://api.crossref.org/works?query.bibliographic="
+           + urllib.parse.quote(g[:200]) + "&rows=5")
+    req = urllib.request.Request(url, headers=_CROSSREF_UA)
+    with urllib.request.urlopen(req, timeout=15) as r:
+        d = json.loads(r.read().decode("utf-8"))
+    items = (d.get("message") or {}).get("items") or []
+    g_norm = _norm_title_key(g)
+    best, best_ratio = None, 0.0
+    for it in items:
+        title = (it.get("title") or [""])[0] or ""
+        low = title.strip().lower()
+        if not title or low.startswith("review for"):
+            continue
+        if is_supplement_doi(it.get("DOI")) or _looks_like_supplement_title(title):
+            continue
+        _et, _is_supp = _raw_crossref_kind(it)
+        if _is_supp:
+            continue
+        ratio = difflib.SequenceMatcher(None, g_norm[:160], _norm_title_key(title)[:160]).ratio()
+        if ratio > best_ratio:
+            best, best_ratio = it, ratio
+    if not best or best_ratio < min_ratio:
+        return {}
+    it = best
+    doi = canon_doi(it.get("DOI"))
+    et, is_supp = _raw_crossref_kind(it)
+    ct = it.get("container-title") or []
+    journal = ct[0] if ct else ""
+    v = (it.get("published") or it.get("issued") or {}).get("date-parts", [[None]])[0]
+    year = str(v[0]) if v and v[0] else ""
+    return {
+        "title": (it.get("title") or [""])[0] or "",
+        "journal": journal,
+        "authors": [f"{a.get('given', '')} {a.get('family', '')}".strip()
+                    for a in it.get("author", [])][:20],
+        "year": year,
+        "doi": doi,
+        "url": f"https://doi.org/{doi}" if doi else (it.get("URL") or ""),
+        "volume": it.get("volume") or "",
+        "issue": it.get("issue") or "",
+        "pages": it.get("page") or it.get("article-number") or "",
+        "pmid": "",
+        "journal_verified": bool(journal),
+        "journal_source": "crossref" if journal else "unverified",
+        "entry_type": et,
+        "is_supplement": is_supp,
+        "metadata_match_score": round(best_ratio, 4),
+    }
 
 
 def _extract_metadata(pdf_path: str, text: str, original_path: str) -> dict:
-    doi = ""
-    m = DOI_RE.search(text or "")
-    if m:
-        doi = _clean_doi(m.group(0))
-    meta = {"title": "", "journal": "", "authors": [], "year": "", "doi": doi,
+    """提取主文献元数据（多候选 DOI → Crossref 反查 → 严格标题检索兜底）。
+
+    防错配规则：
+    1) 跳过 /supp 补充材料后缀 DOI；Crossref 反查为 component/补充材料的候选也跳过，继续找主文 DOI；
+    2) 文本里确有正文 DOI 但 Crossref 网络查询失败时，保留该 DOI，不再拿无关标题检索结果污染 title；
+    3) 通用图/表标签（如 Supplementary Figure 1）或补充材料 PDF 不走书目检索认领 DOI。
+    """
+    cands = _candidate_dois(text)
+    supp_dois = []
+    fallback_doi = ""
+    meta = {"title": "", "journal": "", "authors": [], "year": "", "doi": "",
             "volume": "", "issue": "", "pages": "", "pmid": "",
             "journal_verified": False, "journal_source": "",
-            "entry_type": "article", "url": f"https://doi.org/{doi}" if doi else ""}
-    # 1. DOI → Crossref 反查
-    if doi:
+            "entry_type": "article", "is_supplement": False, "url": ""}
+    for _cd, _nd, _is_supp_sfx in cands:
+        if _is_supp_sfx:
+            supp_dois.append(_nd)
+            continue
         try:
-            cr = _crossref_by_doi(doi)
-            for k in ("title", "journal", "authors", "year", "volume", "issue", "pages", "pmid"):
-                if cr.get(k):
-                    meta[k] = cr[k]
-            if meta.get("journal"):
-                meta["journal_verified"] = True
-                meta["journal_source"] = "crossref"
-            return meta
+            cr = _crossref_by_doi(_nd)
         except Exception as e:
-            logger.debug(f"crossref doi lookup failed: {e}")
-    # 2. 标题猜测 → Crossref 书目检索（相似度把关，防张冠李戴；
-    #    且绝不覆盖 PDF 文本里提取到的 DOI）
-    guess = _pdf_title_guess(pdf_path) or Path(original_path).stem.replace("_", " ").replace("-", " ")
-    if guess:
-        try:
-            import difflib
-            import urllib.parse
-            import urllib.request
-            url = ("https://api.crossref.org/works?query.bibliographic="
-                   + urllib.parse.quote(guess[:200]) + "&rows=3")
-            req = urllib.request.Request(url, headers=_CROSSREF_UA)
-            with urllib.request.urlopen(req, timeout=15) as r:
-                d = json.loads(r.read().decode("utf-8"))
-            items = (d.get("message") or {}).get("items") or []
-            # 过滤同行评审记录（"Review for ..."）等噪音条目
-            items = [it for it in items
-                     if not ((it.get("title") or [""])[0] or "").lower().startswith("review for")]
-            if items:
-                best = max(items, key=lambda it: difflib.SequenceMatcher(
-                    None, guess.lower()[:120], ((it.get("title") or [""])[0] or "").lower()[:120]).ratio())
-                _ratio = difflib.SequenceMatcher(
-                    None, guess.lower()[:120], ((best.get("title") or [""])[0] or "").lower()[:120]).ratio()
-                if _ratio >= 0.55:  # 批O: 0.45→0.55，收紧防张冠李戴（NDRG1 误配书章节教训）
-                    it = best
-                    meta["title"] = (it.get("title") or [""])[0] or meta["title"]
-                    ct = it.get("container-title") or []
-                    meta["journal"] = ct[0] if ct else ""
-                    if meta["journal"]:
-                        meta["journal_verified"] = True
-                        meta["journal_source"] = "crossref"
-                    meta["authors"] = [f"{a.get('given','')} {a.get('family','')}".strip()
-                                       for a in it.get("author", [])][:20]
-                    v = it.get("published", {}).get("date-parts", [[None]])[0]
-                    if v and v[0]:
-                        meta["year"] = str(v[0])
-                    meta["volume"] = it.get("volume") or ""
-                    meta["issue"] = it.get("issue") or ""
-                    meta["pages"] = it.get("page") or it.get("article-number") or ""
-                    if not meta.get("doi") and it.get("DOI"):
-                        meta["doi"] = _clean_doi(it["DOI"])
-                        meta["url"] = f"https://doi.org/{meta['doi']}"
-                return meta
-        except Exception as e:
-            logger.debug(f"crossref bibliographic lookup failed: {e}")
-    meta["title"] = meta["title"] or guess
-    # 期刊必须经在线书目源核实；没有命中或无法获取时明确写「待定」，不猜。
-    if not meta.get("journal"):
+            logger.debug(f"crossref doi lookup failed ({_nd}): {e}")
+            fallback_doi = _nd
+            break
+        if cr.get("is_supplement") or cr.get("entry_type") == "supplement":
+            supp_dois.append(_nd)
+            continue
+        meta["doi"] = canon_doi(cr.get("doi")) or _nd
+        meta["url"] = f"https://doi.org/{meta['doi']}"
+        for k in ("title", "journal", "authors", "year", "volume", "issue", "pages", "pmid"):
+            if cr.get(k):
+                meta[k] = cr[k]
+        if meta.get("journal"):
+            meta["journal_verified"] = True
+            meta["journal_source"] = "crossref"
+        else:
+            meta["journal"] = "待定"
+            meta["journal_source"] = "unverified"
+        meta["entry_type"] = cr.get("entry_type") or "article"
+        meta["is_supplement"] = bool(cr.get("is_supplement"))
+        if supp_dois:
+            meta["related_supplement_dois"] = supp_dois[:4]
+        return meta
+
+    guess = (_pdf_title_guess(pdf_path)
+             or Path(original_path).stem.replace("_", " ").replace("-", " ")).strip()
+    if fallback_doi:
+        # 文本 DOI 明确存在但 Crossref 暂时不可用：保留真实 DOI，标题只取本地猜测，期刊标待定。
+        meta["doi"] = fallback_doi
+        meta["url"] = f"https://doi.org/{fallback_doi}"
+        meta["title"] = guess
         meta["journal"] = "待定"
         meta["journal_verified"] = False
         meta["journal_source"] = "unverified"
+        return meta
+
+    supp_flag = bool(_looks_like_supplement_title(guess) or _text_looks_like_supplement(text))
+    if supp_dois and _is_generic_title(guess):
+        supp_flag = True
+    meta["title"] = guess or Path(pdf_path).stem
+    if supp_flag or _is_generic_title(guess):
+        meta["entry_type"] = "supplement" if supp_flag else "manuscript"
+        meta["is_supplement"] = supp_flag
+        meta["doi"] = ""
+        meta["url"] = ""
+        meta["journal"] = "待定"
+        meta["journal_verified"] = False
+        meta["journal_source"] = "unverified"
+        meta["title_source"] = "local_pdf"
+        if supp_dois:
+            meta["related_supplement_dois"] = supp_dois[:4]
+        return meta
+
+    try:
+        found = _crossref_search_by_title(guess, min_ratio=0.72)
+    except Exception as e:
+        logger.debug(f"crossref bibliographic lookup failed: {e}")
+        found = {}
+    if found:
+        meta.update(found)
+        if not meta.get("journal"):
+            meta["journal"] = "待定"
+            meta["journal_verified"] = False
+            meta["journal_source"] = "unverified"
+        return meta
+    meta["journal"] = "待定"
+    meta["journal_verified"] = False
+    meta["journal_source"] = "unverified"
     return meta
 
 
@@ -286,6 +499,7 @@ _cr_cache_mem = None
 _cr_cache_lock = threading.Lock()
 _cr_cache_dirty = False
 _cr_stats = {"hit": 0, "miss": 0, "write": 0}
+_cr_cache_mem_path = ""
 
 
 def _cr_cache_path() -> str:
@@ -293,11 +507,16 @@ def _cr_cache_path() -> str:
 
 
 def _cr_cache_get(key: str):
-    global _cr_cache_mem
+    global _cr_cache_mem, _cr_cache_mem_path
+    path = _cr_cache_path()
     with _cr_cache_lock:
-        if _cr_cache_mem is None:
-            raw = _load_index(_cr_cache_path())
+        if _cr_cache_mem is None or _cr_cache_mem_path != path:
+            try:
+                raw = _load_index(path) if os.path.isfile(path) else {}
+            except Exception:
+                raw = {}
             _cr_cache_mem = raw if isinstance(raw, dict) else {}
+            _cr_cache_mem_path = path
         rec = _cr_cache_mem.get(key)
     if not isinstance(rec, dict):
         return None
@@ -310,10 +529,12 @@ def _cr_cache_get(key: str):
 
 
 def _cr_cache_put(key: str, meta: dict, ttl: float):
-    global _cr_cache_mem, _cr_cache_dirty
+    global _cr_cache_mem, _cr_cache_dirty, _cr_cache_mem_path
     with _cr_cache_lock:
-        if _cr_cache_mem is None:
+        path = _cr_cache_path()
+        if _cr_cache_mem is None or _cr_cache_mem_path != path:
             _cr_cache_mem = {}
+            _cr_cache_mem_path = path
         _cr_cache_mem[key] = {"ts": time.time(), "ttl": float(ttl), "meta": meta}
         _cr_cache_dirty = True
 
@@ -324,62 +545,167 @@ def _cr_cache_flush():
     with _cr_cache_lock:
         if not _cr_cache_dirty or not _cr_cache_mem:
             return
+        path = _cr_cache_mem_path or _cr_cache_path()
         data = dict(_cr_cache_mem)
         _cr_cache_dirty = False
     try:
-        _save_index(_cr_cache_path(), data)
+        _save_index(path, data)
     except Exception as e:
         logger.debug(f"crossref cache save failed: {e}")
 
 
-def _meta_cache_key(text: str, original_path: str) -> str:
-    """缓存键：能抓到 DOI 就用 DOI，否则用"文件名/标题猜测"（同一篇文献跨导入稳定）。"""
-    m = DOI_RE.search(text or "")
-    if m:
-        return "doi:" + _clean_doi(m.group(0)).lower()
+def _meta_cache_key(text: str, original_path: str, content_sha: str = "") -> str:
+    """缓存键：有正文 DOI 用 DOI；无 DOI 用文件内容 sha256。
+
+    旧版无 DOI 时用 _pdf_title_guess 作 key，导致两篇同叫 "Supplementary Figure 1" 的不同图
+    共用缓存互相串元数据；改为内容指纹后彻底隔离。
+    """
+    for _cd, _nd, is_supp_sfx in _candidate_dois(text, max_n=3):
+        if not is_supp_sfx:
+            return "doi:" + _nd
+    if content_sha:
+        return "sha:" + str(content_sha).lower()
+    if original_path and os.path.isfile(original_path):
+        _sha = _sha256_of(original_path)
+        if _sha:
+            return "sha:" + _sha
     stem = _pdf_title_guess(original_path) or Path(original_path).stem
     return "name:" + re.sub(r"\s+", " ", str(stem)).strip().lower()[:200]
 
 
-def _crossref_meta_cached(pdf_path: str, text: str, original_path: str) -> dict:
+def _crossref_meta_cached(pdf_path: str, text: str, original_path: str, content_sha: str = "") -> dict:
     """_extract_metadata + 磁盘缓存（并发调用安全）。"""
-    key = _meta_cache_key(text, original_path)
+    key = _meta_cache_key(text, original_path, content_sha=content_sha)
     hit = _cr_cache_get(key)
     if hit is not None:
         _cr_stats["hit"] += 1
         return dict(hit)
     _cr_stats["miss"] += 1
     meta = _extract_metadata(pdf_path, text, original_path)
-    resolved = bool(meta.get("journal") or meta.get("authors") or meta.get("year"))
+    resolved = bool((meta.get("journal") and meta.get("journal") != "待定")
+                    or meta.get("authors") or meta.get("year"))
     _cr_cache_put(key, meta, _CROSSREF_CACHE_TTL if resolved else _CROSSREF_MISS_TTL)
     _cr_stats["write"] += 1
     return meta
 
 
 def _load_index(path: str) -> list:
+    """读取 JSON 索引（.pdf_index.json 为 list，.crossref_cache.json 为 dict）。
+
+    关键约束：文件不存在返回 []；但 JSON 损坏/读取异常必须抛错，绝不返回 []——
+    否则上层读-改-写会把一个暂时读不出来的索引直接覆盖成空列表，造成整库记录丢失。
+    """
     try:
         with open(path, encoding="utf-8") as f:
             return json.load(f)
-    except Exception:
+    except FileNotFoundError:
         return []
+    except Exception as e:
+        raise RuntimeError(f"索引文件读取失败（已拒绝覆盖保护原数据）: {path}: {e}") from e
 
 
-_INDEX_LOCK = threading.Lock()
+_INDEX_LOCK = threading.RLock()
+_INDEX_RMW_LOCK = _INDEX_LOCK
+
+
+@contextlib.contextmanager
+def _index_file_lock(path: str):
+    """跨进程排他文件锁（在持有本进程 _INDEX_LOCK 的前提下使用，永不删除锁文件）。"""
+    lock_path = path + ".lock"
+    os.makedirs(os.path.dirname(lock_path) or ".", exist_ok=True)
+    fd = os.open(lock_path, os.O_RDWR | os.O_CREAT, 0o644)
+    locked = False
+    try:
+        if os.name == "nt":
+            import msvcrt
+            deadline = time.time() + 30.0
+            while True:
+                try:
+                    os.lseek(fd, 0, os.SEEK_SET)
+                    msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+                    locked = True
+                    break
+                except OSError:
+                    if time.time() >= deadline:
+                        raise TimeoutError(f"等待索引跨进程锁超时: {lock_path}")
+                    time.sleep(0.05)
+            try:
+                yield
+            finally:
+                if locked:
+                    try:
+                        os.lseek(fd, 0, os.SEEK_SET)
+                        msvcrt.locking(fd, msvcrt.LK_UNLCK, 1)
+                    except OSError:
+                        pass
+        else:
+            import fcntl
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            locked = True
+            try:
+                yield
+            finally:
+                fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
+
+def _write_json_atomic(path: str, data) -> None:
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = os.path.join(
+        os.path.dirname(path) or ".",
+        f".{os.path.basename(path)}.{os.getpid()}.{threading.get_ident()}.{uuid.uuid4().hex[:8]}.tmp",
+    )
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 
 def _save_index(path: str, entries: list):
-    """原子写索引（tmp + os.replace）：防止并发任务（导入/翻译/知识提取同时改索引）
-    读到一个写了一半的 JSON——最坏会把整个 .pdf_index.json 变成空数组。"""
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    """原子写 JSON（唯一临时文件名 + fsync + os.replace），带线程与跨进程写锁。
+
+    注意：全量覆盖写。对已有索引做增量修改请用 update_index()，避免读-改-写丢更新。
+    """
     with _INDEX_LOCK:
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(entries, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
+        with _index_file_lock(path):
+            _write_json_atomic(path, entries)
+
+
+def update_index(mutator, path: str = "", default=None):
+    """在同一临界区（进程内 RLock + 跨进程文件锁）内完成「重读 → 修改 → 原子替换」。
+
+    mutator(cur) 只能原地修改 cur（不替换 cur 本身），通过返回值表达是否写盘：
+      - 返回 True（或任意真值）：把原地修改后的 cur 原子写回磁盘；
+      - 返回 None / False / 假值：不写盘（用于条件不满足、未命中或检测到并发已写入）。
+    返回 (cur, 是否已写盘)。
+    mutator 内部禁止再调用 _save_index / update_index（文件锁不可重入嵌套）。
+    """
+    p = path or _index_file()
+    with _INDEX_LOCK:
+        with _index_file_lock(p):
+            if os.path.isfile(p):
+                cur = _load_index(p)
+            else:
+                cur = copy.deepcopy(default) if default is not None else []
+            res = mutator(cur)
+            if not res:
+                return cur, False
+            _write_json_atomic(p, cur)
+            return cur, True
 
 
 def _collect_pdfs(paths) -> list:
     files = []
+    seen_real = set()
     for p in paths or []:
         p = str(p or "").strip().strip('"')
         if not p:
@@ -393,10 +719,17 @@ def _collect_pdfs(paths) -> list:
                 _dirs[:] = [d for d in _dirs if not d.startswith(".")]
                 for f in fs:
                     if f.lower().endswith(".pdf"):
-                        files.append(os.path.join(root, f))
+                        full = os.path.join(root, f)
+                        rp = os.path.normcase(os.path.realpath(full))
+                        if rp not in seen_real:
+                            seen_real.add(rp)
+                            files.append(full)
         elif os.path.isfile(p) and p.lower().endswith(".pdf"):
-            files.append(p)
-    return files[:200]
+            rp = os.path.normcase(os.path.realpath(p))
+            if rp not in seen_real:
+                seen_real.add(rp)
+                files.append(p)
+    return files
 
 
 def _balanced_slice(text: str, open_ch: str, close_ch: str) -> str:
@@ -739,22 +1072,183 @@ def _apply_classification_bg(index_file: str, keymap: dict, fut):
         return
     try:
         with _CLASSIFY_LOCK:
-            cur = _load_index(index_file)
-            changed = 0
-            for fname, key in (keymap or {}).items():
-                tg = tags.get(key)
-                if not tg:
-                    continue
-                for e in cur:
-                    if e.get("file") == fname and e.get("tags"):
-                        e["tags"] = tg
-                        changed += 1
-                        break
-            if changed:
-                _save_index(index_file, cur)
+            info = {"changed": 0}
+
+            def _mut(cur):
+                if not isinstance(cur, list):
+                    return False
+                for fname, key in (keymap or {}).items():
+                    tg = tags.get(key)
+                    if not tg:
+                        continue
+                    for e in cur:
+                        if isinstance(e, dict) and e.get("file") == fname and e.get("tags"):
+                            e["tags"] = tg
+                            info["changed"] += 1
+                            break
+                return info["changed"] > 0
+
+            update_index(_mut, path=index_file, default=[])
+            changed = info["changed"]
             logger.info(f"background classification applied: {changed}/{len(keymap or {})}")
     except Exception as e:
         logger.warning(f"background classification save failed: {e}")
+
+
+def _size_int(v) -> int:
+    try:
+        return int(v or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _is_main_doi(doi: str) -> str:
+    nd = canon_doi(doi)
+    if not nd or is_supplement_doi(nd):
+        return ""
+    return nd
+
+
+def _fill_entry_missing_from_meta(entry: dict, meta: dict, extra_source: str = "") -> bool:
+    """只补缺不覆盖：把 meta 里已核实而 entry 缺失/待定的字段补进去。返回是否有改动。"""
+    if not isinstance(entry, dict) or not isinstance(meta, dict):
+        return False
+    changed = False
+
+    def _blank(v):
+        return v is None or v == "" or v == "待定" or v == []
+
+    cur_title = str(entry.get("title") or "").strip()
+    new_title = str(meta.get("title") or "").strip()
+    title_weak = (not cur_title or cur_title == Path(entry.get("file") or "").stem
+                  or _is_generic_title(cur_title))
+    if title_weak and new_title and not _is_generic_title(new_title) and meta.get("journal"):
+        entry["title"] = new_title
+        changed = True
+    for k in ("journal", "year", "volume", "issue", "pages", "pmid", "url"):
+        v = meta.get(k)
+        if _blank(entry.get(k)) and v and str(v).strip() and str(v).strip() != "待定":
+            entry[k] = str(v).strip()
+            changed = True
+    if _blank(entry.get("authors")) and meta.get("authors"):
+        entry["authors"] = list(meta["authors"])
+        changed = True
+    cur_doi_main = _is_main_doi(entry.get("doi")) if not entry.get("is_supplement") else ""
+    new_doi_main = _is_main_doi(meta.get("doi")) if not meta.get("is_supplement") else ""
+    if not entry.get("doi") and new_doi_main and cur_doi_main == "":
+        entry["doi"] = new_doi_main
+        if not entry.get("url"):
+            entry["url"] = f"https://doi.org/{new_doi_main}"
+        changed = True
+    if entry.get("journal") and entry.get("journal") != "待定" and meta.get("journal_verified"):
+        if not entry.get("journal_verified"):
+            entry["journal_verified"] = True
+            entry["journal_source"] = meta.get("journal_source") or "crossref"
+            changed = True
+    if not entry.get("entry_type") and meta.get("entry_type"):
+        entry["entry_type"] = meta["entry_type"]
+        entry["is_supplement"] = bool(meta.get("is_supplement"))
+        changed = True
+    if extra_source:
+        lst = entry.setdefault("also_imported_from", [])
+        if isinstance(lst, list) and extra_source not in lst and len(lst) < 20:
+            lst.append(extra_source)
+            changed = True
+    return changed
+
+
+def _register_global_reference(entry: dict) -> None:
+    try:
+        from memomics.bio_tools.reference_library import save_reference
+        authors = entry.get("authors") or []
+        if isinstance(authors, list):
+            authors = ";".join(str(a) for a in authors)
+        save_reference("add", {
+            "title": entry.get("title") or os.path.splitext(entry.get("file") or "")[0],
+            "authors": authors,
+            "year": entry.get("year") or "", "doi": entry.get("doi") or "",
+            "journal": entry.get("journal") or "", "url": entry.get("url") or "",
+            "entry_type": entry.get("entry_type") or "article",
+            "volume": entry.get("volume") or "", "issue": entry.get("issue") or "",
+            "pages": entry.get("pages") or "", "pmid": entry.get("pmid") or "",
+            "note": f"local_pdf: {entry.get('path') or ''}",
+        }, global_lib=True)
+    except Exception as e:
+        logger.warning(f"reference library register failed: {e}")
+
+
+def _copy_exclusive(src: str, lib_dir: str, base_name: str, reserved_names: set) -> tuple:
+    """以排他创建（'xb'）方式复制文件进 lib_dir，永不覆盖磁盘上已存在的同名文件。
+
+    返回 (dest_path, dest_name)。抛异常前清理已部分写入的新文件。
+    """
+    stem, ext = os.path.splitext(base_name)
+    n = 0
+    while True:
+        dest_name = base_name if n == 0 else f"{stem}_{n}{ext}"
+        n += 1
+        if dest_name in reserved_names:
+            continue
+        dest = os.path.join(lib_dir, dest_name)
+        if os.path.exists(dest):
+            continue
+        try:
+            with open(src, "rb") as fi, open(dest, "xb") as fo:
+                shutil.copyfileobj(fi, fo, length=1024 * 256)
+                fo.flush()
+                os.fsync(fo.fileno())
+            reserved_names.add(dest_name)
+            return dest, dest_name
+        except FileExistsError:
+            continue
+        except Exception:
+            try:
+                if os.path.isfile(dest):
+                    os.remove(dest)
+            except OSError:
+                pass
+            raise
+
+
+def _sanitize_filename(name: str) -> str:
+    cleaned = "".join(c if (c.isalnum() or c in "._-") else "_" for c in str(name or ""))
+    return cleaned.strip(".") or "paper.pdf"
+
+
+def _build_entry_from_meta(dest: str, sha: str, size: int, src: str, meta: dict, imported_by: str) -> dict:
+    title = meta.get("title") or ""
+    doi = _clean_doi(meta.get("doi") or "")
+    is_supp = bool(meta.get("is_supplement")) or is_supplement_doi(doi)
+    entry = {
+        "file": os.path.basename(dest),
+        "path": dest.replace("\\", "/"),
+        "sha256": sha,
+        "size": size,
+        "title": title,
+        "journal": meta.get("journal") or "待定",
+        "journal_verified": bool(meta.get("journal_verified")),
+        "journal_source": meta.get("journal_source") or "unverified",
+        "authors": meta.get("authors") or [],
+        "year": meta.get("year") or "",
+        "doi": doi,
+        "url": meta.get("url") or (f"https://doi.org/{doi}" if doi and not is_supp else ""),
+        "volume": meta.get("volume") or "",
+        "issue": meta.get("issue") or "",
+        "pages": meta.get("pages") or "",
+        "pmid": meta.get("pmid") or "",
+        "downloaded_at": datetime.fromtimestamp(os.path.getmtime(src)).strftime("%Y-%m-%d %H:%M:%S"),
+        "imported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+        "imported_by": (imported_by or "").strip()[:64],
+        "source": "user_import",
+        "imported_from": src.replace("\\", "/"),
+        "entry_type": meta.get("entry_type") or ("supplement" if is_supp else "article"),
+        "is_supplement": is_supp,
+        "tags": _rule_classify(title),
+    }
+    if is_supp:
+        entry["entry_type"] = "supplement"
+        # 补充材料的 DOI 若是 /supp 后缀或已明确是补充件，不当作主文 DOI 参与合并
+    return entry
 
 
 def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
@@ -764,33 +1258,90 @@ def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
     phase ∈ collect/file/classify/done；detail=当前文件名或说明。
     imported_by: 导入人标识（多用户场景记录在条目上）。
 
-    2026-08-25 断点续传语义：已导入的 PDF 按 sha256（或同名同大小）跳过——
-    大批量导入中断后直接重跑同一批路径，已完成的不重复处理；返回的 skipped
-    列表即"本次跳过（此前已导入）"清单。注意 knowledge 卡片/摘要不在本函数
-    生成（走 summarize_paper / kb_extract_from_paper），续传后对缺卡片的文献
-    单独补提炼即可。
+    查重与一致性保证（2026-12-25 治理升级）：
+    - 预筛：真实路径去重 → 同名同大小短路（不算 sha）→ sha256（索引 + 本批内实时集合）
+      → 磁盘未入索引孤儿收养（同 sha 直接登记已有孤儿文件，不再复制出 _1 副本）；
+    - 元数据预取后二次查重：非补充材料 DOI 命中已有/本批已入库条目 → 不复制 PDF，
+      只补缺字段到已有条目并记 skipped（防同 DOI 不同文件名重复入库）；
+    - 标题相同但 DOI 不同（可能预印本/正式版）不强行丢弃：正常入库并标 possible_duplicate_of；
+    - 逐篇原子提交索引（线程锁 + 跨进程文件锁内重读双检），索引落盘失败自动清理本次复制的新文件，
+      不产生「磁盘有 PDF 但索引无记录」的新孤儿。
     """
-    files = _collect_pdfs(paths)
-    if not files:
+    all_files = _collect_pdfs(paths)
+    if not all_files:
         return json.dumps({"ok": False, "error": "未找到 PDF 文件（支持 .pdf 文件或目录路径）"},
                           ensure_ascii=False)
+    truncated = max(0, len(all_files) - 200)
+    files = all_files[:200]
     _t0 = time.time()
     _cb = progress_cb or (lambda *a, **k: None)
     _cb("collect", 0, len(files), f"共发现 {len(files)} 个 PDF")
     lib_dir = _library_dir()
     os.makedirs(lib_dir, exist_ok=True)
     index_file = os.path.join(lib_dir, ".pdf_index.json")
-    index = _load_index(index_file)
-    by_sha = {e.get("sha256") for e in index if e.get("sha256")}
-    by_name = {(e.get("file"), e.get("size")) for e in index}
+    try:
+        index = _load_index(index_file) if os.path.isfile(index_file) else []
+        if not isinstance(index, list):
+            raise RuntimeError("索引根节点不是数组")
+    except Exception as e:
+        return json.dumps({"ok": False, "error": str(e)}, ensure_ascii=False)
+
+    def _main_doi_of_entry(e):
+        if not isinstance(e, dict) or e.get("is_supplement"):
+            return ""
+        return _is_main_doi(e.get("doi"))
+
+    by_sha = {e.get("sha256") for e in index if isinstance(e, dict) and e.get("sha256")}
+    sha_to_file = {e.get("sha256"): e.get("file") for e in index
+                   if isinstance(e, dict) and e.get("sha256")}
+    by_doi = {_main_doi_of_entry(e): e for e in index if _main_doi_of_entry(e)}
+    by_title = {}
+    for e in index:
+        if not isinstance(e, dict) or e.get("is_supplement"):
+            continue
+        tk = _norm_title_key(e.get("title"))
+        if len(tk) >= 20 and not _is_generic_title(e.get("title")):
+            by_title.setdefault(tk, e.get("file"))
+    by_name_size = set()
+    indexed_names = set()
+    for e in index:
+        if not isinstance(e, dict):
+            continue
+        fn = e.get("file") or ""
+        if fn:
+            indexed_names.add(fn)
+            sz = _size_int(e.get("size"))
+            by_name_size.add((fn, sz))
+            for alt in (os.path.basename(str(e.get("imported_from") or "")), fn):
+                if alt:
+                    by_name_size.add((alt, sz))
+
+    # 磁盘顶层未入索引的孤儿 PDF 映射（只对这些少量孤儿算 sha，不碰已索引文件）
+    orphan_by_sha, orphan_real = {}, {}
+    try:
+        for name in sorted(os.listdir(lib_dir)):
+            if name.startswith(".") or not name.lower().endswith(".pdf") or name in indexed_names:
+                continue
+            full = os.path.join(lib_dir, name)
+            if not os.path.isfile(full):
+                continue
+            _sz = os.path.getsize(full)
+            _sh = _sha256_of(full) if _sz > 0 else ""
+            if _sh:
+                orphan_by_sha.setdefault(_sh, full)
+            orphan_real[os.path.normcase(os.path.realpath(full))] = full
+    except Exception as e:
+        logger.debug(f"orphan pre-scan failed: {e}")
 
     imported, skipped, errors = [], [], []
+    adopted_files = []
     _n_done = 0
+    reserved_names = set(indexed_names)
 
-    # ---- ① 本地预筛（快）：空文件 / 非 PDF / 重复 ----
-    # 2026-09-17 提速：便宜判断在前 —— 原实现先无条件算 sha256（整文件读一遍）再判同名，
-    # 重复导入时白读全文；现在同名同大小直接跳过，重复文件零读取。
+    # ---- ① 本地预筛（快）：空文件 / 非 PDF / 索引同名同大小 / 本批实时 sha 去重 ----
     _cands = []
+    batch_sha = set()
+    batch_name_size = set()
     for src in files:
         try:
             _sz = os.path.getsize(src)
@@ -806,9 +1357,14 @@ def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
                                "error": "不是有效的 PDF 文件（文件头非 %PDF-）"})
                 _n_done += 1
                 continue
-            if (os.path.basename(src), _sz) in by_name:
-                skipped.append({"file": os.path.basename(src), "reason": "重复(同名同大小)"})
-                _n_done += 1  # 2026-08-25: 续传跳过也算进度（原实现卡住计数）
+            _bn = os.path.basename(src)
+            if (_bn, _sz) in by_name_size:
+                skipped.append({"file": _bn, "reason": "重复(同名同大小)"})
+                _n_done += 1
+                continue
+            if (_bn, _sz) in batch_name_size:
+                skipped.append({"file": _bn, "reason": "同批次重复(同名同大小)"})
+                _n_done += 1
                 continue
         except Exception as e:
             errors.append({"file": os.path.basename(src), "error": str(e)[:200]})
@@ -816,16 +1372,34 @@ def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
             continue
         sha = _sha256_of(src)
         if sha and sha in by_sha:
-            skipped.append({"file": os.path.basename(src), "reason": "重复(sha256)"})
+            skipped.append({"file": os.path.basename(src), "reason": "重复(sha256)",
+                            "matched_file": sha_to_file.get(sha, "")})
             _n_done += 1
             continue
-        _cands.append((src, sha, _sz))
+        if sha and sha in batch_sha:
+            skipped.append({"file": os.path.basename(src), "reason": "同批次重复(sha256)"})
+            _n_done += 1
+            continue
+        if sha:
+            batch_sha.add(sha)  # 预筛阶段立即登记，防止同批重叠目录/改名副本全部漏过
+        batch_name_size.add((_bn, _sz))
+        src_real = os.path.normcase(os.path.realpath(src))
+        adopt_path = ""
+        if src_real in orphan_real:
+            adopt_path = orphan_real[src_real]
+        elif sha and sha in orphan_by_sha:
+            _op = orphan_by_sha[sha]
+            if os.path.normcase(os.path.realpath(_op)) != src_real:
+                adopt_path = _op
+        _cands.append({"src": src, "sha": sha, "size": _sz, "adopt_path": adopt_path,
+                       "idx": len(_cands)})
 
     # ---- ②③ 元数据预取：本地解析首页文本（快）→ 并发 Crossref 反查（网络是瓶颈）----
     _metas, _texts = {}, {}
     if _cands:
         _cb("meta", 0, len(_cands), f"解析首页文本（{len(_cands)} 篇）…")
-        for _src, _sha, _sz in _cands:
+        for _c in _cands:
+            _src = _c["src"]
             try:
                 _texts[_src] = _pdf_text(_src, pages=2)
             except Exception:
@@ -833,12 +1407,13 @@ def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
         _workers = min(8, max(1, len(_cands)))
         _n_meta = 0
         with ThreadPoolExecutor(max_workers=_workers) as _ex:
-            _futs = {_ex.submit(_crossref_meta_cached, _src, _texts.get(_src, ""), _src): _src
-                     for _src, _sha, _sz in _cands}
-            for _fu in as_completed(_futs):
-                _src = _futs[_fu]
+            _futs = {_ex.submit(_crossref_meta_cached, _c["src"], _texts.get(_c["src"], ""),
+                                _c["src"], _c["sha"]): _c for _c in _cands}
+            for _f in as_completed(_futs):
+                _c = _futs[_f]
+                _src = _c["src"]
                 try:
-                    _metas[_src] = _fu.result() or {}
+                    _metas[_src] = _f.result() or {}
                 except Exception as e:
                     logger.debug(f"metadata prefetch failed for {_src}: {e}")
                     _metas[_src] = {}
@@ -849,7 +1424,7 @@ def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
     _cls_pool, _cls_fut, _cls_order = None, None, []
     if _cands:
         try:
-            _cls_order = [s for s, _h, _z in _cands]
+            _cls_order = [_c["src"] for _c in _cands]
             _cls_items = []
             for _i, _src in enumerate(_cls_order):
                 _m = _metas.get(_src) or {}
@@ -861,104 +1436,146 @@ def import_pdfs(paths, progress_cb=None, imported_by: str = "") -> str:
         except Exception as e:
             logger.debug(f"classify prefetch failed: {e}")
 
-    _entry_for = {}
-    for src, sha, size in _cands:
+    _keymap = {}
+    _ref_sync_items = []
+    for _c in _cands:
+        src, sha, size = _c["src"], _c["sha"], _c["size"]
         _cb("file", _n_done, len(files), os.path.basename(src))
+        dest, copied_new, adopt_path = "", False, _c.get("adopt_path") or ""
         try:
-            # 复制进库（2026-09-17: 改用 shutil.copyfile —— 原实现 fin.read() 把整个 PDF 读进内存）
-            dest_name = "".join(c if (c.isalnum() or c in "._-") else "_" for c in os.path.basename(src))
-            dest = os.path.join(lib_dir, dest_name)
-            n = 1
-            while os.path.exists(dest):
-                stem, ext = os.path.splitext(dest_name)
-                dest = os.path.join(lib_dir, f"{stem}_{n}{ext}")
-                n += 1
-            shutil.copyfile(src, dest)
             # 元数据：直接用预取结果（源文件已解析 + 已并发 Crossref），命中缓存时零网络
-            meta = _metas.get(src) or _extract_metadata(dest, _pdf_text(dest, pages=2), src)
-            entry = {
-                "file": os.path.basename(dest),
-                "path": dest.replace("\\", "/"),
-                "sha256": sha,
-                "size": size,
-                "title": meta.get("title") or "",
-                "journal": meta.get("journal") or "待定",
-                "journal_verified": bool(meta.get("journal_verified")),
-                "journal_source": meta.get("journal_source") or "unverified",
-                "authors": meta.get("authors") or [],
-                "year": meta.get("year") or "",
-                "doi": meta.get("doi") or "",
-                "url": meta.get("url") or "",
-                "volume": meta.get("volume") or "",
-                "issue": meta.get("issue") or "",
-                "pages": meta.get("pages") or "",
-                "pmid": meta.get("pmid") or "",
-                "downloaded_at": datetime.fromtimestamp(os.path.getmtime(src)).strftime("%Y-%m-%d %H:%M:%S"),
-                "imported_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
-                "imported_by": (imported_by or "").strip()[:64],
-                "source": "user_import",
-                "imported_from": src.replace("\\", "/"),
-            }
-            index.append(entry)
-            by_sha.add(sha)
-            by_name.add((entry["file"], size))
-            imported.append({k: entry[k] for k in ("file", "title", "journal", "year", "doi", "downloaded_at")})
-            _entry_for[src] = entry
-            # 注册进全局引用库（BibTeX/RIS）
-            try:
-                from memomics.bio_tools.reference_library import save_reference
-                save_reference("add", {
-                    "title": entry["title"] or os.path.splitext(entry["file"])[0],
-                    "authors": ";".join(entry["authors"]),
-                    "year": entry["year"], "doi": entry["doi"], "journal": entry["journal"],
-                    "url": entry["url"], "entry_type": "article",
-                    "volume": entry["volume"], "issue": entry["issue"], "pages": entry["pages"],
-                    "pmid": entry["pmid"],
-                    "note": f"local_pdf: {entry['path']}",
-                }, global_lib=True)
-            except Exception as e:
-                logger.warning(f"reference library register failed: {e}")
+            meta = _metas.get(src) or _extract_metadata(_c.get("adopt_path") or src, _texts.get(src, ""), src)
+            # ---- 元数据二次查重（只针对主文 DOI；补充材料靠 sha 判重）----
+            main_doi = "" if meta.get("is_supplement") else _is_main_doi(meta.get("doi"))
+            if main_doi and main_doi in by_doi:
+                ex_file = by_doi[main_doi].get("file")
+
+                def _merge_meta_mut(cur, ef=ex_file, m=meta, s=src.replace("\\", "/")):
+                    for e in cur if isinstance(cur, list) else []:
+                        if isinstance(e, dict) and e.get("file") == ef:
+                            return _fill_entry_missing_from_meta(e, m, s)
+                    return False
+
+                _cur_after, _ = update_index(_merge_meta_mut, path=index_file, default=[])
+                _ex_now = next((e for e in (_cur_after or []) if isinstance(e, dict) and e.get("file") == ex_file),
+                               by_doi[main_doi])
+                if isinstance(_ex_now, dict) and _ex_now.get("title"):
+                    _ref_sync_items.append(dict(_ex_now))
+                skipped.append({"file": os.path.basename(src), "reason": f"重复(DOI 已入库: {main_doi})",
+                                "matched_file": ex_file})
+                _n_done += 1
+                continue
+
+            tk = _norm_title_key(meta.get("title"))
+            possible_dup = ""
+            if tk and len(tk) >= 20 and not meta.get("is_supplement") and not _is_generic_title(meta.get("title")):
+                _mt = by_title.get(tk)
+                if _mt:
+                    possible_dup = _mt
+
+            if adopt_path and os.path.isfile(adopt_path):
+                # 孤儿收养：磁盘文件已在 papers/ 顶层，直接登记它，不复制 _1 副本
+                dest = adopt_path
+                if os.path.basename(dest) in reserved_names:
+                    dest, _dn = _copy_exclusive(src, lib_dir, _sanitize_filename(os.path.basename(src)),
+                                                reserved_names)
+                    adopt_path = ""
+                    copied_new = True
+                else:
+                    reserved_names.add(os.path.basename(dest))
+            else:
+                base_name = _sanitize_filename(os.path.basename(src))
+                dest, _dn = _copy_exclusive(src, lib_dir, base_name, reserved_names)
+                copied_new = True
+
+            entry = _build_entry_from_meta(dest, sha, size, src, meta, imported_by)
+            if possible_dup:
+                entry["possible_duplicate_of"] = possible_dup
+            if not copied_new:
+                entry["adopted_orphan"] = True
+
+            _cinfo = {"status": "appended", "matched_file": ""}
+
+            def _append_mut(cur, ent=entry, _sha=sha, _mdoi=main_doi, _m=meta, _s=src.replace("\\", "/"), _ci=_cinfo):
+                if not isinstance(cur, list):
+                    return False
+                for e in cur:
+                    if not isinstance(e, dict):
+                        continue
+                    _esha = e.get("sha256")
+                    _emdoi = "" if e.get("is_supplement") else _is_main_doi(e.get("doi"))
+                    if (_sha and _esha == _sha) or (_mdoi and _emdoi == _mdoi):
+                        # 锁内双检发现其他并发任务已入库：只补缺字段，不再新增条目
+                        _fill_entry_missing_from_meta(e, _m, _s)
+                        _ci.update(status="duplicate", matched_file=e.get("file") or "")
+                        return True
+                cur.append(ent)
+                return True
+
+            update_index(_append_mut, path=index_file, default=[])
+            if _cinfo["status"] == "duplicate":
+                if copied_new and dest and os.path.isfile(dest):
+                    try:
+                        os.remove(dest)  # 只删本次刚排他创建的副本，绝不动源文件/已登记文件
+                    except OSError:
+                        pass
+                    reserved_names.discard(os.path.basename(dest))
+                skipped.append({"file": os.path.basename(src),
+                                "reason": "重复(并发任务已入库)",
+                                "matched_file": _cinfo.get("matched_file", "")})
+                _n_done += 1
+                continue
+
+            imported.append({k: entry[k] for k in
+                             ("file", "title", "journal", "year", "doi", "downloaded_at")})
+            if sha:
+                by_sha.add(sha)
+                sha_to_file[sha] = entry["file"]
+            if main_doi:
+                by_doi[main_doi] = entry
+            if tk and not possible_dup and len(tk) >= 20 and not meta.get("is_supplement"):
+                by_title.setdefault(tk, entry["file"])
+            if not copied_new:
+                adopted_files.append(entry["file"])
+            _keymap[entry["file"]] = f"__{_c['idx']}"
+            _ref_sync_items.append(entry)
         except Exception as e:
+            # 索引落盘失败时回收本次新复制的文件，保证磁盘与索引一致（不新增孤儿）
+            if copied_new and dest and os.path.isfile(dest):
+                try:
+                    os.remove(dest)
+                except OSError:
+                    pass
             errors.append({"file": os.path.basename(src), "error": str(e)[:200]})
         _n_done += 1
         _cb("file", _n_done, len(files), f"已处理 {_n_done}/{len(files)}")
-    # 自动分类打标（物种/组织/方向/assay/kb_category）——仅对新导入的
-    # 2026-09-17 提速：分类的 LLM 调用在复制入库之前就已并发发出（见 ④），
-    # 这里只取回结果 —— 实测该调用固定 15–20s，现在与复制/解析并行，不再叠加等待。
-    if index and any(not e.get("tags") for e in index):
-        _new = [e for e in index if not e.get("tags")]
-        # 2026-09-17：先落规则标签（零成本、立即可用），再让 LLM 精细分类在后台改写——
-        # 实测单次 LLM 分类固定 15–20s（一篇和十八篇一样），不该让用户等它。
-        for e in _new:
-            e["tags"] = _rule_classify(e.get("title") or "")
-        _save_index(index_file, index)
-        _keymap = {}
-        for _i, _src in enumerate(_cls_order):
-            _e = _entry_for.get(_src)
-            if _e is not None:
-                _keymap[_e.get("file")] = f"__{_i}"
-        if _cls_fut is not None and _keymap:
-            _cb("classify", _n_done, len(files),
-                f"已按规则打标 {len(_new)} 篇；LLM 精细分类 {len(_keymap)} 篇后台进行（不阻塞导入）")
-            threading.Thread(target=_apply_classification_bg,
-                             args=(index_file, _keymap, _cls_fut), daemon=True).start()
-        else:
-            _cb("classify", _n_done, len(files), f"分类打标 {len(_new)} 篇（规则）")
+
+    # 规则标签已在建条目时写入；后台 LLM 精细分类只改写本次新入库条目的 tags。
+    if _keymap and _cls_fut is not None:
+        _cb("classify", _n_done, len(files),
+            f"已按规则打标 {len(_keymap)} 篇；LLM 精细分类后台进行（不阻塞导入）")
+        threading.Thread(target=_apply_classification_bg,
+                         args=(index_file, _keymap, _cls_fut), daemon=True).start()
     if _cls_pool is not None:
         try:
             _cls_pool.shutdown(wait=False)
         except Exception:
             pass
-    for it in imported:
-        for e in index:
-            if e.get("file") == it.get("file") and e.get("tags"):
-                it["tags"] = e["tags"]
+    if _ref_sync_items:
+        try:
+            from memomics.bio_tools.reference_library import upsert_references_batch
+            upsert_references_batch(_ref_sync_items, global_lib=True)
+        except Exception as e:
+            logger.warning(f"reference batch register failed: {e}")
     _cr_cache_flush()
     _elapsed = time.time() - _t0
     _cb("done", _n_done, len(files), f"完成：导入 {len(imported)} 篇（{_elapsed:.1f}s）")
     return json.dumps({
         "ok": True, "imported": len(imported), "skipped": len(skipped), "errors": errors,
         "entries": imported, "library_dir": lib_dir.replace("\\", "/"),
+        "skipped_details": skipped[:200],
+        "adopted_orphans": adopted_files,
+        "truncated": truncated,
         "bibtex_file": os.path.join(os.path.dirname(_library_dir()) or "", "references.bib").replace("\\", "/"),
         "ris_file": os.path.join(os.path.dirname(_library_dir()) or "", "references.ris").replace("\\", "/"),
         "elapsed_s": round(_elapsed, 2),
@@ -978,7 +1595,12 @@ def list_library() -> str:
                             ("agent_download", _agent_papers_index())):
         if not idx_path or not os.path.isfile(idx_path):
             continue
-        for e in _load_index(idx_path):
+        try:
+            entries = _load_index(idx_path)
+        except Exception as ex:
+            logger.warning(f"list_library skip unreadable index {idx_path}: {ex}")
+            continue
+        for e in entries if isinstance(entries, list) else []:
             _sha = (e.get("sha256") or "").strip()
             _fname = (e.get("file") or "").strip().lower()
             if label == "agent_download" and ((_sha and _sha in seen_sha)
@@ -993,6 +1615,11 @@ def list_library() -> str:
                 "authors": e.get("authors") or [],
                 "volume": e.get("volume") or "", "issue": e.get("issue") or "",
                 "pages": e.get("pages") or "", "pmid": e.get("pmid") or "",
+                "journal_verified": bool(e.get("journal_verified")),
+                "journal_source": e.get("journal_source") or "",
+                "entry_type": e.get("entry_type") or "",
+                "is_supplement": bool(e.get("is_supplement")),
+                "possible_duplicate_of": e.get("possible_duplicate_of") or "",
                 "downloaded_at": e.get("downloaded_at") or e.get("imported_at") or "",
                 "imported_by": e.get("imported_by") or "",
                 "path": e.get("path") or "",
@@ -1161,22 +1788,28 @@ def _classify_single(title: str) -> dict:
 def backfill_ai_tags() -> str:
     """Backfill domain/ai_subcategory for existing library entries (no PDF re-extraction)."""
     idx_file = os.path.join(_library_dir(), ".pdf_index.json")
-    idx = _load_index(idx_file)
     changed = []
-    for e in idx:
-        auto = _rule_classify(e.get("title") or "")
-        if auto.get("domain") != "ai":
-            continue
-        tags = dict(e.get("tags") or {})
-        if tags.get("domain") == "ai" and tags.get("ai_subcategory") == auto.get("ai_subcategory"):
-            continue
-        tags["domain"] = "ai"
-        tags["ai_subcategory"] = auto.get("ai_subcategory") or "general"
-        e["tags"] = tags
-        changed.append({"file": e.get("file"), "title": e.get("title"),
-                        "ai_subcategory": tags["ai_subcategory"]})
-    if changed:
-        _save_index(idx_file, idx)
+
+    def _mut(idx):
+        if not isinstance(idx, list):
+            return False
+        for e in idx:
+            if not isinstance(e, dict):
+                continue
+            auto = _rule_classify(e.get("title") or "")
+            if auto.get("domain") != "ai":
+                continue
+            tags = dict(e.get("tags") or {})
+            if tags.get("domain") == "ai" and tags.get("ai_subcategory") == auto.get("ai_subcategory"):
+                continue
+            tags["domain"] = "ai"
+            tags["ai_subcategory"] = auto.get("ai_subcategory") or "general"
+            e["tags"] = tags
+            changed.append({"file": e.get("file"), "title": e.get("title"),
+                            "ai_subcategory": tags["ai_subcategory"]})
+        return bool(changed)
+
+    update_index(_mut, path=idx_file, default=[])
     return json.dumps({"ok": True, "changed": len(changed), "papers": changed},
                       ensure_ascii=False, indent=2)
 
@@ -1548,12 +2181,17 @@ def translate_paper(file_or_title: str, progress_cb=None, force: bool = False) -
     # 索引标记 translated + 段落数（对照对齐依据）
     try:
         _idx_file = os.path.join(_library_dir(), ".pdf_index.json")
-        _idx = _load_index(_idx_file)
-        for _e in _idx:
-            if _e.get("file") == hit.get("file"):
-                _e["translated"] = True
-                _e["translation_blocks"] = len(blocks)
-        _save_index(_idx_file, _idx)
+
+        def _mut(idx):
+            hit_found = False
+            for _e in idx if isinstance(idx, list) else []:
+                if isinstance(_e, dict) and _e.get("file") == hit.get("file"):
+                    _e["translated"] = True
+                    _e["translation_blocks"] = len(blocks)
+                    hit_found = True
+            return hit_found
+
+        update_index(_mut, path=_idx_file, default=[])
     except Exception as e:
         logger.warning(f"translated mark failed: {e}")
     _cb("done", len(blocks), len(blocks), "翻译完成")
@@ -1617,6 +2255,7 @@ def _resolve_paper_path(entry: dict) -> str:
         # 宽松兜底：库内递归找同名文件（防历史条目放在子目录）
         try:
             for root, _dirs, fs in os.walk(_library_dir()):
+                _dirs[:] = [d for d in _dirs if not d.startswith(".")]
                 if f in fs:
                     return os.path.join(root, f)
         except Exception:
@@ -1625,16 +2264,43 @@ def _resolve_paper_path(entry: dict) -> str:
 
 
 def _find_raw_entry(file_or_title: str) -> dict:
-    """在两份索引（用户导入 + agent 下载）里按文件名/标题子串找原始条目。"""
-    needle = (file_or_title or "").strip().lower()
+    """在两份索引里找原始条目：精确 file > 精确 DOI > 精确 title > 唯一/前缀子串。
+
+    旧实现纯子串取第一个命中，短关键词（如 "cell"）或相似文件名容易串文献。
+    """
+    raw = (file_or_title or "").strip()
+    needle = raw.lower()
+    if not needle:
+        return {}
+    nd = canon_doi(raw)
+    all_entries = []
     for idx_path in (os.path.join(_library_dir(), ".pdf_index.json"),
                      _agent_papers_index()):
         if not idx_path or not os.path.isfile(idx_path):
             continue
-        for e in _load_index(idx_path):
-            if needle and (needle in (e.get("file") or "").lower()
-                           or needle in (e.get("title") or "").lower()):
+        try:
+            for e in _load_index(idx_path):
+                if isinstance(e, dict):
+                    all_entries.append(e)
+        except Exception as ex:
+            logger.warning(f"_find_raw_entry skip unreadable index: {ex}")
+    for e in all_entries:
+        if (e.get("file") or "").strip().lower() == needle:
+            return e
+    if nd:
+        for e in all_entries:
+            if canon_doi(e.get("doi")) == nd:
                 return e
+    for e in all_entries:
+        if (e.get("title") or "").strip().lower() == needle:
+            return e
+    cands = [e for e in all_entries
+             if needle in (e.get("file") or "").lower()
+             or needle in (e.get("title") or "").lower()]
+    if cands:
+        cands.sort(key=lambda e: (0 if (e.get("file") or "").lower().startswith(needle) else 1,
+                                  len(e.get("title") or e.get("file") or "")))
+        return cands[0]
     return {}
 
 
@@ -1843,14 +2509,19 @@ def summarize_paper(file_or_title: str, progress_cb=None, force: bool = False) -
         f.write(md)
     try:
         _idx_file = os.path.join(_library_dir(), ".pdf_index.json")
-        _idx = _load_index(_idx_file)
-        for _e in _idx:
-            if _e.get("file") == hit.get("file"):
-                _e["summary"] = dict(summary)
-                _e["summary"].update({"markdown_file": f"papers/summaries/{stem}.md",
-                                      "extracted_at": now})
-                _e["summary_done"] = True
-        _save_index(_idx_file, _idx)
+
+        def _mut(idx):
+            found = False
+            for _e in idx if isinstance(idx, list) else []:
+                if isinstance(_e, dict) and _e.get("file") == hit.get("file"):
+                    _e["summary"] = dict(summary)
+                    _e["summary"].update({"markdown_file": f"papers/summaries/{stem}.md",
+                                          "extracted_at": now})
+                    _e["summary_done"] = True
+                    found = True
+            return found
+
+        update_index(_mut, path=_idx_file, default=[])
     except Exception as e:
         logger.warning(f"summary mark failed: {e}")
     _cb("done", 1, 1, "全文提炼完成")
@@ -2786,21 +3457,26 @@ def extract_paper_knowledge(file_or_title: str, progress_cb=None, force: bool = 
     written, rejected = _write_knowledge_entries(hit, knowledge, tags, evidence)
     try:
         _idx_file = os.path.join(_library_dir(), ".pdf_index.json")
-        _idx = _load_index(_idx_file)
-        for _e in _idx:
-            if _e.get("file") == hit.get("file"):
-                _e["tags"] = tags
-                _e["knowledge"] = knowledge
-                _e["knowledge_extracted_at"] = now
-                if written:
-                    _e["knowledge_done"] = True
-                    _e["kb_done"] = True
-                    _e["kb_written_count"] = len(written)
-                else:
-                    # 全部拒绝/0 条写入不能标成功，否则下次会被幂等跳过、永远补不回来。
-                    _e["knowledge_done"] = False
-                    _e["knowledge_rejected_count"] = len(rejected)
-        _save_index(_idx_file, _idx)
+
+        def _mut(idx):
+            found = False
+            for _e in idx if isinstance(idx, list) else []:
+                if isinstance(_e, dict) and _e.get("file") == hit.get("file"):
+                    _e["tags"] = tags
+                    _e["knowledge"] = knowledge
+                    _e["knowledge_extracted_at"] = now
+                    if written:
+                        _e["knowledge_done"] = True
+                        _e["kb_done"] = True
+                        _e["kb_written_count"] = len(written)
+                    else:
+                        # 全部拒绝/0 条写入不能标成功，否则下次会被幂等跳过、永远补不回来。
+                        _e["knowledge_done"] = False
+                        _e["knowledge_rejected_count"] = len(rejected)
+                    found = True
+            return found
+
+        update_index(_mut, path=_idx_file, default=[])
     except Exception as e:
         logger.warning(f"knowledge mark failed: {e}")
     _claims_written = sum(1 for c in ((knowledge.get("biology") or {}).get("conclusions") or [])
@@ -3011,8 +3687,29 @@ def _meta_suspect(e: dict) -> str:
     return ""
 
 
+def _crossref_by_doi_cached(doi: str) -> dict:
+    """带磁盘缓存的 Crossref DOI 反查（enrich 与导入共用缓存，不再绕开缓存直打网络）。"""
+    nd = canon_doi(doi) or _clean_doi(doi)
+    if not nd:
+        return {}
+    key = "cr_doi:" + nd.lower()
+    hit = _cr_cache_get(key)
+    if hit is not None:
+        _cr_stats["hit"] += 1
+        return dict(hit)
+    _cr_stats["miss"] += 1
+    cr = _crossref_by_doi(nd)
+    _cr_cache_put(key, cr, _CROSSREF_CACHE_TTL if cr.get("journal") else _CROSSREF_MISS_TTL)
+    _cr_stats["write"] += 1
+    return cr
+
+
 def enrich_paper_metadata(file_or_title: str, progress_cb=None) -> str:
-    """Crossref 补全/修正单篇元数据（卷/期/页码/PMID/作者乱码/错误 DOI/标题）。"""
+    """Crossref 补全/修正单篇元数据（卷/期/页码/PMID/作者乱码/错误 DOI/标题）。
+
+    治理增强：使用 DOI 磁盘缓存；过滤 /supp 与 Crossref supplement 候选；补全回填
+    journal_verified/journal_source；新 DOI 若与库内另一篇主文撞车则拒绝制造重复并提示先合并。
+    """
     _cb = progress_cb or (lambda *a, **k: None)
     hit = _find_raw_entry(file_or_title)
     if not hit:
@@ -3023,98 +3720,112 @@ def enrich_paper_metadata(file_or_title: str, progress_cb=None) -> str:
         return json.dumps({"ok": False, "error": f"PDF 文件不存在: {pdf_path}"}, ensure_ascii=False)
     _cb("read", 0, 1, f"重新提取 DOI: {hit.get('file')}")
     text = _pdf_text(pdf_path, pages=2)
-    doi = ""
-    m = DOI_RE.search(text or "")
-    if m:
-        doi = _clean_doi(m.group(0))
-    # 1) 优先用 PDF 里新抓到的 DOI（可能修正了旧的水印脏 DOI）
+    hit_doi = canon_doi(hit.get("doi"))
+    cands = _candidate_dois(text)
+    try_dois = []
+    for _cd, _nd, is_sfx in cands:
+        if not is_sfx and _nd not in try_dois:
+            try_dois.append(_nd)
+    # 与现条目不同的文本 DOI 优先（用于纠正旧脏 DOI），现 DOI 排在其后
+    try_dois = [d for d in try_dois if d != hit_doi] + ([hit_doi] if hit_doi in try_dois else [])
+    if hit_doi and not is_supplement_doi(hit_doi) and hit_doi not in try_dois:
+        try_dois.append(hit_doi)
+
     _updated = {}
-    if doi and doi != hit.get("doi"):
+    for _d in try_dois[:3]:
         try:
-            cr = _crossref_by_doi(doi)
-            _updated.update(cr)
-            _cb("fetch", 0, 1, f"Crossref 命中新 DOI: {doi}")
+            cr = _crossref_by_doi_cached(_d)
         except Exception as e:
-            logger.debug(f"crossref {doi} failed: {e}")
-    # 2) 否则用旧 DOI 补全
-    if not _updated and hit.get("doi"):
-        try:
-            _updated.update(_crossref_by_doi(hit.get("doi")))
-            _cb("fetch", 0, 1, f"Crossref 补全: {hit.get('doi')}")
-        except Exception:
-            _updated = {}
-    # 3) 仍无结果 → 标题书目检索
+            logger.debug(f"crossref {(_d)} failed: {e}")
+            continue
+        if cr.get("is_supplement") or cr.get("entry_type") == "supplement":
+            continue
+        if cr.get("title") or cr.get("journal") or cr.get("authors"):
+            _updated = dict(cr)
+            _updated["doi"] = canon_doi(cr.get("doi")) or _d
+            _updated["journal_verified"] = bool(_updated.get("journal"))
+            _updated["journal_source"] = "crossref" if _updated.get("journal") else "unverified"
+            _cb("fetch", 0, 1, f"Crossref 命中 DOI: {_d}")
+            break
+
     if not _updated:
-        guess = hit.get("title") or _pdf_title_guess(pdf_path) or ""
+        guess = str(hit.get("title") or "").strip()
+        if _is_generic_title(guess) or guess.lower() == Path(hit.get("file") or "").stem.lower():
+            guess = _pdf_title_guess(pdf_path) or guess
+        is_supp_local = bool(hit.get("is_supplement") or _looks_like_supplement_title(guess))
+        if is_supp_local:
+            return json.dumps({
+                "ok": False, "skipped_supplement": True,
+                "error": "该条目为补充材料/图表或标题为通用图号，已跳过书目检索以防错配其他论文 DOI",
+            }, ensure_ascii=False)
         if guess:
             try:
-                import difflib
-                import urllib.parse
-                import urllib.request
-                url = ("https://api.crossref.org/works?query.bibliographic="
-                       + urllib.parse.quote(guess[:200]) + "&rows=3")
-                req = urllib.request.Request(url, headers=_CROSSREF_UA)
-                with urllib.request.urlopen(req, timeout=15) as r:
-                    d = json.loads(r.read().decode("utf-8"))
-                items = (d.get("message") or {}).get("items") or []
-                items = [it for it in items
-                         if not ((it.get("title") or [""])[0] or "").lower().startswith("review for")]
-                if items:
-                    best = max(items, key=lambda it: difflib.SequenceMatcher(
-                        None, guess.lower()[:120], ((it.get("title") or [""])[0] or "").lower()[:120]).ratio())
-                    _ratio = difflib.SequenceMatcher(
-                        None, guess.lower()[:120], ((best.get("title") or [""])[0] or "").lower()[:120]).ratio()
-                    if _ratio >= 0.55:
-                        it = best
-                        _updated = {
-                            "title": (it.get("title") or [""])[0],
-                            "journal": (it.get("container-title") or [""])[0],
-                            "authors": [f"{a.get('given','')} {a.get('family','')}".strip()
-                                        for a in it.get("author", [])][:20],
-                            "year": str((it.get("published", {}).get("date-parts", [[None]])[0] or [None])[0] or ""),
-                            "doi": it.get("DOI") or "", "volume": it.get("volume") or "",
-                            "issue": it.get("issue") or "", "pages": it.get("page") or it.get("article-number") or "",
-                        }
-                        _cb("fetch", 0, 1, f"Crossref 书目检索命中: {_updated['title'][:60]}")
+                _found = _crossref_search_by_title(guess, min_ratio=0.72)
+                if _found:
+                    _updated = _found
+                    _cb("fetch", 0, 1, f"Crossref 书目检索命中: {_updated.get('title', '')[:60]}")
             except Exception as e:
                 logger.debug(f"crossref biblio enrich failed: {e}")
+
     if not _updated:
         return json.dumps({"ok": False, "error": "Crossref 未命中（DOI 无效且标题检索失败），元数据未改动"},
                           ensure_ascii=False)
-    # 更新索引 + 引用库
-    _cb("write", 1, 1, "更新索引与引用库")
+
     idx_file = os.path.join(_library_dir(), ".pdf_index.json")
-    idx = _load_index(idx_file)
-    changed = []
-    for _e in idx:
-        if _e.get("file") == hit.get("file"):
-            for k in ("title", "journal", "authors", "year", "doi", "volume", "issue", "pages", "pmid"):
-                v = str(_updated.get(k) or "").strip()
-                if v and v != str(_e.get(k) or ""):
-                    _e[k] = (_updated.get(k) if isinstance(_updated.get(k), list) else v)
-                    changed.append(k)
-            if _updated.get("doi") and _e.get("doi"):
-                _e["url"] = f"https://doi.org/{_e['doi']}"
-            break
-    _save_index(idx_file, idx)
-    try:
-        from memomics.bio_tools.reference_library import save_reference
+    new_main_doi = "" if _updated.get("is_supplement") else _is_main_doi(_updated.get("doi"))
+    if new_main_doi and new_main_doi != hit_doi:
+        try:
+            for other in _load_index(idx_file):
+                if isinstance(other, dict) and other.get("file") != hit.get("file"):
+                    if not other.get("is_supplement") and _is_main_doi(other.get("doi")) == new_main_doi:
+                        return json.dumps({
+                            "ok": False, "duplicate_doi_conflict": True,
+                            "conflict_file": other.get("file"),
+                            "error": f"补全得到的 DOI 已属于库内另一篇文献 ({other.get('file')})，请先在「体检去重」中合并重复条目",
+                        }, ensure_ascii=False)
+        except Exception as e:
+            return json.dumps({"ok": False, "error": f"读取索引检查重复 DOI 失败: {e}"}, ensure_ascii=False)
+
+    _cb("write", 1, 1, "更新索引与引用库")
+    info = {"changed": [], "entry": {}}
+    target_file = hit.get("file")
+
+    def _mut(idx):
+        if not isinstance(idx, list):
+            return False
         for _e in idx:
-            if _e.get("file") == hit.get("file"):
-                save_reference("add", {
-                    "title": _e.get("title") or "", "authors": ";".join(_e.get("authors") or []),
-                    "year": _e.get("year") or "", "doi": _e.get("doi") or "",
-                    "journal": _e.get("journal") or "", "url": _e.get("url") or "",
-                    "entry_type": "article", "volume": _e.get("volume") or "",
-                    "issue": _e.get("issue") or "", "pages": _e.get("pages") or "",
-                    "pmid": _e.get("pmid") or "", "note": f"local_pdf: {_e.get('path')}",
-                }, global_lib=True)
+            if isinstance(_e, dict) and _e.get("file") == target_file:
+                for k in ("title", "journal", "authors", "year", "doi", "volume", "issue", "pages", "pmid"):
+                    _raw = _updated.get(k)
+                    if isinstance(_raw, list):
+                        if _raw and _e.get(k) != _raw:
+                            _e[k] = list(_raw)
+                            info["changed"].append(k)
+                    else:
+                        v = str(_raw or "").strip()
+                        if v and v != str(_e.get(k) or ""):
+                            _e[k] = v
+                            info["changed"].append(k)
+                if _e.get("doi"):
+                    _e["url"] = f"https://doi.org/{_e['doi']}"
+                if "journal_verified" in _updated or _updated.get("journal"):
+                    _e["journal_verified"] = bool(_updated.get("journal_verified") or _updated.get("journal"))
+                    _e["journal_source"] = _updated.get("journal_source") or (
+                        "crossref" if _e.get("journal_verified") else "unverified")
+                if _updated.get("entry_type") and _e.get("entry_type") != _updated["entry_type"]:
+                    _e["entry_type"] = _updated["entry_type"]
+                    _e["is_supplement"] = bool(_updated.get("is_supplement"))
+                info["entry"] = dict(_e)
                 break
-    except Exception as e:
-        logger.warning(f"reference re-register failed: {e}")
+        return bool(info["entry"])
+
+    update_index(_mut, path=idx_file, default=[])
+    _cr_cache_flush()
+    if info["entry"]:
+        _register_global_reference(info["entry"])
     _cb("done", 1, 1, "元数据补全完成")
     return json.dumps({"ok": True, "paper": _updated.get("title") or hit.get("title"),
-                       "file": hit.get("file"), "changed": changed, "meta": _updated},
+                       "file": hit.get("file"), "changed": info["changed"], "meta": _updated},
                       ensure_ascii=False, indent=2)
 
 
@@ -3154,35 +3865,54 @@ def enrich_all_metadata(progress_cb=None) -> str:
 
 
 def export_citations() -> str:
-    """导出整库引文（批O 2026-08-16）：BibTeX/RIS/GB/T 7714 全量文本。"""
+    """导出整库引文：BibTeX / RIS / GB/T 7714 全量文本（按主文 DOI / sha256 去重，bib key 消歧）。"""
     lib = []
+    seen_keys = set()
     for idx_path in (os.path.join(_library_dir(), ".pdf_index.json"),
                      _agent_papers_index()):
-        if idx_path and os.path.isfile(idx_path):
-            lib.extend(_load_index(idx_path))
+        if not idx_path or not os.path.isfile(idx_path):
+            continue
+        try:
+            rows = _load_index(idx_path)
+        except Exception:
+            continue
+        for e in rows if isinstance(rows, list) else []:
+            if not isinstance(e, dict):
+                continue
+            _md = "" if e.get("is_supplement") else _is_main_doi(e.get("doi"))
+            _sh = str(e.get("sha256") or "").strip()
+            dk = f"doi:{_md}" if _md else (f"sha:{_sh}" if _sh else f"file:{str(e.get('file') or '').lower()}")
+            if dk in seen_keys:
+                continue
+            seen_keys.add(dk)
+            lib.append(e)
     if not lib:
         return json.dumps({"ok": False, "error": "文献库为空"}, ensure_ascii=False)
-    bibs, riss, gbts = [], [], []
+    metas, riss, gbts = [], [], []
     n = 0
     for e in lib:
         c = _citations_for(e)
         if not c:
             continue
-        bibs.append(c.get("bibtex", ""))
+        metas.append(e)
         riss.append(c.get("ris", ""))
         g = c.get("gbt7714-numeric", "")
         if g:
             n += 1
             gbts.append(g.replace("[1] ", f"[{n}] ", 1))
+    try:
+        from memomics.bio_tools.reference_library import bibtex_from_metas
+        bib_text = bibtex_from_metas(metas)
+    except Exception:
+        bib_text = "\n\n".join(x.get("bibtex", "") for x in ( _citations_for(e) for e in metas ) if x.get("bibtex"))
     return json.dumps({
-        "ok": True, "total": len(lib),
-        "bibtex": "\n\n".join(b for b in bibs if b),
+        "ok": True, "total": len(metas),
+        "bibtex": bib_text,
         "ris": "\n\n".join(r for r in riss if r),
         "gbt7714": "\n".join(gbts),
-    }, ensure_ascii=False)
+    }, ensure_ascii=False, indent=2)
 
 
-# ── 双语对照文档（批O4 2026-08-16：真 PDF 原文 + 模块化译文 + 点击互映射）──
 def _norm_ws(s: str) -> str:
     """空白归一化（用于跨页面/PDF 文本匹配）。"""
     return re.sub(r"\s+", " ", (s or "")).strip()

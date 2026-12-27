@@ -12,8 +12,12 @@ import json
 import logging
 import os
 import re
+import threading
+import uuid
 
 logger = logging.getLogger("memomics.reference_library")
+
+_REF_LOCK = threading.RLock()
 
 
 _AUTHOR_PARTICLES = {"van", "von", "der", "den", "de", "la", "le", "du", "da",
@@ -382,14 +386,203 @@ def _load_entries(path: str) -> list:
 
 def _save_entries(path: str, entries: list):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        json.dump(entries, f, ensure_ascii=False, indent=2)
+    _atomic_write_text(path, json.dumps(entries, ensure_ascii=False, indent=2) + "\n")
 
 
-def _append_text(path: str, text: str):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "a", encoding="utf-8") as f:
-        f.write(text + "\n\n")
+def _atomic_write_text(path: str, content: str):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    tmp = f"{path}.{os.getpid()}.{uuid.uuid4().hex[:8]}.tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+            f.write(content)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+
+
+def _canon_doi(d) -> str:
+    s = str(d or "").strip().lower()
+    s = re.sub(r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)", "", s)
+    s = s.strip().rstrip(".,;)]}>\"'")
+    return s if re.match(r"^10\.\d{4,9}/\S+$", s) else ""
+
+
+def _norm_title(t) -> str:
+    return "".join(ch for ch in str(t or "").lower() if ch.isalnum())
+
+
+def _identity_key(meta: dict) -> str:
+    if not isinstance(meta, dict):
+        return ""
+    d = _canon_doi(meta.get("doi"))
+    is_supp = bool(meta.get("is_supplement")) or d.endswith("/supp-1") or "/supp" in d.split("/", 1)[-1]
+    if d and not is_supp:
+        return "doi:" + d
+    if d and is_supp:
+        return "suppdoi:" + d
+    nt = _norm_title(meta.get("title"))
+    return ("title:" + nt) if len(nt) >= 12 else ""
+
+
+def _merge_ref_fields(dst: dict, src: dict) -> bool:
+    """非空字段补齐/刷新（新值非空才覆盖旧值，不抹掉已有的摘要/备注）。"""
+    changed = False
+    for k, v in (src or {}).items():
+        if v is None or v == "" or v == []:
+            continue
+        if v == "待定" and dst.get(k) and dst.get(k) != "待定":
+            continue
+        if dst.get(k) != v:
+            dst[k] = v
+            changed = True
+    return changed
+
+
+_BIB_TYPE_MAP = {
+    "article": "article", "inproceedings": "inproceedings", "conferencepaper": "inproceedings",
+    "book": "book", "chapter": "incollection", "book-chapter": "incollection",
+    "phdthesis": "phdthesis", "thesis": "phdthesis", "techreport": "techreport",
+    "preprint": "misc", "supplement": "misc", "manuscript": "misc", "review": "article",
+}
+
+
+def _safe_bibtex(meta: dict) -> str:
+    m = dict(meta or {})
+    et = str(m.get("entry_type") or "article").strip().lower()
+    m["entry_type"] = _BIB_TYPE_MAP.get(et, "misc" if et not in _BIB_TYPE_MAP.values() else et)
+    return _to_bibtex(m)
+
+
+def bibtex_from_metas(metas: list) -> str:
+    """从元数据列表生成去重、key 唯一的 BibTeX 文本（重复 key 自动加 a/b/... 后缀）。"""
+    out, used_keys, seen_ids = [], set(), set()
+    for m in metas or []:
+        if not isinstance(m, dict):
+            continue
+        ik = _identity_key(m)
+        if ik and ik in seen_ids:
+            continue
+        if ik:
+            seen_ids.add(ik)
+        base = _bibtex_key(m) or "ref"
+        key = base
+        if key in used_keys:
+            for ch in "abcdefghijklmnopqrstuvwxyz":
+                cand = f"{base}{ch}"
+                if cand not in used_keys:
+                    key = cand
+                    break
+            n = 2
+            while key in used_keys:
+                key = f"{base}{n}"
+                n += 1
+        used_keys.add(key)
+        txt = _safe_bibtex(m)
+        txt = re.sub(r"^(@[^{]+\{)[^,]+,", lambda mm, k=key: mm.group(1) + k + ",", txt, count=1)
+        out.append(txt)
+    return "\n\n".join(out) + ("\n" if out else "")
+
+
+def _dedupe_and_assign_keys(entries: list) -> list:
+    """合并同身份条目（同主文 DOI 或同长标题），清理历史 .json 中已存在的重复行并分配唯一 bibtex_key。"""
+    merged = []
+    pos_by_id = {}
+    for e in entries or []:
+        if not isinstance(e, dict):
+            continue
+        cur = dict(e)
+        ik = _identity_key(cur)
+        if ik and ik in pos_by_id:
+            _merge_ref_fields(merged[pos_by_id[ik]], cur)
+            continue
+        if ik:
+            pos_by_id[ik] = len(merged)
+        merged.append(cur)
+    used = set()
+    for e in merged:
+        preferred = re.sub(r"[^A-Za-z0-9_:.+-]", "", str(e.get("bibtex_key") or ""))
+        base = preferred or _bibtex_key(e) or "ref"
+        key = base
+        if key in used:
+            for ch in "abcdefghijklmnopqrstuvwxyz":
+                if f"{base}{ch}" not in used:
+                    key = f"{base}{ch}"
+                    break
+            n = 2
+            while key in used:
+                key = f"{base}{n}"
+                n += 1
+        used.add(key)
+        e["bibtex_key"] = key
+    return merged
+
+
+def _write_library_files(jpath: str, bib_path: str, ris_path: str, entries: list) -> list:
+    clean = _dedupe_and_assign_keys(entries)
+    _save_entries(jpath, clean)
+    # .bib/.ris 由去重后的 JSON 全量确定性重建，杜绝 append-only 漂移与重复 key
+    bib_text = bibtex_from_metas(clean)
+    ris_text = ("\n\n".join(_to_ris(e) for e in clean) + "\n") if clean else ""
+    _atomic_write_text(bib_path, bib_text)
+    _atomic_write_text(ris_path, ris_text)
+    return clean
+
+
+def _find_matching_entry(entries: list, metadata: dict) -> int:
+    in_doi = _canon_doi(metadata.get("doi"))
+    in_title = _norm_title(metadata.get("title"))
+    for idx, e in enumerate(entries):
+        if not isinstance(e, dict):
+            continue
+        ed = _canon_doi(e.get("doi"))
+        if in_doi and ed and in_doi == ed:
+            return idx
+        if (not in_doi and not ed and in_title and len(in_title) >= 12
+                and in_title == _norm_title(e.get("title"))):
+            return idx
+    return None
+
+
+def upsert_references_batch(metas: list, global_lib: bool = True) -> str:
+    """批量 upsert 元数据到引用库（一次锁内合并、只写盘一次 .json/.bib/.ris）。"""
+    with _REF_LOCK:
+        if global_lib:
+            jpath = _global_lib_path().replace(".bib", ".json")
+            bib_path = _global_lib_path()
+            ris_path = _global_lib_path().replace(".bib", ".ris")
+        elif _session_lib_dir():
+            jpath = os.path.join(_session_lib_dir(), "library.json")
+            bib_path = os.path.join(_session_lib_dir(), "references.bib")
+            ris_path = os.path.join(_session_lib_dir(), "references.ris")
+        else:
+            return json.dumps({"ok": False, "error": "无法定位引用库目录"}, ensure_ascii=False)
+        entries = _load_entries(jpath)
+        if not isinstance(entries, list):
+            entries = []
+        added_n, updated_n, skipped_n = 0, 0, 0
+        for m in metas or []:
+            if not isinstance(m, dict) or not m.get("title"):
+                skipped_n += 1
+                continue
+            hi = _find_matching_entry(entries, m)
+            if hi is not None:
+                if _merge_ref_fields(entries[hi], m):
+                    updated_n += 1
+            else:
+                entries.append(dict(m))
+                added_n += 1
+        if added_n or updated_n or not os.path.isfile(bib_path):
+            _write_library_files(jpath, bib_path, ris_path, entries)
+        return json.dumps({"ok": True, "added": added_n, "updated": updated_n,
+                           "skipped": skipped_n, "total": len(entries),
+                           "library": jpath, "bibtex_file": bib_path, "ris_file": ris_path},
+                          ensure_ascii=False)
 
 
 def save_reference(action: str = "add", metadata: dict = None, global_lib: bool = False,
@@ -403,13 +596,22 @@ def save_reference(action: str = "add", metadata: dict = None, global_lib: bool 
     """
     metadata = metadata or {}
     if action == "locate":
-        needle = (title or doi or "").strip().lower()
-        for path in [_p for _p in (_session_lib_dir() and os.path.join(_session_lib_dir(), "library.json"),
-                                   _global_lib_path().replace(".bib", ".json")) if _p]:
+        needle = (doi or title or "").strip().lower()
+        nd = _canon_doi(doi or title)
+        if global_lib:
+            search_paths = [_global_lib_path().replace(".bib", ".json")] if _global_lib_path() else []
+        else:
+            search_paths = [_p for _p in (_session_lib_dir() and os.path.join(_session_lib_dir(), "library.json"),
+                                          _global_lib_path().replace(".bib", ".json")) if _p]
+        for path in search_paths:
             for e in _load_entries(path):
                 t = str(e.get("title", "")).lower()
-                d = str(e.get("doi", "")).lower()
-                if needle and (needle in t or (doi and d and needle in d)):
+                d = _canon_doi(e.get("doi"))
+                if (nd and d and nd == d) or (
+                    title and t.strip() and (
+                        t.strip() == needle or (_norm_title(title) and _norm_title(t) == _norm_title(title))
+                    )
+                ):
                     return json.dumps({"found": True, "entry": e, "library": path}, ensure_ascii=False)
         return json.dumps({"found": False}, ensure_ascii=False)
 
@@ -440,39 +642,44 @@ def save_reference(action: str = "add", metadata: dict = None, global_lib: bool 
         return json.dumps({"ok": False, "error": "metadata.title 必填"}, ensure_ascii=False)
 
     # 去重（同 DOI 或同标题）
-    if metadata.get("doi"):
-        loc = json.loads(save_reference("locate", doi=metadata["doi"]))
-        if loc.get("found"):
-            return json.dumps({"ok": True, "added": False, "duplicate": True,
-                               "library": loc.get("library")}, ensure_ascii=False)
-
-    # 会话库优先
-    if _session_lib_dir() or global_lib:
-        if global_lib and not _session_lib_dir():
+    # 路由规则：global_lib=True 永远写全局库，不被会话目录截流；否则优先会话库。
+    with _REF_LOCK:
+        if global_lib:
             jpath = _global_lib_path().replace(".bib", ".json")
             bib_path = _global_lib_path()
             ris_path = _global_lib_path().replace(".bib", ".ris")
-        else:
+        elif _session_lib_dir():
             jpath = os.path.join(_session_lib_dir(), "library.json")
             bib_path = os.path.join(_session_lib_dir(), "references.bib")
             ris_path = os.path.join(_session_lib_dir(), "references.ris")
-        entries = _load_entries(jpath)
-        # 同库去重
-        needle = str(metadata.get("doi", "")).lower()
-        for e in entries:
-            if needle and str(e.get("doi", "")).lower() == needle:
-                return json.dumps({"ok": True, "added": False, "duplicate": True,
-                                   "library": jpath}, ensure_ascii=False)
-        entries.append(metadata)
-        _save_entries(jpath, entries)
-        _append_text(bib_path, _to_bibtex(metadata))
-        _append_text(ris_path, _to_ris(metadata))
-        return json.dumps({"ok": True, "added": True, "library": jpath,
-                           "bibtex_file": bib_path, "ris_file": ris_path,
-                           "bibtex_key": _bibtex_key(metadata)}, ensure_ascii=False)
+        else:
+            return json.dumps({"ok": False, "error": "无法定位引用库目录（会话结果目录不可用，且 global_lib=false）"},
+                              ensure_ascii=False)
 
-    return json.dumps({"ok": False, "error": "无法定位引用库目录（会话结果目录不可用，且 global_lib=false）"},
-                      ensure_ascii=False)
+        entries = _load_entries(jpath)
+        if not isinstance(entries, list):
+            entries = []
+        hit_idx = _find_matching_entry(entries, metadata)
+        if hit_idx is not None:
+            updated = _merge_ref_fields(entries[hit_idx], metadata)
+            # 即便字段无变化也重写一次 .bib/.ris：清掉历史 append 遗留的重复条目与漂移
+            clean = _write_library_files(jpath, bib_path, ris_path, entries)
+            _want_id = _identity_key(metadata)
+            saved = next((e for e in clean if _identity_key(e) == _want_id),
+                         clean[hit_idx] if hit_idx < len(clean) else entries[hit_idx])
+            return json.dumps({"ok": True, "added": False, "updated": updated,
+                               "duplicate": not updated, "library": jpath,
+                               "bibtex_file": bib_path, "ris_file": ris_path,
+                               "bibtex_key": saved.get("bibtex_key") or _bibtex_key(saved)},
+                              ensure_ascii=False)
+        entries.append(dict(metadata))
+        clean = _write_library_files(jpath, bib_path, ris_path, entries)
+        added_entry = clean[-1]
+        return json.dumps({"ok": True, "added": True, "updated": False, "duplicate": False,
+                           "library": jpath,
+                           "bibtex_file": bib_path, "ris_file": ris_path,
+                           "bibtex_key": added_entry.get("bibtex_key") or _bibtex_key(added_entry)},
+                          ensure_ascii=False)
 
 
 SCHEMA = {

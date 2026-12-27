@@ -1139,7 +1139,13 @@ async def _start_agent_stall_watchdog():
                 # ── 工具在飞：用进程级证据（CPU/IO）区分"在算"与"卡死" ──
                 if _live:
                     _verdict, _info = _task_liveness(s)
+                    if _verdict == "io_wait":
+                        # 2026-12-24：大数据读写/磁盘等待是正常业务状态。只保留内部
+                        # 采样证据，不弹红色“疑似卡死”、不唤醒诊断、不打断当前工具。
+                        continue
                     if _verdict == "working":
+                        if (_io_context(s).get("phase")):
+                            continue  # 读写期间心跳已显示运行状态，不反复发等待通知
                         # 任务在推进（CPU/IO 在动）→ 不中断
                         if now - s.get("_stall_notice_last", 0) > 300:
                             s["_stall_notice_last"] = now
@@ -1377,6 +1383,7 @@ async def _start_memomics_cron_ticker():
 async def _stop_memomics_cron_ticker():
     """优雅停止 cron ticker。"""
     _cron_stop_event.set()
+    _stop_background_update_check()
     logger.info("[MemOmics] Cron ticker stopped")
 
 # 挂载静态文件目录 (assets/ 下的图片等)
@@ -2911,6 +2918,54 @@ def _session_has_external_work(session):
     return _session_has_active_work(session)
 
 
+def _session_task_incomplete_reasons(session) -> list:
+    """整个任务尚未结束的证据（交付闸用，非仅 R/外部进程）。
+
+    只在模型正文不合格时使用：外部工作、后台工作、未完成待办/主线、
+    未回答的确认项任一存在，都不能提前宣告“补写失败”。
+    """
+    reasons = []
+    try:
+        if session.get("bg_running"):
+            reasons.append("后台任务")
+    except Exception:
+        pass
+    try:
+        if _session_has_external_work(session):
+            reasons.append("外部工作")
+    except Exception:
+        pass
+    try:
+        for todo in _session_todos(session) or []:
+            if not isinstance(todo, dict):
+                continue
+            status = str(todo.get("status") or "pending").strip().lower()
+            if status in ("pending", "in_progress", "running", "blocked"):
+                reasons.append("未完成待办")
+                break
+    except Exception:
+        pass
+    try:
+        rd = str(session.get("results_dir") or "")
+        plan_path = str(session.get("plan_path") or os.path.join(rd, "task_plan.md"))
+        if rd and os.path.isfile(plan_path):
+            with open(plan_path, "r", encoding="utf-8", errors="ignore") as fh:
+                main = fh.read(200_000).split("## 🏁")[0]
+            core = _strip_template_checklist(main)
+            if re.search(r"(?i)status[^\n\w]{0,12}(?:in_progress|pending|blocked)\b", core) \
+                    or re.search(r"(?m)^\s*[-*+]\s*\[ \]", core):
+                reasons.append("未完成主线")
+    except Exception:
+        pass
+    try:
+        if any(isinstance(q, dict) and not q.get("answered")
+               for q in (session.get("_pending_questions") or [])):
+            reasons.append("待确认答复")
+    except Exception:
+        pass
+    return list(dict.fromkeys(reasons))
+
+
 def _session_no_live_work(session):
     """外部工作是否确实已停（2026-08-14 完成判定增强信号3）。
 
@@ -3197,6 +3252,80 @@ def _tracked_process_pids(session, live_tool: str = ""):
     return _pids
 
 
+# 大数据读写上下文与文件快照按会话隔离，不写入模型历史，也不扩大 session schema。
+_IO_GRACE_SECONDS = 1800          # 明确读写阶段：连续 30 分钟零证据才升级诊断
+_LIVE_IO_CONTEXT = {}             # sid -> {phase, started, last_progress, frozen_since, args}
+_TASK_FILE_HIST = {}              # sid -> [(ts, {path:(size,mtime_ns)})]
+_IO_WATCH_LOCK = _threading.Lock()
+
+
+def _set_live_tool_context(session, tool_name: str, args=None) -> None:
+    try:
+        from memomics.io_watchdog import classify_io_phase
+        sid = str(session.get("id") or "")
+        if not sid:
+            return
+        now = time.time()
+        phase = classify_io_phase(tool_name, args)
+        with _IO_WATCH_LOCK:
+            _LIVE_IO_CONTEXT[sid] = {
+                "tool": tool_name, "args": args or {}, "phase": phase,
+                "started": now, "last_progress": now, "frozen_since": None,
+            }
+            _TASK_FILE_HIST[sid] = []
+    except Exception:
+        pass
+
+
+def _clear_live_tool_context(session, tool_name: str = "") -> None:
+    sid = str((session or {}).get("id") or "")
+    if not sid:
+        return
+    with _IO_WATCH_LOCK:
+        current = _LIVE_IO_CONTEXT.get(sid) or {}
+        if not tool_name or current.get("tool") == tool_name:
+            _LIVE_IO_CONTEXT.pop(sid, None)
+            _TASK_FILE_HIST.pop(sid, None)
+
+
+def _io_context(session) -> dict:
+    with _IO_WATCH_LOCK:
+        return dict(_LIVE_IO_CONTEXT.get(str(session.get("id") or "")) or {})
+
+
+def _sample_output_files(session) -> None:
+    try:
+        from memomics.io_watchdog import output_snapshot
+        sid = str(session.get("id") or "")
+        ctx = _io_context(session)
+        snap = output_snapshot(session.get("results_dir") or "", ctx.get("args") or {})
+        now = time.time()
+        with _IO_WATCH_LOCK:
+            hist = _TASK_FILE_HIST.setdefault(sid, [])
+            hist.append((now, snap))
+            while hist and now - hist[0][0] > _TRACKED_PROC_HIST_WINDOW:
+                hist.pop(0)
+            while len(hist) > 32:
+                hist.pop(0)
+    except Exception:
+        pass
+
+
+def _output_file_progress(session) -> list:
+    from memomics.io_watchdog import output_changes
+    sid = str(session.get("id") or "")
+    with _IO_WATCH_LOCK:
+        hist = list(_TASK_FILE_HIST.get(sid) or [])
+    if len(hist) < 2:
+        return []
+    # 任意相邻采样有增长/替换都算推进；首尾相同不能掩盖中途写入。
+    for (_, before), (_, after) in zip(hist, hist[1:]):
+        changed = output_changes(before, after)
+        if changed:
+            return changed
+    return []
+
+
 def _sample_task_procs(session) -> None:
     """watchdog 每 tick 采样一次本会话任务进程（窗口 300s，供卡死判定）。"""
     try:
@@ -3207,25 +3336,26 @@ def _sample_task_procs(session) -> None:
     _hist = session.setdefault("_proc_hist", [])
     _pids = _tracked_process_pids(session, str(session.get("_live_tool") or "").strip())
     _samples = [
-        (s["pid"], s["cpu_seconds"], s["io_read"] + s["io_write"], s["rss_bytes"])
-        for s in sample_processes(_pids)
+        (proc["pid"], proc["cpu_seconds"], proc["io_read"] + proc["io_write"], proc["rss_bytes"],
+         proc.get("io_ops", 0), proc.get("status", ""))
+        for proc in sample_processes(_pids)
     ]
     _hist.append((_now, _samples))
     while _hist and _now - _hist[0][0] > _TRACKED_PROC_HIST_WINDOW:
         _hist.pop(0)
     while len(_hist) > 32:  # 防无限增长
         _hist.pop(0)
+    _sample_output_files(session)
 
 
 def _task_liveness(session) -> tuple:
-    """区分"任务在算 / 真卡死 / 无任务"（进程级证据，2026-08-16）。
+    """多证据活性判断：CPU/字节/操作数/RSS/子进程/输出文件 + 大数据读写宽限。
 
-    working      = 任一追踪进程窗口内 CPU 累计时间增长 > 0.2s 或 IO 字节增长
-                   （readRDS/大矩阵/训练都在推进）→ 不中断；
-    frozen       = 进程存在但窗口内 CPU/IO 全部冻结（死锁/挂起）→ 唤醒 AI 诊断；
-    no_task      = 没有可追踪进程（只剩模型在等网关）→ 网关挂起原逻辑。
-    返回 (verdict, info)；verdict 额外有 insufficient（采样不足，继续观察）。
+    ``io_wait`` 是明确读写阶段的正常静默等待：不弹错误、不打断 Agent。
+    普通任务仍沿用原冻结判定；只有 readRDS/saveRDS/fread/fwrite 等明确 I/O
+    阶段在连续 30 分钟完全没有任何证据后才升级为 frozen。
     """
+    from memomics.io_watchdog import history_metrics
     _hist = session.get("_proc_hist", [])
     _now = time.time()
     _pids = _tracked_process_pids(session, str(session.get("_live_tool") or "").strip())
@@ -3238,23 +3368,46 @@ def _task_liveness(session) -> tuple:
         return ("no_task", f"追踪进程已退出: {sorted(_pids)}")
     if len(_hist) < 2:
         return ("insufficient", "采样窗口不足，继续观察")
-    _cpu_delta = 0.0
-    _io_delta = 0
-    _rss_mb = 0.0
-    _fm = {pid: (cpu, io) for pid, cpu, io, rss in _hist[0][1]}
-    for _pid, _cpu, _io, _rss in _last:
-        _prev = _fm.get(_pid)
-        if _prev:
-            _cpu_delta = max(_cpu_delta, _cpu - _prev[0])
-            _io_delta = max(_io_delta, _io - _prev[1])
-        _rss_mb = max(_rss_mb, _rss / 1048576.0)
-    _window = int(_now - _hist[0][0])
-    if _cpu_delta > 0.2 or _io_delta > 0:
+    ctx = _io_context(session)
+    sid = str(session.get("id") or "")
+    changed_files = _output_file_progress(session)
+    metrics = history_metrics(_hist, _now)
+    progressing = bool(changed_files or metrics["cpu_delta"] > 0.2
+                       or metrics["io_delta"] > 0 or metrics["ops_delta"] > 0
+                       or metrics["rss_delta"] >= 16 * 1048576)
+    if progressing:
+        with _IO_WATCH_LOCK:
+            live = _LIVE_IO_CONTEXT.get(sid)
+            if live is not None:
+                live["last_progress"] = _now
+                live["frozen_since"] = None
+        if changed_files:
+            names = ", ".join(os.path.basename(p) for p in changed_files[:3])
+            return ("working",
+                    f"数据读写仍在推进：文件有新增/增长/替换（{names}） | "
+                    f"PID {metrics['pids']} | RSS {metrics['rss_mb']:.0f}MB")
         return ("working",
-                f"任务仍在计算：PID {sorted(_pids)} | 窗口 {_window}s 内 ΔCPU {_cpu_delta:.1f}s / "
-                f"ΔIO {_io_delta / 1048576.0:.1f}MB | RSS {_rss_mb:.0f}MB")
+                f"任务仍在计算：PID {metrics['pids']} | 窗口 {metrics['window']}s 内 "
+                f"ΔCPU {metrics['cpu_delta']:.1f}s / ΔIO {metrics['io_delta'] / 1048576.0:.1f}MB / "
+                f"ΔI/O操作 {metrics['ops_delta']} | RSS {metrics['rss_mb']:.0f}MB")
+    if metrics["disk_sleep"]:
+        return ("io_wait", "进程处于磁盘等待（disk-sleep），按正常 I/O 等待处理，不中断")
+    if metrics["single_sample_pids"]:
+        return ("insufficient", f"新出现的 I/O 子进程 {metrics['single_sample_pids']} 尚需下一次采样")
+    phase = str(ctx.get("phase") or "")
+    if phase:
+        last_progress = float(ctx.get("last_progress") or ctx.get("started") or _now)
+        quiet = max(0, int(_now - last_progress))
+        if quiet < _IO_GRACE_SECONDS:
+            return ("io_wait",
+                    f"大数据 {phase} 阶段：进程计数器暂时无变化，已观察 {quiet}s；"
+                    f"继续静默等待（{int((_IO_GRACE_SECONDS - quiet) / 60)} 分钟宽限），不判定卡死")
+        return ("frozen",
+                f"大数据 {phase} 阶段连续 {_IO_GRACE_SECONDS}s 无 CPU、I/O、内存或文件进展，"
+                f"才升级为卡死诊断：PID {metrics['pids']} | RSS {metrics['rss_mb']:.0f}MB")
     return ("frozen",
-            f"任务疑似卡死：PID {sorted(_pids)} | 窗口 {_window}s 内 CPU/IO 零变化 | RSS {_rss_mb:.0f}MB")
+            f"任务疑似卡死：PID {metrics['pids']} | 窗口 {metrics['window']}s 内 CPU/IO 零变化 | "
+            f"RSS {metrics['rss_mb']:.0f}MB")
 
 
 # 2026-10-18（改 3）：产出物快照 —— 无进展刹车不再用"会自变的进度签名"
@@ -4011,6 +4164,7 @@ async def _trigger_agent_turn(session, message):
         session["_api_calls"] = 0
         session["_live_tool"] = ""
         session["_live_tool_ts"] = time.time()
+        _clear_live_tool_context(session)
         session["_proc_hist"] = []  # 2026-08-16: 进程采样历史（回合级窗口）
         session["_stall_notice_last"] = 0
         loop = asyncio.get_event_loop()
@@ -4058,8 +4212,12 @@ async def _trigger_agent_turn(session, message):
         # 关键信息仍由 _build_memory_digest 以 system 尾注入（不会丢）。
         _wake_out = ("[系统唤醒] " + final) if final else final
         session.setdefault("messages", []).append(
-            {"role": "assistant", "content": _wake_out, "time": datetime.now().strftime("%H:%M:%S"), "source": "self_check"})
-        _session_emit(session, {"type": "complete", "content": _wake_out[:200], "session_id": session["id"]})
+            {"role": "assistant", "content": _wake_out, "time": datetime.now().strftime("%H:%M:%S"),
+             "source": "self_check", "phase": "conclusion"})
+        _display_final = re.sub(r"^\s*\[系统唤醒\]\s*", "", _wake_out, count=1)
+        _session_emit(session, {"type": "complete", "content": _display_final,
+                                "source": "self_check", "phase": "conclusion",
+                                "session_id": session["id"]})
         # 2026-08-16: 自检回合同样检测"说而不做"（此前只覆盖用户回合；
         # 虚假完成检测依赖回合级 _real_exec_this_turn 接线，自检回合无，只做承诺检测）
         if _detect_action_promise(final, []):
@@ -4383,13 +4541,22 @@ def _load_model_config():
                 _legacy = json.load(f)
         except Exception:
             _legacy = None
-    if _legacy and _legacy.get("api_key") and _legacy.get("base_url") and _legacy.get("model"):
-        for k in ("provider", "provider_id", "base_url", "api_key", "model"):
-            if _legacy.get(k):
-                _current_model[k] = _legacy[k]
-        _current_model["api_key"] = _legacy.get("api_key", "")
-        if not _legacy.get("provider_id"):
-            _current_model.pop("provider_id", None)
+    if (isinstance(_legacy, dict) and _legacy.get("base_url") and _legacy.get("model")
+            and (str(_legacy.get("api_key") or "").strip() or _legacy.get("local")
+                 or _is_loopback_model_base(_legacy.get("base_url")))):
+        # 整份替换而不是只补非空字段：旧全局里的 provider_id/local 不能污染新配置。
+        loaded = {
+            "provider": _legacy.get("provider") or "openai",
+            "base_url": _legacy["base_url"],
+            "api_key": str(_legacy.get("api_key") or ""),
+            "model": _legacy["model"],
+        }
+        if _legacy.get("provider_id"):
+            loaded["provider_id"] = _legacy["provider_id"]
+        if _legacy.get("local") or _is_loopback_model_base(_legacy.get("base_url")):
+            loaded["local"] = True
+        _current_model.clear()
+        _current_model.update(loaded)
         print(f"[INFO] 已加载模型配置: model={_current_model['model']}, base_url={_current_model['base_url'][:40]} (回写 MemOmics config.yaml)")
         _save_model_config()
         return
@@ -4643,15 +4810,38 @@ def _claim_session_user_turn(session, request_id: str) -> tuple[bool, str]:
     request_id = str(request_id or "")
     with _SESSION_TURN_CLAIM_LOCK:
         if _session_turn_is_active(session):
-            return False, str(
-                session.get("_turn_claim_request_id")
-                or session.get("_running_request_id")
-                or session.get("_active_request_id")
-                or ""
+            # 领取后、真正挂上 running_task 之前若 WebSocket 已断开，旧版本会留下
+            # 永久为 True 的 _user_turn_active：列表显示空闲，发送却一直回报“正在处理”。
+            # 仅清理长时间没有真实运行句柄的领取记录；正常初始化窗口与真正在跑的回合不动。
+            _claimed_at = 0.0
+            try:
+                _claimed_at = float(session.get("_turn_start_ts") or 0.0)
+            except (TypeError, ValueError):
+                pass
+            _stale_setup = (
+                bool(session.get("_user_turn_active"))
+                and not _session_run_flags(session)
+                and _claimed_at > 0
+                and time.time() - _claimed_at > 120.0
             )
+            if not _stale_setup:
+                return False, str(
+                    session.get("_turn_claim_request_id")
+                    or session.get("_running_request_id")
+                    or session.get("_active_request_id")
+                    or ""
+                )
+            logger.warning("[turn] session %s: 清理无运行句柄的过期回合领取 owner=%s age=%.0fs",
+                           str(session.get("id") or "")[:12],
+                           str(session.get("_turn_claim_request_id") or "")[:32],
+                           time.time() - _claimed_at)
+            session["_user_turn_active"] = False
+            session.pop("_turn_claim_request_id", None)
+            session.pop("_active_request_id", None)
         session["_user_turn_active"] = True
         session["_turn_claim_request_id"] = request_id
         session["_active_request_id"] = request_id
+        session["_turn_start_ts"] = time.time()
         return True, request_id
 
 
@@ -4714,18 +4904,35 @@ _CHINA_PROVIDERS = [
         "id": "dcs-cloud", "name": "DCS Cloud (一个 key 切换所有模型)",
         "api": "https://dcsapi.dcs.cloud/api/aigress/unified/v1", "env_var": "DEEPSEEK_API_KEY",
         "group": "★ DCS Cloud (推荐)",
+        # 2026-12-20 实测刷新：DCS unified 网关的 /models 仍读超时，只能回退本目录；
+        # 以下 22 个入口均逐个用 /chat/completions 实测可用（20 个独立模型 + 2 个旧别名）：
+        #   deepseek-flash → 上游 deepseek-v4.1-flash（当前 261017 快照）；glm-5.1 → 上游 glm-5.3。
+        #   deepseek-v4.1-flash-1214 是独立的 1214 版本（回包 deepseek-v4.1-flash-1214），
+        #   与老的 deepseek-v4.1-flash（回包 deepseek-v4-1-flash-261017）并存，名称分开显示。
+        # 原 kimi-k3 / kimi-k2.7-code 实测 404（模型未部署），已从 DCS 目录移除。
         "models": [
-            {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro (旗舰 1.6T MoE)", "reasoning": True, "tool_call": True},
-            {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash (快速 284B MoE)", "reasoning": True, "tool_call": True},
-            {"id": "deepseek-flash", "name": "DeepSeek Flash (DCS Cloud)", "reasoning": True, "tool_call": True},
-            {"id": "glm-5.2", "name": "GLM-5.2 (智谱旗舰)", "reasoning": True, "tool_call": True},
-            {"id": "glm-5.1", "name": "GLM-5.1", "reasoning": True, "tool_call": True},
-            {"id": "kimi-k3", "name": "Kimi K3 (月之暗面旗舰)", "reasoning": True, "tool_call": True},
-            {"id": "kimi-k2.7-code", "name": "Kimi K2.7 Code (最强 Coding)", "reasoning": True, "tool_call": True},
-            {"id": "kimi-k2.6", "name": "Kimi K2.6 (多模态智能体)", "reasoning": True, "tool_call": True},
-            {"id": "qwen3.8-max", "name": "Qwen3.8-Max (通义旗舰)", "reasoning": True, "tool_call": True},
-            {"id": "qwen3.7-max", "name": "Qwen3.7-Max (通义)", "reasoning": True, "tool_call": True},
-            {"id": "MiniMax-M3", "name": "MiniMax M3 (1M 上下文 原生多模态)", "reasoning": True, "tool_call": True},
+            {"id": "deepseek-v4-pro", "name": "DeepSeek V4 Pro", "reasoning": True, "tool_call": True},
+            {"id": "deepseek-v4-flash", "name": "DeepSeek V4 Flash", "reasoning": True, "tool_call": True},
+            {"id": "deepseek-flash", "name": "DeepSeek Flash（自动通道）", "reasoning": True, "tool_call": True},
+            {"id": "deepseek-v4.1-flash", "name": "DeepSeek V4.1 Flash 261017", "reasoning": True, "tool_call": True},
+            {"id": "deepseek-v4.1-flash-1214", "name": "DeepSeek V4.1 Flash 1214", "reasoning": True, "tool_call": True},
+            {"id": "glm-5.2", "name": "GLM-5.2", "reasoning": True, "tool_call": True},
+            {"id": "glm-5.1", "name": "GLM 自动通道（glm-5.1）", "reasoning": True, "tool_call": True},
+            {"id": "glm-5.3", "name": "GLM-5.3", "reasoning": True, "tool_call": True},
+            {"id": "glm-5.3-flash", "name": "GLM-5.3 Flash", "reasoning": True, "tool_call": True},
+            {"id": "glm-5.4", "name": "GLM-5.4", "reasoning": True, "tool_call": True},
+            {"id": "kimi-k2.6", "name": "Kimi K2.6（多模态智能体）", "reasoning": True, "tool_call": True},
+            {"id": "kimi-k2.5", "name": "Kimi K2.5", "reasoning": True, "tool_call": True},
+            {"id": "kimi-k3.1-pro", "name": "Kimi K3.1 Pro", "reasoning": True, "tool_call": True},
+            {"id": "qwen3.8-max", "name": "Qwen3.8-Max（通义旗舰）", "reasoning": True, "tool_call": True},
+            {"id": "qwen3.7-max", "name": "Qwen3.7-Max（通义）", "reasoning": True, "tool_call": True},
+            {"id": "qwen3.6-plus", "name": "Qwen3.6-Plus（通义）", "reasoning": True, "tool_call": True},
+            {"id": "qwen3.8-flash", "name": "Qwen3.8-Flash（通义快速）", "reasoning": True, "tool_call": True},
+            {"id": "qwen4-max", "name": "Qwen4-Max", "reasoning": True, "tool_call": True},
+            {"id": "MiniMax-M3", "name": "MiniMax M3（1M 上下文 原生多模态）", "reasoning": True, "tool_call": True},
+            {"id": "MiniMax-M2.5", "name": "MiniMax M2.5", "reasoning": True, "tool_call": True},
+            {"id": "minimax-m3.1-flash", "name": "MiniMax M3.1 Flash", "reasoning": True, "tool_call": True},
+            {"id": "minimax-m4", "name": "MiniMax M4", "reasoning": True, "tool_call": True},
         ],
     },
     # === 聚合平台 ===
@@ -5208,6 +5415,26 @@ def resolve_model_switch(payload, current, provider_keys, index) -> dict:
     selected_saved = {}
     selected_definition = {}
 
+    if not requested_pid and not requested_base:
+        # model-only 请求按“模型实际属于哪些通道”消歧；同名模型分布多家时
+        # 不允许猜当前账号（同 URL 多套餐/多账号尤其危险）。
+        model_providers = []
+        for pid in sorted(known_ids):
+            pdef = index.get(pid) or {}
+            saved = _provider_saved_entry(provider_keys, pid)
+            models = _effective_models(pdef, saved) if (pdef or saved) else []
+            ids = {(m.get("id") if isinstance(m, dict) else str(m)) for m in models}
+            if model in ids:
+                model_providers.append(pid)
+        if len(model_providers) > 1:
+            return {
+                "ok": False,
+                "error": "ambiguous_provider",
+                "message": "多个 provider 都提供该模型，请显式传 provider_id",
+            }
+        if len(model_providers) == 1:
+            requested_pid = model_providers[0]
+
     if requested_pid:
         if requested_pid not in known_ids:
             return {
@@ -5251,8 +5478,9 @@ def resolve_model_switch(payload, current, provider_keys, index) -> dict:
             if not explicit_valid_key and not _is_loopback_model_url(requested_base):
                 return {
                     "ok": False,
-                    "error": "unknown_provider",
-                    "message": "无法根据 base_url 唯一识别 provider，请传 provider_id",
+                    "error": "need_key",
+                    "message": "该自定义端点尚未配置有效 API Key",
+                    "need_key": True,
                 }
         if selected_pid:
             selected_saved = _provider_saved_entry(provider_keys, selected_pid)
@@ -5305,6 +5533,17 @@ def resolve_model_switch(payload, current, provider_keys, index) -> dict:
         candidate["local"] = True
     else:
         candidate.pop("local", None)
+
+    if selected_pid:
+        selected_definition = dict(index.get(selected_pid) or selected_definition)
+        models = _effective_models(selected_definition, selected_saved)
+        known_models = {(m.get("id") if isinstance(m, dict) else str(m)) for m in models}
+        if known_models and model not in known_models:
+            return {
+                "ok": False,
+                "error": "unknown_model",
+                "message": "模型 '%s' 不在该 provider 的可用模型列表中" % model,
+            }
 
     if not _model_config_ready(candidate):
         return {
@@ -8030,8 +8269,10 @@ def _session_emit(session, msg_dict):
     # 的 progress_replay 携带 partial_text 重放半截输出，前端继续接流不丢内容
     if msg_type == "delta":
         session["_partial_text"] = session.get("_partial_text", "") + msg_dict.get("content", "")
-    # delta/reasoning/tool_gen 是流式文本，不存（太大）；其他都存
-    if msg_type not in ("delta", "reasoning", "tool_gen", "heartbeat"):
+    # delta/reasoning/tool_gen 是流式文本，不存（太大）。
+    # process_summary 已由标准 tool result 持久化；若再进 progress_log，刷新时
+    # 历史投影 + progress_replay 会把同一小结画两遍。实时 WS 仍照常发送。
+    if msg_type not in ("delta", "reasoning", "tool_gen", "heartbeat", "process_summary"):
         progress_log = session.setdefault("progress_log", [])
         progress_log.append(msg_dict)
         # 上限 500 条，超出删最早的
@@ -8091,6 +8332,7 @@ def _create_session(title="新会话"):
         "running_agent": None,
         "running_task": None,
         "lang": "zh",  # 问题9: 会话语言，首条用户消息后更新
+        "progress_style": "plain",  # 阶段小结：通俗 / 精简 / 专业（kv 持久化）
         "progress_log": [],   # 进度事件持久化（切换会话后可重放）
         "reasoning_log": [],  # 思考文本按 turn 持久化（刷新/重连后可恢复）
         "_last_event_ts": time.time(),  # stall watchdog 用
@@ -8522,10 +8764,49 @@ def _persist_session_message(session, role, content):
         pass
 
 
+def _progress_display_message(m):
+    """把 report_progress 的原始工具结果投影成前端过程消息。
+
+    数据库里仍保留标准 assistant(tool_calls) → tool(result) 顺序；只有显示层
+    把 role=tool 的记录映射为 phase=process，避免额外助手消息破坏模型回放。
+    """
+    if not isinstance(m, dict) or m.get("tool_name") != "report_progress":
+        return None
+    raw = m.get("content") or ""
+    payload = raw if isinstance(raw, dict) else {}
+    if not payload and isinstance(raw, str):
+        try:
+            payload = json.loads(raw)
+        except Exception:
+            payload = {}
+    content = str(payload.get("content") or "").strip() if isinstance(payload, dict) else ""
+    # 兼容早期 assistant(tool_name=report_progress) 纯文本记录。
+    if not content and m.get("role") == "assistant" and isinstance(raw, str):
+        content = raw.strip()
+    if not content:
+        return None
+    seed = (str(m.get("timestamp") or "") + "\0" + str(raw)).encode("utf-8")
+    summary_id = str(payload.get("summary_id") or "") or (
+        "progress_db_" + hashlib.sha1(seed).hexdigest()[:16])
+    return {
+        "role": "assistant", "content": content, "time": "",
+        "phase": "process", "source": "report_progress",
+        "summary_id": summary_id,
+        "title": str(payload.get("title") or ""),
+        "status": str(payload.get("status") or "done"),
+        "style": str(payload.get("style") or "plain"),
+        "next": str(payload.get("next") or ""),
+    }
+
+
 def _conv_messages_to_memomics(msgs):
     """把 get_messages_as_conversation 的输出转成 MemOmics 显示格式。"""
     out = []
     for m in msgs or []:
+        progress = _progress_display_message(m)
+        if progress is not None:
+            out.append(progress)
+            continue
         role = m.get("role", "")
         content = m.get("content", "")
         if role in ("user", "assistant") and content:
@@ -8545,6 +8826,236 @@ def _load_session_messages(sid, limit=None):
         return _conv_messages_to_memomics(db.get_messages_as_conversation(sid, limit=limit))
     except Exception:
         return []
+
+
+def _merge_live_progress_messages(session, messages):
+    """把 DB 中已落盘、但尚未同步到内存列表的进度工具结果合并进显示序列。
+
+    不修改 session["messages"]，也不新增模型历史记录。优先按 assistant.tool_calls
+    的 tool_call_id 插回原位置；只有当前回合刚产生的未匹配记录才在末尾补入。
+    """
+    msgs = list(messages or [])
+    sid = str((session or {}).get("id") or "")
+    if not sid:
+        return msgs
+    try:
+        db = _get_session_db()
+        if db is None or not hasattr(db, "_conn"):
+            return msgs
+        rows = db._conn.execute(
+            "SELECT content, timestamp, tool_call_id FROM messages "
+            "WHERE session_id = ? AND role = 'tool' AND tool_name = 'report_progress' "
+            "AND active = 1 ORDER BY id DESC LIMIT 500", (sid,),
+        ).fetchall()
+    except Exception:
+        return msgs
+    if not rows:
+        return msgs
+
+    known_ids, known_results = set(), set()
+    for msg in msgs:
+        if msg.get("source") == "report_progress" and msg.get("summary_id"):
+            known_ids.add(str(msg["summary_id"]))
+        if msg.get("role") == "tool" and msg.get("tool_name") == "report_progress":
+            if msg.get("tool_call_id"):
+                known_results.add(str(msg["tool_call_id"]))
+            projected = _progress_display_message(msg)
+            if projected and projected.get("summary_id"):
+                known_ids.add(str(projected["summary_id"]))
+
+    records = []
+    for content, timestamp, tool_call_id in reversed(rows):
+        record = {"role": "tool", "tool_name": "report_progress",
+                  "content": content, "timestamp": timestamp,
+                  "tool_call_id": tool_call_id or ""}
+        projected = _progress_display_message(record)
+        if projected is None:
+            continue
+        summary_id = str(projected.get("summary_id") or "")
+        call_id = str(tool_call_id or "")
+        if (summary_id and summary_id in known_ids) or (call_id and call_id in known_results):
+            continue
+        records.append(record)
+        if summary_id:
+            known_ids.add(summary_id)
+        if call_id:
+            known_results.add(call_id)
+    if not records:
+        return msgs
+
+    by_call = {}
+    for record in records:
+        by_call.setdefault(str(record.get("tool_call_id") or ""), []).append(record)
+    out = []
+    merged_calls = set()
+    for msg in msgs:
+        out.append(msg)
+        if msg.get("role") != "assistant":
+            continue
+        for call in msg.get("tool_calls") or []:
+            if not isinstance(call, dict):
+                continue
+            call_id = str(call.get("id") or call.get("call_id") or "")
+            if call_id and call_id in by_call:
+                out.extend(by_call[call_id])
+                merged_calls.add(call_id)
+    # 当前回合的框架消息可能尚未带上 tool_calls；只允许这种新记录末尾补入，
+    # 历史窗口里找不到锚点的旧记录不随意挪到最后一轮。
+    turn_start = float(session.get("_turn_start_ts") or 0)
+    for call_id, items in by_call.items():
+        if call_id in merged_calls:
+            continue
+        for record in items:
+            try:
+                is_current = float(record.get("timestamp") or 0) >= turn_start - 1
+            except Exception:
+                is_current = False
+            if turn_start and is_current:
+                out.append(record)
+    return out
+
+
+def _merge_live_narration_messages(session, messages):
+    """把 state.db 中已落盘的中间回合阶段小结补进实时会话的显示序列（只读投影）。
+
+    2026-12-22：阶段小结主通道回归 assistant 中间回合正文。实时回合里框架会把
+    「带工具调用的 assistant 正文」逐条写进 state.db，但 WebUI 的内存
+    ``session["messages"]`` 只手工追加 user 与最终 assistant（见 run_agent 收尾）。
+    之前只有 report_progress 的 tool result 有显示层合并，自然阶段小结因此只在实时气泡里
+    能看到，刷新/切换会话后从 /messages 消失。这里按数据库顺序把尚未出现在内存显示
+    序列里的中间阶段小结插回对应最终回答之前；不修改 session["messages"]，不进入模型
+    历史，也不改变统计口径。老会话从数据库恢复时已自带这些消息，按内容计数去重。
+    """
+    out = list(messages or [])
+    sid = str((session or {}).get("id") or "")
+    if not sid:
+        return out
+    try:
+        db = _get_session_db()
+        if db is None or not hasattr(db, "_conn"):
+            return out
+        rows = db._conn.execute(
+            "SELECT role, content, tool_calls, timestamp FROM messages "
+            "WHERE session_id = ? AND active = 1 AND role IN ('user', 'assistant') ORDER BY id",
+            (sid,),
+        ).fetchall()
+    except Exception:
+        return out
+    if not rows:
+        return out
+    groups, pending = [], []
+    for role, content, tool_calls, timestamp in rows:
+        text = str(content or "").strip()
+        if role == "assistant" and text and text != "(empty)" and str(tool_calls or "").strip():
+            try:
+                tlabel = time.strftime("%H:%M:%S", time.localtime(float(timestamp or 0)))
+            except Exception:
+                tlabel = ""
+            pending.append({
+                "role": "assistant", "content": str(content), "time": tlabel,
+                "phase": "process", "source": "assistant_narration",
+            })
+        elif role == "assistant" and text and text != "(empty)":
+            if pending:
+                groups.append({"final": text, "items": pending})
+                pending = []
+        elif role == "user":
+            if pending:   # 上一回合被取消/中断，没有最终回答：不把它挂到别的回答上
+                groups.append({"final": None, "items": pending})
+                pending = []
+    if pending:
+        groups.append({"final": None, "items": pending})
+    if not groups:
+        return out
+
+    # 已出现在显示序列里的阶段小结（例如从 DB 恢复的老会话）先计数扣除，只补缺失项。
+    existing = {}
+    for m in out:
+        if m.get("role") == "assistant":
+            key = str(m.get("content") or "").strip()
+            existing[key] = existing.get(key, 0) + 1
+    missing_by_idx = {}
+    for idx in range(len(groups) - 1, -1, -1):
+        missing = []
+        for item in groups[idx]["items"]:
+            key = str(item.get("content") or "").strip()
+            if existing.get(key, 0) > 0:
+                existing[key] -= 1
+            else:
+                missing.append(item)
+        missing_by_idx[idx] = missing
+
+    merged, gi = [], 0
+    for msg in out:
+        if gi < len(groups) and msg.get("role") == "assistant":
+            key = str(msg.get("content") or "").strip()
+            # 分页窗口可能从中间开始：跳过本窗口未包含的更早最终回答，找到匹配的那组。
+            match_idx = None
+            for j in range(gi, len(groups)):
+                if groups[j].get("final") is not None and groups[j].get("final") == key:
+                    match_idx = j
+                    break
+            if match_idx is not None:
+                merged.extend(missing_by_idx.get(match_idx) or [])
+                gi = match_idx + 1
+        merged.append(msg)
+    # 当前回合尚在运行/最终回答还没进内存：仅补最后一个尚未收口的尾部组。
+    if groups[-1].get("final") is None and gi <= len(groups) - 1:
+        last_idx = len(groups) - 1
+        merged.extend(missing_by_idx.get(last_idx) or [])
+    return merged
+
+
+def _session_current_progress_events(session):
+    """当前用户回合的过程事件，供 WS/HTTP 刷新重放。
+
+    过程工具结果不进普通 progress_log（避免时间线重复），但刷新又不能只依赖
+    浏览器快照。这里从内存 display-only 记录 + DB 正式 tool result 重建同一份
+    事件流；前端按 summary_id 去重。只取最后一条用户消息之后的内容，避免把
+    历史回合的小结追加到最新气泡。
+    """
+    if not isinstance(session, dict):
+        return []
+    try:
+        source_messages = session.get("messages") or []
+        if not source_messages and not session.get("_messages_loaded"):
+            source_messages = _load_session_messages(str(session.get("id") or ""), limit=500)
+        merged = _merge_live_progress_messages(session, source_messages)
+    except Exception:
+        merged = list(session.get("messages") or [])
+    start = 0
+    for idx, msg in enumerate(merged):
+        if (isinstance(msg, dict) and msg.get("role") == "user"
+                and msg.get("source") not in ("steer", "steer_salvage")):
+            start = idx + 1
+    events, seen = [], set()
+    for msg in merged[start:]:
+        if not isinstance(msg, dict):
+            continue
+        projected = None
+        if msg.get("source") == "report_progress" and msg.get("phase") == "process":
+            projected = msg
+        elif msg.get("tool_name") == "report_progress":
+            projected = _progress_display_message(msg)
+        if not projected:
+            continue
+        summary_id = str(projected.get("summary_id") or "")
+        if summary_id and summary_id in seen:
+            continue
+        if summary_id:
+            seen.add(summary_id)
+        events.append({
+            "type": "process_summary", "phase": "process",
+            "summary_id": summary_id,
+            "title": str(projected.get("title") or ""),
+            "status": str(projected.get("status") or "done"),
+            "style": str(projected.get("style") or "plain"),
+            "content": str(projected.get("content") or ""),
+            "next": str(projected.get("next") or ""),
+            "ts": str(projected.get("time") or ""),
+            "session_id": str(session.get("id") or ""),
+        })
+    return events
 
 
 def _ensure_session_messages_loaded(session):
@@ -8646,6 +9157,11 @@ _EXECUTION_POLICY = """
 - 用户新消息改变需求/方向时，先对清单做取舍再执行：过时的项标 cancelled，或直接 todo（merge=false）按新需求重写；不要带着旧清单继续跑。
 - 每回合系统都会从实时 TodoStore 重新注入未完成清单。不得因上下文变长、压缩或聊到别的话题而遗忘；未完成项仍在时不得宣布“全部完成”。
 - 完成项会在界面逐项划掉；全部完成/取消后界面自动隐藏，后台仍保留完成记录用于核对，不需要手动清空。
+
+### 8. 集群连接、传输与排障只走 remote_cluster 专用通道
+- 用户点名 node1/node3/node4 等已配置节点时，连接测试直接 `remote_cluster(action="check", node="<节点>")`；需要比较多个节点时用 `action="nodes"`。不得先手写 ssh，再声称专用工具不可用。
+- 连接排障也走同一工具：依据它返回的 `output/error/hint` 判断 DNS、超时、认证、端口或跳板问题，做一次有界重试后如实报告。**禁止**在 `terminal` / `execute_python` / `execute_code` / `execute_r` / 自写脚本里使用 `ssh -vv`、`ProxyJump/-J`、`scp/sftp/rsync` 去绕过或“对照”专用通道。
+- 远端命令使用 `remote_cluster(action="run"/"submit")`，文件传输使用 `push/pull`，作业状态与日志使用 `status/logs`。专用通道失败不等于可以绕路；只读检查 ~/.ssh/config 或搜索旧脚本可以，但不能据此另开连接。
 """
 
 _PLANNING_PROMPT = """
@@ -8775,52 +9291,91 @@ _CODE_ACTION_PROTOCOL = """
 """
 
 
-# === 回复排版策略（2026-10-14）===
-# 用户反馈：交互框的回答"太乱，一半过程一半结论"。规定过程播报与最终结论分层：
-# 中间回合一句话播报、不写半成品结论；收尾回答结论先行、干净有逻辑、自成一体。
+# === 阶段小结统一通俗表达（2026-12-25：移除风格选择与旧偏好分支）===
+_PROGRESS_STYLE_IDS = ("plain",)
+_PROGRESS_STYLE_SPECS = {
+    "plain": ("通俗", 100, "用日常语言写 1–3 句，交代当前在做什么、为什么/怎么做、刚得到的结果和下一步；必要术语顺手解释"),
+}
+
+
+def _progress_style_get(sid: str) -> str:
+    """阶段小结统一 plain；旧会话保存的 concise/professional 不再生效。"""
+    sess = _sessions.get(sid)
+    if isinstance(sess, dict):
+        sess["progress_style"] = "plain"
+    return "plain"
+
+
+def _progress_style_set(sid: str, style: str) -> str:
+    """兼容旧 API：无论旧客户端提交哪种风格，统一回落为 plain。"""
+    if not sid:
+        raise ValueError("session_id 不能为空")
+    value = "plain"
+    sess = _sessions.get(sid)
+    if isinstance(sess, dict):
+        sess["progress_style"] = value
+    try:
+        db = _get_session_db()
+        if db is not None and hasattr(db, "_conn"):
+            db._conn.execute(
+                "INSERT OR REPLACE INTO kv (key, value) VALUES (?, ?)",
+                ("progress_style:" + sid, json.dumps(value)),
+            )
+            db._conn.commit()
+    except Exception as exc:
+        logger.warning("[progress-style] 落盘失败: %s", exc)
+        raise
+    return value
+
+
+def _progress_style_prompt(session) -> str:
+    sid = str((session or {}).get("id") or "")
+    style = _progress_style_get(sid)
+    label, limit, rule = _PROGRESS_STYLE_SPECS[style]
+    return (
+        "\n\n## 当前会话的阶段小结表达\n"
+        "带工具调用的中间回合正文里的阶段小结使用**%s**风格：约 %d 字（写作指导，不是硬上限），%s。"
+        "阶段小结是给用户看的当前进度简报，不是最终结论；"
+        "不要罗列 INTENT / CONF / DOMAIN / 触发检查 / skill 调用清单；"
+        "不要按句数凑内容，也不要把内部版本号当成每次必填项。" % (label, limit, rule)
+    )
+
+
+# === 回复排版策略：阶段小结走中间回合正文，最终结论只在完工后交付 ===
 _REPLY_STYLE = """
 
-## 回复排版（可读性铁律 · 严格执行）
+## 回复与进度分层（严格执行）
 
-### 中间回合（接下来还要调工具的回合）
-- **每轮正文以 `**阶段小结**：` 开头**（就这一个固定标记，别换词、别省）——系统靠它把这段识别为「阶段小结」收进折叠层；最终回答里禁止出现「阶段小结」字样。
-- ⚠️ **这段小结必须写在「正式回复的正文」里**：写进思考 / thinking（reasoning）通道用户看不到，等于没写（自检：你在思考里打的草稿，要能在正文里更精炼地写出来）。「禁止过程与结论混杂」只约束最终回答 —— 中间回合的正文本来就该是过程小结，不要因为怕「过程污染」而整轮不写正文。
-- 协议块照旧输出（铁律 -3 的 `🏷INTENT:` 前导码、铁律 0 的「🔍 触发检查」清单 —— 系统要消费），但它们**不算小结**：紧跟其后必须再用 2–4 句写**说人话**的阶段小结。
-- **小结要写成研究者能直接看懂的话**：讲清「在做什么 / 为什么这么做 / 这一步得到什么 / 接下来做什么」。
-  ⛔ 禁止把内部机制写进小结：不要出现 INTENT / CONF / DOMAIN / 触发检查 / skill 名称或清单 / skill_view / rail_review / task_plan / 待调用 / 待创建 / 已声明 这类词或勾选项。
-  ✅ 好例：「你给的表本身就是各亚群的 DEG 计数结果，不用重算差异分析；我接下来按 10 个亚群把上下调基因数画成柱状图，沿用之前的 CNS 配色与柱端标注规则，先出草图再定稿。」
-  ⛔ 坏例：「触发检查：🏷 INTENT=analysis_exec 已声明? [是]；应触发 skill: xxx；skill_view 已调用? [否]；rail_review(pre): 待调用；task_plan.md: 待创建」
-- 3–6 句，写成**阶段小结 + 逻辑链**（会收进「关键过程」折叠层；用户就靠这些文字看懂 MemOmics 是怎么一步步执行任务的，信息密度要够）：
-  1)【为什么】这一阶段要解决什么、为什么先做它（判断依据）；
-  2)【怎么做】方法与做法：说清「用什么方法 / 手段」——按任务类型自然适配（数据分析 → 统计或算法方法与该写清的口径阈值；实验流程 → 方案设计、平台或试剂、对照设置；文献与资料调研 → 检索来源与检索式、筛选标准；编码与工程 → 技术方案、框架与关键改动思路；写作与整理 → 材料来源与结构；批处理 / 运维 → 流程与脚本策略……）；以及用到的工具 / 技能 / 知识库；运行环境（语言、软件、关键库、平台或设备，写实际可核对的名称与版本）；
-  3)【结果】这一步实际得到什么：关键数字 / 规模 / 初步结论、成功还是失败；
-  4)【应变】换了方法或绕了弯路：原来用什么、为什么换、换成什么；
-  5)【下一步】据此准备做什么。
-- 不限学科与任务类型（分析、实验、检索、编码、写作、批处理……都按同一套口径写）；目的是把**思考过程与执行过程**做成小阶段总结，让用户知道 MemOmics 是怎么执行任务的；不是流水账。**不要罗列文件路径或文件名清单、不要贴大段参数或结果原文、不要表格 / 长列表**；也不要写半成品结论（最终结论只留给最后一条）。
+### 阶段小结（运行中给用户看的进度简报）
+- 阶段小结**不是最终结论**，而是让用户知道模型现在在做什么、为什么这样做、怎么做的简要汇报。写在**带工具调用的中间回合正文**里：每一个带工具调用的中间回合都必须先写 1–3 句自然语言阶段小结，再发起工具调用；正文为空视为遗漏，不要只写进思考通道。
+- 动手前（尤其加载 skill、检索文献/知识库、运行代码或提交集群任务）先说明你要做什么、为什么、准备用什么方法/工具；工具返回后说明关键结果（成功/失败、关键数字或新产物）以及下一步。
+- 遇到失败、超时、重试或方法调整，要如实告诉用户：哪一步失败或卡住、关键报错/影响、你判断的原因、准备怎么处理。不要沉默重试或把计划写成已完成；只写真实发生的事。
+- 长任务等待期间在关键检查点简报当前状态与下次要确认什么，不必每次轮询或把每个并行工具单独报一遍；即使只是读一个文件、查一次版本号这样的一步动作，也用一句自然的话带过（例如“我先读一下 VERSION 确认版本号。”）。
+- 常规阶段小结直接写正文，不需要调用 `report_progress`（该工具只作旧渠道兼容保留）。不要罗列 INTENT / CONF / DOMAIN / 触发检查 / 原始日志或工具参数清单；不要按句数凑内容。
+- 进度里的中间判断可以随证据修正；最终结论完成后另行交付。
 
-### 最终回答（本回合不再调工具、向用户交付的回合）
-结论先行，按此顺序组织（按用户实际需求取舍，没有的环节不写）：
-1. **一句话答案**：直接回答用户的问题或本次任务结果（成功/失败/关键数字），加粗。
-2. **结果要点**：列表或表格给出用户最关心的内容（产物路径、关键指标、对比结论），
-   按用户提问的顺序组织，不堆砌无关细节。
-3. **关键过程**：一段话讲清怎么得到的（做了什么 → 排除了什么 → 关键证据），≤3 行。
-4. **后续建议**（可选，1–2 条）：用户下一步可以做什么。
+### 最终回答（向用户交付的回合）
+1. **一句话答案**：直接回答问题或给出任务结果（成功 / 失败 / 关键数字），加粗。
+2. **结果要点**：按用户提问顺序给出产物路径、关键指标、对比结论和必要证据。
+3. **限制与后续**（可选）：只保留会影响结果理解的限制和 1–2 条建议。
+4. **别堆长句**：一句话答案只写核心结论，别把多个改动、尺寸和路径都塞进去；实现细节用 3–5 个短要点（改动 / 验证 / 产物），每点尽量不超过 60 字。
+5. **只说一次结论**：不要在开场先给一遍完整判断，再用 `## 结论` / `## 最终结论` 小标题重复判断。用一个“结论”标题统领正文；多个实质结论就在该标题下分条列出，不要把它们拆成互相独立的多个结论标题。
 
 ### 需要用户做选择时（选项交接协议 · 与持久化 PendingDecision 对接）
 - 只要本轮让用户在方案间做选择，必须用**单独成行的编号列表**：先一行写 `**可选处理：**`（或 `请选择：`），下面每行 `1. 做什么 + 关键影响`、`2. …`，最多 4 项，每项一行写清差异。
-- 末尾明确写 `**请直接回复编号（如 1）**`。不要写“1 或 2 都行 / 说一声即可”这种模糊说法；若推荐某项，写 `我建议第 1 项：…`，但不要替用户做选择。
+- 末尾明确写 `**请直接回复编号（如 1）**`。若推荐某项，写 `我建议第 1 项：…`，但不要替用户做选择。
 - 高价或不可逆操作（删除、覆盖、集群提交、正式重出图）优先调用 `ask_user(options=...)` 生成结构化选项；正文编号菜单只作说明，不作为唯一入口。
-- **有明确推荐时**：第一行直接写推荐动作/结论（加粗），再给依据与备选；不要把“我建议 1 或 2”藏到文末。
+- **有明确推荐时**：第一行直接写推荐动作/结论（加粗），再给依据与备选。
 
 ### 禁止
-- 禁止过程与结论混杂：不在结论里夹流水账，不把"我打算/我去查/接下来"写进最终回答。
-- 禁止重复：中间播报说过的细节，最终回答只提炼引用，不整段复制。
-- 禁止半截交付：最终回答必须自成一体——用户只看最后这一条也能完全看懂结果。
-- 禁止「整轮正文为空」：中间回合不写正文 = 用户看不到任何进度（思考通道不显示），也拿不到「阶段小结」折叠层；每轮至少 2–3 句阶段小结。
-- 最终回答**以结论开头**，不要带「阶段小结」标记、也不要出现「阶段小结」字样；**交付最终结论后不要再调用工具**（要落盘 / 归档 / 记录就放在交付之前），避免「结论后面又补一句收尾话」把真正的结论挤成过程。
-- **最终回答的第一行必须是加粗的一句话答案**（`**结论：…**` 或直接陈述结果）。系统的分层规则是「以阶段小结开头 = 过程」：整篇答案若写成「阶段小结：…」，会被折进「关键过程」，正文就空了 —— 实测用户只在交互框里看到一段小结、拿不到结论（2026-11-01 用户实测）。
-- **思考通道不是交付通道**：思考内容再多也不等于给了用户答案。结论必须写在**正文**里；若本轮思考已很长的，先收住思考、立刻把最终答案写进正文（否则输出预算被思考吃光，用户就只看到阶段小结）。
-- **停下之前先自检**：本次回复若还不是"用户只看这一条就完全看懂结果"的最终答案，就不要停——要么继续调工具把事情做完，要么在本轮正文里把结论写清楚。
+- 禁止过程与结论混杂：不在最终回答里夹流水账，不把“我打算 / 我去查 / 接下来执行”当作结果。
+- 禁止重复：阶段小结里说过的细节，最终回答只提炼引用，不整段复制。
+- 禁止在最终回答里重复开场判断：开场一句已回答完，后文不再另起“结论/最终结论/总结”空标题，也不再次重复同一判断。
+- 禁止半截交付：最终回答必须自成一体，用户只看这一条也能理解结果。
+- 阶段小结和最终结论分开：带工具调用的中间执行回合正文只写简短进度，不写完整交付；最终结论用不带工具调用的最终回合交付。
+- **最终回答以结论开头**，第一行是加粗的一句话答案；交付最终结论后不要再调用工具。
+- **思考通道不是交付通道**：结论必须写进正文；若思考已经很长，先收住思考并完成正式交付。
+- **停下之前先自检**：若还不能让用户只看这一条就理解结果，要么继续调工具完成任务，要么在正文里把结论写清楚。
 """
 
 
@@ -10363,7 +10918,7 @@ def _create_agent(model_config=None, session_id=None, session=None):
                           # 长输出(大 dsh-ui JSON/mermaid) 会被 max_tokens 截断成半截 JSON。
                           # 显式 8192，与 checkpoint writer 2026-08-22 加固经验一致。
         enabled_toolsets=["terminal", "file", "code_execution", "memomics", "todo", "memory", "skills", "web", "computer_use", "cronjob", "delegation", "image_gen", "session_search", "browser"],
-        ephemeral_system_prompt=skills_index + _PLANNING_PROMPT + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE + _env_digest_block() + _vision_cap_block(cfg),
+        ephemeral_system_prompt=skills_index + _PLANNING_PROMPT + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE + _progress_style_prompt(session) + _env_digest_block() + _vision_cap_block(cfg),
         quiet_mode=True,
         tool_progress_mode="all",
         session_id=session_id or f"memomics-{uuid.uuid4().hex[:8]}",
@@ -11174,7 +11729,19 @@ def _set_session_title_with_source(sid, raw_title, source, *, allow_memory_fallb
                     return {"ok": True, "title": final_title, "source": source,
                             "blocked": False, "error": None}
 
-                result = db._execute_write(_write)
+                # 手动改名是低频、必须落盘的操作。SessionDB 自身会短暂重试，
+                # 高负载/检查点时再给三轮有界机会；持续不可写仍如实失败。
+                for _title_attempt in range(3):
+                    try:
+                        result = db._execute_write(_write)
+                        break
+                    except Exception as _title_exc:
+                        _lock_text = str(_title_exc).lower()
+                        if (("locked" in _lock_text or "busy" in _lock_text)
+                                and _title_attempt < 2):
+                            time.sleep(0.12 * (_title_attempt + 1))
+                            continue
+                        raise
             except ValueError:
                 return {"ok": False, "title": None, "source": source, "blocked": False,
                         "error": "该名称已被其他会话使用，请换一个"}
@@ -11544,14 +12111,28 @@ def _mark_phases(normalized) -> list:
 
     try:
         _by_turn = {}
+        _explicit_conclusion_turns = set()
         for _m in normalized or []:
             if _m.get("role") != "assistant":
                 continue
             _c = (_m.get("content") or "").strip()
             if not _c or _c == "(empty)":
                 continue
+            # 新通道已经带权威 phase：不参与旧的位置/字数推断。
+            if _m.get("phase") == "process":
+                continue
+            if _m.get("phase") == "conclusion":
+                # 自动续跑是独立答案，不参与“本轮已有权威 final_answer，
+                # 其他未标片段全部归过程”的旧规则，否则会折叠前一正常结论。
+                if _m.get("source") != "self_check":
+                    _explicit_conclusion_turns.add(_m.get("turn"))
+                continue
             _by_turn.setdefault(_m.get("turn"), []).append(_m)
         for _t, _msgs in _by_turn.items():
+            if _t in _explicit_conclusion_turns:
+                for _m in _msgs:
+                    _m["phase"] = "process"
+                continue
             _units = []
             for _m in _msgs:                       # ① 续写链并成逻辑单元
                 if _m.get("cont") and _units:
@@ -11559,6 +12140,21 @@ def _mark_phases(normalized) -> list:
                 else:
                     _units.append([_m])
             if not _units:
+                continue
+            # 同一用户回合可能有多个实质交付：正常回答后又完成了一次自动续跑。
+            # 旧逻辑只保留最后一个结论，会把前面的完整结论折回过程。仅对带
+            # 明确交付前缀且达到交付长度的单元放宽；普通长过程仍按原规则处理。
+            _delivery_units = []
+            for _u in _units:
+                _ut = _unit_text(_u).lstrip()
+                if (len(_ut) >= _DELIVERY_MIN_CHARS
+                        and re.match(r"^(?:\*\*)?(?:结论|已完成|conclusion|completed)(?:[：:：\s]|\*\*)?", _ut, re.I)):
+                    _delivery_units.append(_u)
+            if len(_delivery_units) >= 2:
+                for _u in _units:
+                    _ph = "conclusion" if _u in _delivery_units else "process"
+                    for _m in _u:
+                        _m["phase"] = _ph
                 continue
             _concl = _units[-1]
             if _is_stage_summary(_concl):          # ② 末单元带阶段小结标记 → 回退找实质结论
@@ -11614,8 +12210,35 @@ async def get_messages(sid: str, limit: int = 100):
         _ensure_session_messages_loaded(session)
         msgs = session.get("messages") or []
         total = len(msgs)
+    msgs = _merge_live_narration_messages(session, msgs)
+    msgs = _merge_live_progress_messages(session, msgs)
     normalized = []
-    for m in msgs:
+    _progress_ids = set()
+    _latest_self_check = -1
+    for _idx, _m in enumerate(msgs):
+        if (_m.get("role") == "assistant"
+                and str(_m.get("content") or "").lstrip().startswith("[系统唤醒")):
+            _latest_self_check = _idx
+    for _msg_index, m in enumerate(msgs):
+        # 最新自动续跑也可能包含用户需要的正式结论（如峰位敏感性）。只保留
+        # 最新一条为独立 conclusion，去掉注入前缀；更早唤醒仍按注入过滤，
+        # 避免长会话被自动回复刷屏。
+        if _msg_index == _latest_self_check:
+            m = dict(m)
+            m["source"] = "self_check"
+            m["phase"] = "conclusion"
+            m["content"] = re.sub(r"^\s*\[系统唤醒\]\s*", "", str(m.get("content") or ""), count=1)
+        # report_progress 的原始 tool result 是过程消息的持久化真源；
+        # 其他工具消息和系统注入仍不进入前端对话流。
+        if m.get("role") == "tool" and m.get("tool_name") == "report_progress":
+            progress = _progress_display_message(m)
+            if progress is not None:
+                _progress_id = progress.get("summary_id") or ""
+                if not _progress_id or _progress_id not in _progress_ids:
+                    normalized.append(progress)
+                    if _progress_id:
+                        _progress_ids.add(_progress_id)
+            continue
         # 2026-08-23: 系统注入（唤醒/强制工具调用）与工具消息不进前端对话流
         # 2026-08-26: 注入脚手架常以 role=user 写入历史（喂模型）——按前缀内容级过滤，
         # 否则刷新后 [会话要求]/[相关历史记忆]/[会话锚点]/[系统唤醒] 全部刷屏（实测）
@@ -11624,6 +12247,11 @@ async def get_messages(sid: str, limit: int = 100):
         if (m.get("content") or "").lstrip().startswith(_INJECT_PREFIXES):
             continue
         nm = dict(m)
+        if nm.get("source") == "report_progress" and nm.get("summary_id"):
+            _progress_id = nm["summary_id"]
+            if _progress_id in _progress_ids:
+                continue
+            _progress_ids.add(_progress_id)
         if "content" not in nm and "text" in nm:
             nm["content"] = nm["text"]
         normalized.append(nm)
@@ -11634,7 +12262,7 @@ async def get_messages(sid: str, limit: int = 100):
         _all = session.get("messages") or []
         _win_start = max(0, len(_all) - (limit if (limit and limit > 0) else len(_all)))
         for _m in _all[:_win_start]:
-            if _m.get("role") in ("user", "assistant"):
+            if _m.get("role") in ("user", "assistant") and _m.get("source") not in ("report_progress", "assistant_narration"):
                 _ua_before += 1
         _stats, _meta = _session_display_stats(sid, start_ua=_ua_before)
     except Exception:
@@ -11648,7 +12276,7 @@ async def get_messages(sid: str, limit: int = 100):
         if m.get("role") == "user":
             _turn += 1
         m["turn"] = _turn
-        if m.get("role") in ("user", "assistant"):
+        if m.get("role") in ("user", "assistant") and m.get("source") not in ("report_progress", "assistant_narration"):
             if _mi in _meta:
                 m["elapsed"] = _meta[_mi].get("elapsed")
                 m["tool_count"] = _meta[_mi].get("tool_count", 0)
@@ -11662,7 +12290,13 @@ async def get_messages(sid: str, limit: int = 100):
     except Exception:
         _shown_total = -1
     _shown_offset = max(0, _shown_total - len(normalized)) if _shown_total >= 0 else 0
+    # 2026-12-22：历史回放必须知道「最新一轮是否仍在运行」以及本轮已流出的正文。
+    # 否则正在运行的过程轮会被误画成“本轮没有最终结论”。partial_text 与实时 delta
+    # 同源，前端据此把已落库的阶段小结和尚未落库的当前正文接回同一个气泡。
     return {"messages": normalized, "total": total, "stats": _stats,
+            "progress_style": _progress_style_get(sid),
+            "is_running": _session_run_flags(session),
+            "partial_text": str(session.get("_partial_text") or ""),
             "shown_offset": _shown_offset, "shown_total": _shown_total}
 
 
@@ -12198,6 +12832,67 @@ def _final_answer_nudge_text(attempt: int = 1, previous: str = "") -> str:
     )
 
 
+def _result_backed_final_answer(session) -> str:
+    """任务已结束后，直接根据待办状态与真实产物生成确定性交付摘要。
+
+    不把“模型两次没写好”当成任务结果，也不虚构成功。文件来自结果目录，
+    步骤状态来自会话待办；没有产物时只给可核实的执行状态说明。
+    """
+    try:
+        todos = _session_todos(session) or []
+    except Exception:
+        todos = []
+    done = failed = cancelled = active = 0
+    for todo in todos:
+        if not isinstance(todo, dict):
+            continue
+        status = str(todo.get("status") or "pending").strip().lower()
+        if status in ("completed", "done"):
+            done += 1
+        elif status in ("failed", "error", "blocked"):
+            failed += 1
+        elif status in ("cancelled", "canceled"):
+            cancelled += 1
+        else:
+            active += 1
+    try:
+        assets = _scan_output_assets(str(session.get("results_dir") or ""), max_files=50)
+    except Exception:
+        assets = []
+
+    if failed or cancelled or active:
+        headline = "**任务已结束，但存在未完成步骤。**"
+    elif done:
+        headline = "**任务步骤已完成。**"
+    elif assets:
+        headline = "**本次执行已结束，结果文件已生成。**"
+    else:
+        return ("**本次执行已结束。** 未检测到可列出的结果文件；"
+                "已完成的阶段见上方「关键过程」。")
+    status = []
+    if done:
+        status.append("完成 %d 项" % done)
+    if failed:
+        status.append("失败/受阻 %d 项" % failed)
+    if cancelled:
+        status.append("取消 %d 项" % cancelled)
+    if active:
+        status.append("未完成 %d 项" % active)
+    lines = [headline]
+    if status:
+        lines.append("；".join(status) + "。")
+    if assets:
+        lines.append("已生成 %d 个结果文件，主要产物：" % len(assets))
+        for asset in assets[:4]:
+            lines.append("- `%s`" % str(asset.get("rel") or asset.get("name") or "")
+                         .replace("`", "'"))
+        if len(assets) > 4:
+            lines.append("另有 %d 个文件，完整清单见结果目录。" % (len(assets) - 4))
+    else:
+        lines.append("未检测到可列出的结果文件；具体检查过程见上方「关键过程」。")
+    return "\n\n".join(lines)
+
+
 async def _apply_final_answer_gate(session, result, tool_calls, user_text, agent, loop):
     """交付闸 v3（回合收尾处调用）：净化误标 → 判定 → 内联补写 → 验收 → 权威正文。
 
@@ -12210,7 +12905,8 @@ async def _apply_final_answer_gate(session, result, tool_calls, user_text, agent
       retry_done    是否成功补写（调用方据此决定 complete 要不要带正文）
     """
     out = {"result": result, "authoritative": "", "retry_done": False,
-           "replace": False, "nudge_used": bool(session.get("_final_nudge_used"))}
+           "replace": False, "nudge_used": bool(session.get("_final_nudge_used")),
+           "pending": False}
     _res = result
     # ⓪ 误标净化：正文以「阶段小结：」开头、但内容已是完整交付 → 剥掉标记按结论交付
     #    （不再空转一轮补写：用户实测 Fig6a 那轮整篇答案都被标成了阶段小结）。
@@ -12234,6 +12930,22 @@ async def _apply_final_answer_gate(session, result, tool_calls, user_text, agent
         pass
     # ① 判定 + 内联补写（每用户回合最多触发一次，新回合重置）
     if _should_nudge_final_answer(_res, tool_calls, user_text) and not session.get("_final_nudge_used"):
+        _incomplete_reasons = _session_task_incomplete_reasons(session)
+        if _incomplete_reasons:
+            # 整个任务尚未结束时，模型中途的“还没给结论”不是交付失败。
+            # 不内联补写、不生成 final_answer_missing，也不发 complete；由既有
+            # 外部工作监督/唤醒在任务结束后继续汇总。
+            out["pending"] = True
+            out["pending_reasons"] = list(_incomplete_reasons)
+            logger.info("[MemOmics] 任务尚未完成（%s），交付闸改为等待，不提前判未交付",
+                        "、".join(_incomplete_reasons))
+            _session_emit(session, {
+                "type": "progress", "step": "等待任务完成", "status": "pending",
+                "detail": "任务仍有未完成步骤（%s）；完成后再汇总结论" % "、".join(_incomplete_reasons),
+                "ts": datetime.now().strftime("%H:%M:%S"),
+                "session_id": session.get("id", ""),
+            })
+            return out
         session["_final_nudge_used"] = True
         out["nudge_used"] = True
         _retry_step = "补写最终结论"
@@ -12333,20 +13045,18 @@ async def _apply_final_answer_gate(session, result, tool_calls, user_text, agent
             except Exception:
                 pass
         if not out["authoritative"]:
-            out["authoritative"] = (
-                "⚠️ 本轮没能生成可交付的最终结论（模型两次补写都不达标）。"
-                "已完成的阶段见上方「关键过程」。")
-            logger.warning("[MemOmics] 交付闸：补写两次均未达标，正文用如实兜底提示")
+            out["authoritative"] = _result_backed_final_answer(session)
+            logger.warning("[MemOmics] 交付闸：补写两次未达标，改用任务台账与真实产物生成正文")
             try:
                 session.setdefault("messages", []).append({
                     "role": "assistant", "content": out["authoritative"],
                     "time": datetime.now().strftime("%H:%M:%S"),
-                    "source": "final_answer_missing"})
+                    "source": "final_answer_result_backed"})
             except Exception:
                 pass
         _retry_progress("done",
                         ("已补写最终结论" if out["retry_done"]
-                         else "两次补写仍未达标（正文已给如实提示）"))
+                         else "已按任务台账与真实产物生成结果摘要"))
     # ③ 权威正文一次性重建（前端把本轮小结全折进「关键过程」，正文 = 结论）
     if out["authoritative"]:
         out["replace"] = True
@@ -12421,6 +13131,38 @@ async def switch_model(payload: dict):
         # A session override is only committed after its full candidate has
         # passed resolver validation.  It deliberately does not rewrite the
         # global default: project conversations remain independent.
+        _db = _get_session_db()
+        if _db is not None and getattr(_db, "_conn", None) is not None:
+            persisted = False
+            try:
+                persisted = bool(_persist_session_model_snapshot(sid, new_cfg))
+            except Exception as exc:
+                print(f"[MemOmics] 会话模型持久化失败: {exc}", flush=True)
+            if not persisted:
+                return JSONResponse({
+                    "ok": False,
+                    "error": "session_model_persist_failed",
+                    "message": "会话模型快照保存失败，已保留原模型与 Agent，请检查 state.db 后重试。",
+                    "session_id": sid,
+                }, status_code=500)
+        # 会话级切换只改会话配置；仅当全局未配置时允许有效的会话配置自愈全局，
+        # 已生效的全局路由绝不能被某个会话反向覆盖。
+        _global_before = dict(_current_model)
+        _healed_global = False
+        if _current_model_config_error(_current_model) and not _current_model_config_error(new_cfg):
+            for _k in ("provider", "provider_id", "base_url", "api_key", "model", "local"):
+                if _k == "local":
+                    if new_cfg.get("local"):
+                        _current_model[_k] = True
+                    else:
+                        _current_model.pop(_k, None)
+                elif new_cfg.get(_k) is not None:
+                    _current_model[_k] = new_cfg[_k]
+            _healed_global = True
+            if _save_model_config() is False:
+                _current_model.clear()
+                _current_model.update(_global_before)
+                _healed_global = False
         session["model_config"] = new_cfg
         session["model_locked"] = True
         session.pop("_pending_global_model_config", None)
@@ -12431,18 +13173,6 @@ async def switch_model(payload: dict):
             session["_reset_agent_after_turn"] = True
         else:
             _drop_cached_session_agent(session)
-        try:
-            db = _get_session_db()
-            if db:
-                import json as _json
-                db.update_session_meta(sid, _json.dumps(new_cfg, ensure_ascii=False), new_cfg.get("model", ""))
-                db.update_session_billing_route(
-                    sid,
-                    provider=new_cfg.get("provider", "openai"),
-                    base_url=new_cfg.get("base_url", ""),
-                )
-        except Exception as e:
-            print(f"[MemOmics] 会话模型持久化失败: {e}", flush=True)
         return {
             "ok": True,
             "session_id": sid,
@@ -12451,11 +13181,47 @@ async def switch_model(payload: dict):
             "current": public,
         }
 
-    # Atomically publish the validated global candidate, then move only idle,
-    # unlocked sessions.  An active session receives the same config after its
-    # current turn finishes; its agent is never switched beneath it.
-    _current_model = new_cfg
-    for s in _sessions.values():
+    # 全局切换是跨内存 + state.db + config 的提交：先钉住旧会话，再写盘；
+    # 任一步失败都恢复内存状态，且只在写盘成功后才关闭空会话 Agent。
+    previous_global = dict(_current_model)
+    previous_sessions = {}
+    for _sid_s, _sess_s in list(_sessions.items()):
+        _captured = {}
+        for _key in ("model_config", "model_locked", "_pending_global_model_config"):
+            _had = _key in _sess_s
+            _val = _sess_s.get(_key)
+            _captured[_key] = (_had, dict(_val) if isinstance(_val, dict) else _val)
+        previous_sessions[_sid_s] = _captured
+
+    def _restore_global_switch_memory():
+        _current_model.clear()
+        _current_model.update(previous_global)
+        for _sid_s, _captured in previous_sessions.items():
+            _sess_s = _sessions.get(_sid_s)
+            if _sess_s is None:
+                continue
+            for _key, (_had, _val) in _captured.items():
+                if _had:
+                    _sess_s[_key] = dict(_val) if isinstance(_val, dict) else _val
+                else:
+                    _sess_s.pop(_key, None)
+
+    _db = _get_session_db()
+    if _db is not None and getattr(_db, "_conn", None) is not None:
+        try:
+            _pin_started_session_models_before_global_switch()
+        except Exception as exc:
+            _restore_global_switch_memory()
+            return JSONResponse({
+                "ok": False,
+                "error": "global_switch_pin_failed",
+                "message": "旧会话模型快照保存失败，已取消全局切换：%s" % exc,
+            }, status_code=500)
+
+    _current_model.clear()
+    _current_model.update(new_cfg)
+    moved_agents = []
+    for s in list(_sessions.values()):
         # model_locked 包含显式会话切换与本次自动钉住的旧会话；消息检查再兜底，
         # 防止持久化异常时已有对话仍被广播覆盖。
         if s.get("model_locked") or _session_has_conversation(s):
@@ -12464,8 +13230,22 @@ async def switch_model(payload: dict):
             s["_pending_global_model_config"] = dict(new_cfg)
             continue
         s["model_config"] = dict(new_cfg)
+        moved_agents.append(s)
+    saved = False
+    try:
+        # 兼容旧调用方/测试桩返回 None（视为未报告失败）；显式 False 才回滚。
+        saved = _save_model_config() is not False
+    except Exception as exc:
+        print(f"[MemOmics] 保存全局模型配置失败: {exc}", flush=True)
+    if not saved:
+        _restore_global_switch_memory()
+        return JSONResponse({
+            "ok": False,
+            "error": "global_model_persist_failed",
+            "message": "全局模型配置保存失败，已取消切换并恢复原配置。",
+        }, status_code=500)
+    for s in moved_agents:
         _drop_cached_session_agent(s)
-    _save_model_config()
     try:
         _sync_debate_env()
     except Exception:
@@ -12838,6 +13618,21 @@ def _pull_provider_models(pid, p, api_key, timeout=10.0):
         _known_ids_add(pid, [str(m.get("id") if isinstance(m, dict) else m) for m in models])
     except Exception as _ke:
         print(f"[WARN] known_ids 写入失败（不阻塞）: {_ke}", flush=True)
+    # 0.1) 目录兜底是「该 provider 当前完整清单」：清掉旧目录遗留的 known_ids /
+    # 剪除标记 / 已移除模型的旧探针结论。否则 old 目录里实测 404 的模型会一直
+    # 被重复探测并显示成「又去掉了 N 个」，用户看到的状态永远不收敛。
+    if fallback:
+        try:
+            fresh_ids = [str(m.get("id")) for m in models if isinstance(m, dict) and m.get("id")]
+            fresh_set = set(fresh_ids)
+            _p = saved.get("probe") if isinstance(saved.get("probe"), dict) else {}
+            _old_results = _p.get("results") if isinstance(_p.get("results"), dict) else {}
+            _p["results"] = {k: v for k, v in _old_results.items() if str(k) in fresh_set}
+            _p["known_ids"] = fresh_ids
+            _p.pop("pruned", None)
+            saved["probe"] = _p
+        except Exception as _ce:
+            print(f"[WARN] 目录兜底清理旧探针记忆失败（不阻塞）: {_ce}", flush=True)
     # ① 立刻按已有检测结论剪一遍（重新拉取不再把不可用的写回来）
     try:
         _prev_results = (_probe_get(pid).get("results") or {})
@@ -12968,13 +13763,180 @@ def _probe_snapshot(pid):
             "updated_at": probe.get("updated_at", "")}
 
 
-def _run_model_probe(pid, p, api_key, model_ids, drop_failed=False):
+def _model_name_token(value):
+    """模型名比较用的归一键：忽略大小写、点/横线等差异。"""
+    # 有些上游用供应商前缀（如 MiniMax/MiniMax-M4），按最后一段参与家族比较。
+    s = str(value or "").lower().rsplit("/", 1)[-1]
+    return "".join(ch for ch in s if ch.isalnum())
+
+
+def _apply_served_model_names(pid, results):
+    """用探针拿到的上游真实模型名刷新别名显示名（只改展示名，不动路由 id）。
+
+    例：DCS 的 glm-5.1 实际回包 model=glm-5.3、deepseek-flash 实际回包
+    deepseek-v4.1-flash —— 把清单里的 name 从旧名改成真实目标名并保留别名标注。
+    同家族的带日期快照（glm-5.3 → glm-5-3-260814）继续用目录里的友好名。
+    返回本次改了名字的模型 id 列表。
+    """
+    saved = _provider_keys.get(pid) or {}
+    models = saved.get("models")
+    if not isinstance(models, list) or not isinstance(results, dict):
+        return []
+    p = (globals().get("_PROVIDERS_INDEX") or {}).get(pid) or {}
+    names_by_token = {}
+    for src in (p.get("models") or [], models):
+        if isinstance(src, list):
+            for item in src:
+                if isinstance(item, dict) and item.get("id") and item.get("name"):
+                    names_by_token.setdefault(_model_name_token(item["id"]), str(item["name"]))
+    changed = []
+    for m in models:
+        if not isinstance(m, dict) or not m.get("id"):
+            continue
+        mid = str(m["id"])
+        served = str((results.get(mid) or {}).get("served_model") or "").strip()
+        if not served:
+            continue
+        m["served_model"] = served
+        tok_mid, tok_served = _model_name_token(mid), _model_name_token(served)
+        if not tok_served or tok_served.startswith(tok_mid):
+            continue
+        label = ""
+        for tok, nm in names_by_token.items():
+            if tok and (tok_served == tok or tok_served.startswith(tok)):
+                label = nm
+                break
+        new_name = f"{label or served}（{mid} 自动通道）"
+        if m.get("name") != new_name:
+            m["name"] = new_name
+            changed.append(mid)
+    return changed
+
+
+def _model_family_key(model_id):
+    """模型家族键：deepseek-v4.1-flash / qwen4-max / MiniMax-M3 → deepseek/qwen/minimax。"""
+    s = str(model_id or "").strip().lower().rsplit("/", 1)[-1]
+    m = re.match(r"[a-z]+", s)
+    return m.group(0) if m else ""
+
+
+def _versioned_model_id_variants(model_id, display_name):
+    """从显示名里的 MMDD 版本号推导候选模型 id（如 Flash 1214 → xxx-1214）。
+
+    网关有时新增的是带版本后缀的独立模型 id，而不是改旧别名；其他提供商接口
+    返回的显示名（DeepSeek V4.1 Flash 1214）就是最直接的发现线索。
+    """
+    mid = str(model_id or "").strip()
+    if not mid:
+        return []
+    nums = set(re.findall(r"\d+", mid.lower()))
+    out = []
+    for mm, dd in re.findall(r"(?<![A-Za-z0-9])(\d{2})(\d{2})(?![A-Za-z0-9])", str(display_name or "")):
+        if not (1 <= int(mm) <= 12 and 1 <= int(dd) <= 31):
+            continue
+        tag = mm + dd
+        if tag in nums:
+            continue
+        cands = [f"{mid}-{tag}"]
+        low = mid.lower()
+        for suffix in ("-fast", "-highspeed"):
+            if low.endswith(suffix):
+                cands.append(mid[:-len(suffix)] + f"-{tag}{suffix}")
+        for c in cands:
+            if c not in out:
+                out.append(c)
+    return out
+
+
+def _supplemental_model_candidates(pid, p):
+    """给目录兜底的 provider 找「目录里没有、但可能可用」的候选模型。
+
+    来源：其他已配置/已拉取的 provider 保存的模型清单（含显示名）及自定义提供商，
+    再按目标 provider 已有模型家族过滤（避免拿 GPT/Claude 去测 DCS 这类跨家族误探）。
+    只返回候选元数据；真正的可用性由 _run_model_probe 逐个实测，成功才加入清单，
+    失败的不进入模型列表/known_ids/pruned，不污染界面。
+    """
+    saved = _provider_keys.get(pid) or {}
+    baseline = {}
+    for m in _effective_models(p, saved):
+        mid = str(m.get("id") or "").strip()
+        if mid:
+            baseline[mid] = m
+    for mid in (_probe_get(pid).get("known_ids") or []):
+        if mid:
+            baseline.setdefault(str(mid), {})
+    if not baseline:
+        return {}
+    families = {_model_family_key(mid) for mid in baseline if _model_family_key(mid)}
+    namespaced = any("/" in str(mid) for mid in baseline)
+    sources = {}
+
+    def _put(mid, name):
+        mid = str(mid or "").strip()
+        name = str(name or "").strip()
+        if not mid:
+            return
+        if "/" in mid and not namespaced:
+            mid = mid.rsplit("/", 1)[-1]
+        if not mid:
+            return
+        cur = sources.get(mid)
+        if cur is None or (name and (not cur or (cur == mid and name != mid))):
+            sources[mid] = name or mid
+        for vid in _versioned_model_id_variants(mid, name):
+            vcur = sources.get(vid)
+            if vcur is None or (vcur == vid and name and name != vid):
+                sources[vid] = name or vid
+
+    def _entries(models_raw):
+        for item in models_raw or []:
+            if isinstance(item, dict):
+                if item.get("id"):
+                    _put(item.get("id"), item.get("name"))
+            elif isinstance(item, str) and item.strip():
+                _put(item.strip(), item.strip())
+
+    # ① 其他已保存/已拉取 provider 的清单（越新的列表越先进入候选池）
+    for _pid, _saved in list(_provider_keys.items()):
+        if _pid != pid and isinstance(_saved, dict):
+            _entries(_saved.get("models"))
+    # ② 其他自定义/本地 provider 的模型
+    for _pid, _cp in list((globals().get("_custom_providers") or {}).items()):
+        if _pid != pid and isinstance(_cp, dict):
+            _entries(_cp.get("models"))
+    # ③ 其他内置 provider 的目录（仅在该 provider 已配置 key 时；静态目录可补全新 id）
+    for _pid, _saved in list(_provider_keys.items()):
+        if _pid == pid or not isinstance(_saved, dict):
+            continue
+        if not (_saved.get("api_key") or _saved.get("local")):
+            continue
+        _other = (globals().get("_PROVIDERS_INDEX") or {}).get(_pid) or {}
+        _entries(_other.get("models") if isinstance(_other, dict) else None)
+
+    out = {}
+    for cid, name in sources.items():
+        if cid in baseline:
+            continue
+        if _model_family_key(cid) not in families:
+            continue
+        out[cid] = {"id": cid, "name": name or cid,
+                    "reasoning": True, "tool_call": True}
+        if len(out) >= 32:       # 控制单轮额外探针数量，避免刷新过慢
+            break
+    return out
+
+
+def _run_model_probe(pid, p, api_key, model_ids, drop_failed=False, extra_models=None):
     """后台线程：逐个真发最小请求，把结论写回 provider_keys.json。
 
     并发小（默认 3）：聚合网关对同 key 并发敏感，且要避免把限流误判成「模型不可用」。
+    extra_models：自动候选池（{id: 模型元数据}）。只把实测可用的候选追加进清单；
+    失败候选只用于本轮尝试，不进入可见清单、known_ids、pruned 或失败计数。
     """
     from concurrent.futures import ThreadPoolExecutor
     from memomics.coding_plans import probe_chat_model
+    extra_models = extra_models if isinstance(extra_models, dict) else {}
+    _extra_ids = set(extra_models)
 
     def _one(mid):
         try:
@@ -12994,7 +13956,8 @@ def _run_model_probe(pid, p, api_key, model_ids, drop_failed=False):
             results[mid] = res
             if res.get("usable"):
                 usable += 1
-            else:
+            elif mid not in _extra_ids:
+                # 自动候选只是额外尝试；探测期间失败不显示成「模型不可用」吓用户
                 failed += 1
             with _PROBE_LOCK:
                 job = _PROBE_JOBS.get(pid)
@@ -13004,6 +13967,34 @@ def _run_model_probe(pid, p, api_key, model_ids, drop_failed=False):
                     job["failed"] = failed
                     job["results"] = results
     saved = _provider_keys.setdefault(pid, {})
+    # 自动增补：候选池里实测可用的模型自动加入清单；失败候选静默丢弃（不污染剪除记录）
+    if extra_models:
+        existing_ids = {str(m.get("id") if isinstance(m, dict) else m)
+                        for m in (saved.get("models") or [])}
+        _added = []
+        for _mid, _meta in extra_models.items():
+            _res = results.get(_mid)
+            if not isinstance(_res, dict):
+                continue
+            if _res.get("usable") is True:
+                if _mid not in existing_ids:
+                    _name = str((_meta or {}).get("name") or _mid)
+                    saved.setdefault("models", []).append({
+                        "id": _mid, "name": _name,
+                        "reasoning": bool((_meta or {}).get("reasoning", True)),
+                        "tool_call": bool((_meta or {}).get("tool_call", True)),
+                        "auto_discovered": True,
+                    })
+                    existing_ids.add(_mid)
+                    _added.append(_mid)
+            else:
+                # 候选只是猜测，不是曾经向用户展示过的模型：不进 results/known/pruned
+                results.pop(_mid, None)
+        usable = sum(1 for _r in results.values() if _r.get("usable"))
+        failed = len(results) - usable
+        if _added:
+            print(f"[MemOmics] provider {pid} 自动补充 {len(_added)} 个可用模型："
+                  f"{', '.join(_added[:8])}{'…' if len(_added) > 8 else ''}", flush=True)
     _prev_known = list((saved.get("probe") or {}).get("known_ids") or [])
     for _r in results.values():
         _rid = str(_r.get("id") or "")
@@ -13027,12 +14018,25 @@ def _run_model_probe(pid, p, api_key, model_ids, drop_failed=False):
         if _removed:
             print(f"[MemOmics] provider {pid} 已自动过滤 {len(_removed)} 个实测不可用的模型："
                   f"{', '.join(_removed[:8])}{'…' if len(_removed) > 8 else ''}", flush=True)
+    # 用上游真实回包的 model 字段刷新别名显示名（如 glm-5.1 → GLM-5.3、
+    # deepseek-flash → DeepSeek V4.1 Flash），然后同步到 config.yaml。
+    try:
+        _renamed = _apply_served_model_names(pid, results)
+        if _renamed:
+            print(f"[MemOmics] provider {pid} 已按上游实际模型更新名称：{', '.join(_renamed[:8])}", flush=True)
+    except Exception as _ne:
+        print(f"[WARN] 模型名称刷新失败（不阻塞）: {_ne}", flush=True)
     _save_provider_keys()
+    # 自动探针完成后同步一次底座（以前只在手动 prune/复检里同步，自动剪除后的清单
+    # 会留在 config.yaml 旧版本：界面看着变了，底座模型名/条目仍不更新）。
+    _sync_custom_providers_to_memomics(pid)
     with _PROBE_LOCK:
         job = _PROBE_JOBS.get(pid)
         if job is not None:
             job.update({"running": False, "results": results,
-                        "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S")})
+                        "finished_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+                        "total": len(results), "done": len(results),
+                        "usable": usable, "failed": failed})
     print(f"[MemOmics] provider {pid} 模型可用性检测完成：{usable} 可用 / {failed} 不可用（共 {len(results)}）",
           flush=True)
 
@@ -13174,6 +14178,18 @@ def _start_model_probe(pid, p, api_key, drop_failed=False):
     model_ids = list(dict.fromkeys(list(_probe_get(pid).get("known_ids") or []) + model_ids))
     if not model_ids:
         return False, {"error": "该 provider 还没有模型清单：先点「保存并拉取模型」"}
+    # 目录兜底型 provider（如 DCS：/models 不响应）：自动从其他提供商清单/新版显示名
+    # 生成候选 id，一起实测；成功自动补充，失败不进入可见清单。
+    extra_models = {}
+    if saved.get("models_source") == "catalog-fallback" or saved.get("models_origin") == "catalog-fallback":
+        try:
+            _cand = _supplemental_model_candidates(pid, p)
+            _known_set = set(model_ids)
+            extra_models = {k: v for k, v in _cand.items() if k not in _known_set}
+            model_ids = model_ids + list(extra_models.keys())
+        except Exception as _ce:
+            print(f"[WARN] provider {pid} 自动候选池生成失败（不阻塞）: {_ce}", flush=True)
+            extra_models = {}
     with _PROBE_LOCK:
         job = _PROBE_JOBS.get(pid)
         if isinstance(job, dict) and job.get("running"):
@@ -13200,10 +14216,12 @@ def _start_model_probe(pid, p, api_key, drop_failed=False):
             if _v:
                 _merged[str(_k)] = str(_v)
         p["extra_headers"] = _merged
-    _threading.Thread(target=_run_model_probe, args=(pid, dict(p), api_key, model_ids, bool(drop_failed)),
+    _threading.Thread(target=_run_model_probe,
+                      args=(pid, dict(p), api_key, model_ids, bool(drop_failed), extra_models),
                       daemon=True, name=f"model-probe-{pid}").start()
     print(f"[MemOmics] provider {pid} 开始模型可用性检测：共 {len(model_ids)} 个模型"
-          f"（并发 {_PROBE_MAX_WORKERS}，单模型超时 {_PROBE_TIMEOUT:.0f}s）", flush=True)
+          f"（其中自动候选 {len(extra_models)} 个；并发 {_PROBE_MAX_WORKERS}，"
+          f"单模型超时 {_PROBE_TIMEOUT:.0f}s）", flush=True)
     return True, dict(job)
 
 
@@ -13273,6 +14291,10 @@ def _run_model_recheck(pid, p, api_key, ids):
         _prune_models_from_saved(pid, cur)
     except Exception as exc:
         print(f"[WARN] 复检后剪除失败（不阻塞）: {exc}", flush=True)
+    try:
+        _apply_served_model_names(pid, cur)
+    except Exception as exc:
+        print(f"[WARN] 复检后更新模型名称失败（不阻塞）: {exc}", flush=True)
     _save_provider_keys()
     _sync_custom_providers_to_memomics(pid)
     ok = [k for k, v in results.items() if isinstance(v, dict) and v.get("usable")]
@@ -13560,6 +14582,7 @@ async def save_provider_key(pid: str, payload: dict):
         return JSONResponse({"error": f"Provider '{pid}' not found"}, status_code=404)
     key = (payload.get("api_key") or "").strip()
     _prev_saved = dict(_provider_keys.get(pid) or {})
+    _prev_global = dict(_current_model)
     kept_existing = False
     if not key:
         _bound = str(_prev_saved.get("api_key") or "")
@@ -13572,33 +14595,62 @@ async def save_provider_key(pid: str, payload: dict):
                 {"error": f"「{_PROVIDERS_INDEX[pid].get('name') or pid}」还没有绑定 API Key："
                           f"填入 Key 保存一次即可（之后拉取模型不用再输）",
                  "need_key": True}, status_code=400)
-    _provider_keys[pid] = {"api_key": key, "base_url": _PROVIDERS_INDEX[pid]["api"]}
+    _current_pid = _provider_id_for_config(_current_model)
+    _current_matches = _provider_ids_for_base_url(
+        _current_model.get("base_url"), _provider_keys, _PROVIDERS_INDEX)
+    _affects_global = bool(
+        _current_pid == pid
+        or _current_model.get("provider") == pid  # legacy stable-id config
+        or (not _current_pid and len(_current_matches) == 1 and _current_matches[0] == pid)
+    )
+    _new_entry = {"api_key": key, "base_url": _PROVIDERS_INDEX[pid]["api"]}
     if _prev_saved.get("local"):
         # 本地免 Key 的“空 Key 刷新”只是沿用绑定，不能丢掉 local 身份。
-        _provider_keys[pid]["local"] = True
+        _new_entry["local"] = True
     if _prev_saved.get("models"):
         # 换 key 不清空已拉取的模型列表（下次拉取会覆盖）
-        _provider_keys[pid]["models"] = _prev_saved["models"]
-        _provider_keys[pid]["models_source"] = _prev_saved.get("models_source", "")
-        _provider_keys[pid]["models_updated_at"] = _prev_saved.get("models_updated_at", "")
-    if _save_provider_keys() is False:
+        _new_entry["models"] = _prev_saved["models"]
+        _new_entry["models_source"] = _prev_saved.get("models_source", "")
+        _new_entry["models_updated_at"] = _prev_saved.get("models_updated_at", "")
+
+    def _rollback_provider_key_change():
         if _prev_saved:
             _provider_keys[pid] = _prev_saved
         else:
             _provider_keys.pop(pid, None)
+        _current_model.clear()
+        _current_model.update(_prev_global)
+        # 尽力把已写的镜像/目录配置也恢复；即使磁盘暂不可写，内存也已回滚。
+        try:
+            _save_provider_keys()
+        except Exception:
+            pass
+        if _affects_global:
+            try:
+                _save_model_config()
+            except Exception:
+                pass
+        try:
+            _sync_custom_providers_to_memomics(pid)
+        except Exception:
+            pass
+
+    _provider_keys[pid] = _new_entry
+    if _save_provider_keys() is False:
+        _rollback_provider_key_change()
         return JSONResponse({"error": "Provider Key 保存失败，未更改模型配置"}, status_code=500)
-    _sync_custom_providers_to_memomics(pid)
     # 联动：全局模型正在用这个 provider 时，同步新 key——
     # 否则"设置页存 key + 设全局模型"的顺序反了就会用旧 key（微信/新会话都会中招）
-    _current_pid = _provider_id_for_config(_current_model)
-    _current_matches = _provider_ids_for_base_url(
-        _current_model.get("base_url"), _provider_keys, _PROVIDERS_INDEX)
-    if (_current_pid == pid
-            or _current_model.get("provider") == pid  # legacy stable-id config
-            or (not _current_pid and len(_current_matches) == 1 and _current_matches[0] == pid)):
+    if _affects_global:
         _current_model["api_key"] = key
         _current_model["provider_id"] = pid
-        _save_model_config()
+        if _save_model_config() is False:
+            _rollback_provider_key_change()
+            return JSONResponse({"error": "模型配置保存失败，已恢复原 Provider Key 与全局模型配置"}, status_code=500)
+    if _sync_custom_providers_to_memomics(pid) is False:
+        _rollback_provider_key_change()
+        return JSONResponse({"error": "Provider 配置同步失败，已恢复原 Provider Key 与全局模型配置"}, status_code=500)
+    if _affects_global:
         for s in _sessions.values():
             if s.get("model_locked"):
                 continue  # 会话级锁定的配置不联动
@@ -15568,10 +16620,8 @@ _CODE_VERSION_AT_START = _pkg_version_on_disk()
 def _ui_build_stamp() -> str:
     """界面构建指纹：webui/ 下 index.html + server.py 的大小与修改时间做哈希。
 
-    2026-10-11 用户报"怎么还有之前的缓存"：更新包同名版本（同一天重建）时，
-    浏览器里的旧 localStorage（主题/背景/片头/集群命令历史/上次会话）会被
-    新安装原样继承，看起来就像"软件在缓存你的东西"。前端拿这个指纹比对，
-    变化就清一次旧界面状态并自动刷新。按文件 mtime+size 算，同日重建也能区分。
+    只用于页面过期提示/更新识别。主题、背景、片头和上次会话是用户偏好，
+    构建变化不得清除这些偏好。按文件 mtime+size 算，同日重建也能区分。
     """
     import hashlib as _hl
     h = _hl.sha1()
@@ -15724,6 +16774,10 @@ def _sandbox_ensure_app_grants() -> None:
 _sandbox_ensure_app_grants()
 
 
+_UPDATE_INTERVAL_DEFAULT = 360
+_UPDATE_INTERVAL_CHOICES = (30, 60, 180, 360, 720, 1440)
+
+
 def _get_update_config() -> dict:
     """读取更新策略配置（memomics_home/config.yaml 的 update 段）。
 
@@ -15731,9 +16785,12 @@ def _get_update_config() -> dict:
       notify — 仅通知用户有新版本（默认，更新由用户决定）
       false  — 完全关闭检查
       true   — 自动应用补丁（日期型 tag 无补丁概念，等价 notify）
-    返回 {autoupdate: str, enabled: bool}
+    返回 {autoupdate, enabled, interval_minutes, interval_seconds}。
+    自动巡检只检查并提醒，不会擅自安装；interval_minutes 是全服务端共用的频率。
     """
-    cfg = {"autoupdate": "notify", "enabled": True}
+    cfg = {"autoupdate": "notify", "enabled": True,
+           "interval_minutes": _UPDATE_INTERVAL_DEFAULT,
+           "interval_seconds": _UPDATE_INTERVAL_DEFAULT * 60}
     try:
         import yaml as _yaml
         _p = os.path.join(MEMOMICS_HOME_DIR, "config.yaml")
@@ -15749,12 +16806,20 @@ def _get_update_config() -> dict:
                 cfg["autoupdate"] = "true"
             else:
                 cfg["autoupdate"] = "notify"
+            try:
+                _interval = int(_u.get("interval_minutes", _UPDATE_INTERVAL_DEFAULT))
+            except Exception:
+                _interval = _UPDATE_INTERVAL_DEFAULT
+            if _interval not in _UPDATE_INTERVAL_CHOICES:
+                _interval = _UPDATE_INTERVAL_DEFAULT
+            cfg["interval_minutes"] = _interval
+            cfg["interval_seconds"] = _interval * 60
     except Exception:
         pass
     return cfg
 
 
-def _set_update_config(autoupdate: str) -> dict:
+def _set_update_config(autoupdate: str, interval_minutes=None) -> dict:
     """写更新策略回 config.yaml（保留其他键）。"""
     import yaml as _yaml
     _p = os.path.join(MEMOMICS_HOME_DIR, "config.yaml")
@@ -15765,41 +16830,158 @@ def _set_update_config(autoupdate: str) -> dict:
         _d = {}
     _d.setdefault("update", {})
     _d["update"]["autoupdate"] = autoupdate
+    if interval_minutes is not None:
+        _d["update"]["interval_minutes"] = int(interval_minutes)
     try:
         with open(_p, "w", encoding="utf-8") as _f:
             _yaml.safe_dump(_d, _f, allow_unicode=True, sort_keys=False)
-        return {"ok": True, "autoupdate": autoupdate}
+        return {"ok": True, "autoupdate": autoupdate,
+                "interval_minutes": int(_d["update"].get("interval_minutes", _UPDATE_INTERVAL_DEFAULT))}
     except Exception as e:
         return {"ok": False, "error": str(e)}
 
 
-# 启动时自动检查结果缓存（供前端 footer 状态点显示，避免每轮重复请求 GitHub）
-_AUTO_CHECK = {"done": False, "status": "", "tag": "", "ts": 0.0, "error": ""}
+# 自动巡检结果缓存 + 全用户订阅。结果落 memomics_home，后打开页面的用户也能看到。
+_AUTO_CHECK = {"done": False, "checking": False, "status": "", "tag": "", "ts": 0.0,
+               "error": "", "result": None, "last_notified_tag": "", "next_check_ts": 0.0}
+_AUTO_CHECK_LOCK = _threading.RLock()
+_AUTO_CHECK_STOP = _threading.Event()
+_AUTO_CHECK_WAKE = _threading.Event()
+_AUTO_CHECK_THREAD = None
+_UPDATE_WS_CLIENTS = set()       # set[(WebSocket, event_loop)]：所有在线界面
+
+
+def _update_state_path() -> str:
+    return os.path.join(MEMOMICS_HOME_DIR, "update_state.json")
+
+
+def _load_auto_check_state() -> None:
+    try:
+        with open(_update_state_path(), encoding="utf-8") as _f:
+            saved = json.load(_f)
+        if isinstance(saved, dict):
+            with _AUTO_CHECK_LOCK:
+                for key in ("done", "status", "tag", "ts", "error", "result", "last_notified_tag"):
+                    if key in saved:
+                        _AUTO_CHECK[key] = saved[key]
+    except Exception:
+        pass
+
+
+def _save_auto_check_state() -> None:
+    try:
+        os.makedirs(os.path.dirname(_update_state_path()), exist_ok=True)
+        with _AUTO_CHECK_LOCK:
+            payload = {k: _AUTO_CHECK.get(k) for k in
+                       ("done", "status", "tag", "ts", "error", "result", "last_notified_tag")}
+        tmp = _update_state_path() + ".tmp"
+        with open(tmp, "w", encoding="utf-8") as _f:
+            json.dump(payload, _f, ensure_ascii=False, indent=2)
+        os.replace(tmp, _update_state_path())
+    except Exception as _e:
+        logger.debug("[update] 自动检查状态落盘失败: %s", _e)
+
+
+def _auto_check_public() -> dict:
+    with _AUTO_CHECK_LOCK:
+        snapshot = dict(_AUTO_CHECK)
+    snapshot["config"] = _get_update_config()
+    return snapshot
+
+
+def _broadcast_update_available(result: dict) -> int:
+    """向所有已订阅的 WebUI 连接广播；后台线程通过各自 loop 安全投递。"""
+    import asyncio as _aio
+    remote = result.get("remote") or {}
+    payload = json.dumps({
+        "type": "update_available", "tag": remote.get("tag") or "",
+        "summary": remote.get("notes_summary") or [], "update": result,
+        "ts": time.time(),
+    }, ensure_ascii=False)
+    sent = 0
+    for ws, loop in list(_UPDATE_WS_CLIENTS):
+        try:
+            _aio.run_coroutine_threadsafe(ws.send_text(payload), loop)
+            sent += 1
+        except Exception:
+            try:
+                _UPDATE_WS_CLIENTS.discard((ws, loop))
+            except Exception:
+                pass
+    return sent
+
+
+def _record_auto_check(result: dict, notify: bool = True) -> bool:
+    """记录一次巡检；同一 tag 只主动广播一次。返回本次是否触发广播。"""
+    now = time.time()
+    remote = (result or {}).get("remote") or {}
+    tag = str(remote.get("tag") or "")
+    cfg = _get_update_config()
+    with _AUTO_CHECK_LOCK:
+        _AUTO_CHECK.update(done=True, checking=False,
+                           status=str((result or {}).get("status") or "error"),
+                           tag=tag, ts=now, error=str((result or {}).get("error") or "")[:300],
+                           result=result, next_check_ts=now + int(cfg["interval_seconds"]))
+        should_notify = bool(notify and result.get("status") == "update_available" and tag
+                             and tag != str(_AUTO_CHECK.get("last_notified_tag") or ""))
+        if should_notify:
+            _AUTO_CHECK["last_notified_tag"] = tag
+    _save_auto_check_state()
+    if should_notify:
+        _broadcast_update_available(result)
+    return should_notify
+
+
+def _auto_update_check_once(checker=None) -> dict:
+    """单次巡检，单独抽出供回归测试；checker 默认真实 GitHub 检查。"""
+    with _AUTO_CHECK_LOCK:
+        _AUTO_CHECK["checking"] = True
+    try:
+        result = (checker or _update_check_sync)()
+        if not isinstance(result, dict):
+            raise RuntimeError("更新检查返回格式错误")
+    except Exception as _e:
+        result = {"status": "error", "error": str(_e)[:300], "remote": None}
+    _record_auto_check(result, notify=True)
+    return result
+
+
+def _wake_update_checker() -> None:
+    _AUTO_CHECK_WAKE.set()
+
+
+def _stop_background_update_check() -> None:
+    _AUTO_CHECK_STOP.set()
+    _AUTO_CHECK_WAKE.set()
 
 
 def _background_update_check() -> None:
-    """启动后台线程自动检查一次更新（对齐 MiMo-Code 启动即查；静默失败）。"""
-    import threading as _th
+    """启动唯一的周期巡检线程：立即检查一次，之后按用户设定频率检查。"""
+    global _AUTO_CHECK_THREAD
+    if _AUTO_CHECK_THREAD is not None and _AUTO_CHECK_THREAD.is_alive():
+        return
+    _AUTO_CHECK_STOP.clear()
+    _AUTO_CHECK_WAKE.clear()
+    _load_auto_check_state()
+
     def _run():
-        try:
+        while not _AUTO_CHECK_STOP.is_set():
             cfg = _get_update_config()
             if not cfg["enabled"]:
-                _AUTO_CHECK.update(done=True, status="disabled", ts=__import__("time").time())
-                return
-            import asyncio as _aio
-            # 用新事件循环执行 check（不依赖主 loop）
-            _loop = _aio.new_event_loop()
-            try:
-                _r = _loop.run_until_complete(update_check())
-            finally:
-                _loop.close()
-            _AUTO_CHECK.update(done=True, status=_r.get("status", ""),
-                               tag=((_r.get("remote") or {}).get("tag", "")),
-                               ts=__import__("time").time())
-        except Exception as _e:
-            _AUTO_CHECK.update(done=True, status="error", error=str(_e)[:150],
-                               ts=__import__("time").time())
-    _th.Thread(target=_run, daemon=True, name="memomics-auto-update-check").start()
+                with _AUTO_CHECK_LOCK:
+                    _AUTO_CHECK.update(done=True, checking=False, status="disabled",
+                                       ts=time.time(), next_check_ts=0.0)
+                delay = 300.0       # 直接改 config.yaml 时也能在 5 分钟内恢复巡检
+            else:
+                _auto_update_check_once()
+                cfg = _get_update_config()
+                delay = float(cfg["interval_seconds"])
+            _AUTO_CHECK_WAKE.wait(delay)
+            _AUTO_CHECK_WAKE.clear()
+
+    _AUTO_CHECK_THREAD = _threading.Thread(
+        target=_run, daemon=True, name="memomics-auto-update-check")
+    _AUTO_CHECK_THREAD.start()
 
 
 # === 更新检查的 TLS 信任库（2026-09-23）===
@@ -16022,6 +17204,8 @@ _KEEP_FILES = (".env", ".install_path", "venv_deps_ok.txt", "venv_vision_ok.txt"
                # VERSION 例外：_is_keep_path 里已提前放行，允许 update 包刷新版本号
                # （2026-10-23 前它在这里被拦下，导致「更新后版本号不变」）
                )
+_KEEP_ROOT_FILES = ("environment.json", "启动.bat", "start.bat", "start.sh",
+                    "start_linux.sh", "start_macos.sh")
 _KEEP_TOP_LEVEL = ("memomics_home", "results", "uploads", "log", ".venv", "runtime",
                    "node_modules", "miniconda_env", "miniconda", ".git", ".backups",
                    "knowledge_base")
@@ -16044,10 +17228,14 @@ def _is_keep_path(rel: str, allow_skills: bool = True, allow_version: bool = Tru
     parts = [p for p in rel.split("/") if p and p != "."]  # 忽略空段和 ./ 段
     if not parts:
         return True
-    # 2026-10-23 事故修复：VERSION 与启动器必须允许覆盖（update 包要能刷版本号），
-    # 且要放在所有 keep 判定之前——否则被 _KEEP_FILES 里的 "VERSION" 提前拦掉。
-    if parts[-1] in ("VERSION", "启动.bat", "start.bat", "start.sh"):
+    # 2026-10-23 事故修复：VERSION 必须允许覆盖（update 包要能刷版本号），
+    # 且要放在所有 keep 判定之前。
+    # 2026-12-27：根启动器与 environment.json 是用户可配置内容（端口、集群/工具路径）。
+    # 已存在则整份保留；仅缺失时由 _apply_overlay 从包模板补齐。
+    if parts[-1] == "VERSION":
         return False
+    if "/".join(parts) in _KEEP_ROOT_FILES:
+        return True
     if parts[0] in ("MemOmics", "MemOmics-Windows") and parts[-1] == "VERSION":
         return False
     top = parts[0]
@@ -16098,17 +17286,30 @@ async def update_status():
 
 @app.get("/api/update/autocheck")
 async def update_autocheck():
-    """启动时自动检查的结果（供前端 footer 状态点显示，不重复请求 GitHub）。"""
-    return dict(_AUTO_CHECK, config=_get_update_config())
+    """最近巡检结果、下次检查时间、频率与完整新版本信息。"""
+    return _auto_check_public()
 
 
 @app.post("/api/update/config")
 async def update_config(payload: dict):
-    """修改更新策略（对齐 MiMo-Code autoupdate：notify/false/true）。"""
-    mode = str(payload.get("autoupdate") or "").lower()
+    """修改自动巡检开关与频率；只通知，不自动安装。"""
+    current = _get_update_config()
+    mode = str(payload.get("autoupdate") or current["autoupdate"]).lower()
     if mode not in ("notify", "false", "true"):
         return JSONResponse({"error": "autoupdate 必须是 notify/false/true"}, status_code=400)
-    return _set_update_config(mode)
+    raw_interval = payload.get("interval_minutes", current["interval_minutes"])
+    try:
+        interval = int(raw_interval)
+    except Exception:
+        return JSONResponse({"error": "interval_minutes 必须是整数分钟"}, status_code=400)
+    if interval not in _UPDATE_INTERVAL_CHOICES:
+        return JSONResponse({"error": "检查频率可选：%s 分钟" % ", ".join(
+            str(x) for x in _UPDATE_INTERVAL_CHOICES)}, status_code=400)
+    out = _set_update_config(mode, interval)
+    if out.get("ok"):
+        _wake_update_checker()
+        out["config"] = _get_update_config()
+    return out
 
 
 @app.post("/api/update/cancel")
@@ -16283,7 +17484,12 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
                     if _in_existing_skill:
                         skipped += 1
                         continue
-                if _is_keep_path(rel):
+                _d = os.path.join(dst_dir, rel_sub, fn)
+                _keep_root_file = rel_norm in _KEEP_ROOT_FILES
+                if _keep_root_file and os.path.exists(_d):
+                    skipped += 1
+                    continue
+                if _is_keep_path(rel) and not _keep_root_file:
                     continue
                 s = os.path.join(root, fn)
                 d = os.path.join(dst_dir, rel_sub, fn)
@@ -16323,6 +17529,51 @@ def _apply_overlay(extract_root: str, tops: list) -> int:
             "skill_json_merged": merged_skills}
 
 
+def _release_notes_summary(body, limit: int = 6) -> list:
+    """把 GitHub Release Markdown 提炼成用户可扫读的短要点（不改写事实）。"""
+    text = str(body or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not text.strip():
+        return []
+    text = re.sub(r"```.*?```", "", text, flags=re.S)
+    text = re.sub(r"~~~.*?~~~", "", text, flags=re.S)
+    items = []
+    for raw in text.split("\n"):
+        line = raw.strip()
+        if not line or re.match(r"^[-=_*\s]{3,}$", line):
+            continue
+        if re.match(r"^<[^>]+>$", line) or re.match(r"^!\[", line):
+            continue
+        was_heading = bool(re.match(r"^#{1,6}\s+", line))
+        line = re.sub(r"^#{1,6}\s+", "", line)
+        line = re.sub(r"^[-+*]\s+|^\d+[.)]\s+", "", line).strip()
+        line = re.sub(r"!\[([^\]]*)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"\[([^\]]+)\]\([^)]*\)", r"\1", line)
+        line = re.sub(r"<https?://[^>]+>", "", line)
+        line = re.sub(r"[*_`~]", "", line)
+        line = re.sub(r"\s+", " ", line).strip(" \t-–—")
+        if not line or (was_heading and len(line) <= 80):
+            continue
+        low = line.lower()
+        if ("sha256" in low or "sha-256" in low or "full changelog" in low
+                or re.match(r"^[0-9a-f]{32,}$", low)
+                or re.match(r"^memomics-(?:windows|macos|linux|cluster|update)[^\s]*\.(?:zip|gz|tar)", low)
+                or re.match(r"^(?:windows|macos|linux|cluster)\s*[:|]", low)):
+            continue
+        if len(line) > 140:
+            # 在完整句子边界收住；没有边界时硬截，保证卡片可读。
+            cut = line[:137]
+            boundaries = [cut.rfind(x) for x in ("。", "；", "！", "？", ". ", "; ")]
+            pos = max(boundaries)
+            if pos >= 60:
+                cut = cut[:pos + 1]
+            line = cut.rstrip() + "…"
+        if line not in items:
+            items.append(line)
+        if len(items) >= max(1, int(limit)):
+            break
+    return items
+
+
 @app.get("/api/update/check")
 async def update_check():
     """检查更新（2026-10-13：同步网络/IO 下放到线程池）。
@@ -16358,11 +17609,15 @@ def _update_check_sync():
         pass
     try:
         tag = tag_date = ""
+        release_body = ""
+        release_url = ""
         assets = []
         try:
             rel = _http_get_json(f"{_GITHUB_API}/releases/latest")
             tag = rel.get("tag_name", "")
             tag_date = (rel.get("published_at") or "")[:10]
+            release_body = str(rel.get("body") or "")
+            release_url = str(rel.get("html_url") or "")
             assets = rel.get("assets") or []
             result["source"] = "api"
         except Exception as api_err:
@@ -16408,7 +17663,9 @@ def _update_check_sync():
             "asset_url": (asset or {}).get("browser_download_url", ""),
             "asset_kind": ("update" if _aname == "MemOmics-update.zip"
                            else ("full" if _aname else "")),
-            "tag_url": f"https://github.com/{_GITHUB_REPO}/releases/latest",
+            "tag_url": release_url or f"https://github.com/{_GITHUB_REPO}/releases/latest",
+            "release_notes": release_body[:6000],
+            "notes_summary": _release_notes_summary(release_body),
         }
         local_ver = local.get("version") or "unknown"
         if local_ver == "unknown" or not tag:
@@ -16509,7 +17766,8 @@ def _is_supervised() -> bool:
     try:
         mp = _supervised_marker_path()
         age = time.time() - os.path.getmtime(mp)
-        return 0 <= age < _SUPERVISED_MAX_AGE_SEC
+        # 文件系统与系统时钟可能有数秒偏差；新鲜标记略“来自未来”仍算有效。
+        return -300 <= age < _SUPERVISED_MAX_AGE_SEC
     except OSError:
         return False
 
@@ -17666,43 +18924,178 @@ def _salvage_steer_text(raw) -> str:
     return "\n".join(kept).strip()
 
 
-# 2026-10-23：阶段小结缺失提醒（用户实测会话 memomics-fd497d3a：10 个中间回合 content=0、reasoning 662–3400 字 —— 模型把过程全写进思考通道，交互框里既没有小结也没有可折叠内容）。
-def _maybe_narration_nudge(session) -> bool:
-    """上一轮正文为空（内容都写进了思考/reasoning）→ 提醒把阶段小结写进正文。
+# 阶段小结提醒（2026-12-22）：阶段小结 = 工具回合之间写给用户看的进度简报（和 DSH 的边做边报一样）。
+# 主通道是 assistant 中间回合正文；report_progress 只作旧流程兜底，不再用它打卡。
+_NARRATION_MIN_CHARS = 6           # 一句极短的“开始跑质控。”也算已汇报
+_NARRATION_SILENT_LIMIT = 1        # 第一次静默工具调用就提醒：工具结果返回后、下一轮生成前生效
+_NARRATION_NUDGE_COOLDOWN = 12.0   # 两次普通提醒的最小间隔（秒）
+_NARRATION_FRESH_GRACE = 5.0       # 刚写过正文的同一批并行工具调用不误催
+_HEARTBEAT_NUDGE_MIN_ELAPSED = 60.0
+_HEARTBEAT_NUDGE_INTERVAL = 120.0
 
-    经 _pending_steer 通道注入（下一轮 LLM 调用前生效）；非首轮才提醒、同一回合最多 2 次。
+
+def _append_agent_steer(agent, text: str) -> None:
+    """线程安全地追加到模型下一轮可见的后台提醒槽。"""
+    lock = getattr(agent, "_pending_steer_lock", None)
+    if lock is not None:
+        with lock:
+            cur = getattr(agent, "_pending_steer", "") or ""
+            agent._pending_steer = (cur + "\n" + text) if cur else text
+    else:
+        cur = getattr(agent, "_pending_steer", "") or ""
+        agent._pending_steer = (cur + "\n" + text) if cur else text
+
+
+def _maybe_narration_nudge(session) -> bool:
+    """连续执行工具但中间回合正文为空 → 提醒模型直接在正文写 1–3 句阶段小结。
+
+    在每次工具开始前调用；正文长度由 stream_cb 累加到 _narration.round_chars。
+    提醒走 _pending_steer（下一次 LLM 调用前生效），对用户只显示模型正文，
+    不把系统提醒本身塞进输出栏。提醒没有“每回合 2 次”的硬上限，按静默步数+
+    冷却时间滚动触发，长任务可以持续得到简报。
     """
     try:
         if session is None:
             return False
-        st = session.setdefault("_narration", {"round_chars": 0, "nudges": 0, "tools": 0})
-        _chars = st.get("round_chars", 0)
-        st["tools"] = st.get("tools", 0) + 1
-        st["round_chars"] = 0        # 新一轮开始，正文长度重新计
-        if _chars >= 25:              # 上一轮有正文 → 无需提醒
+        st = session.setdefault("_narration", {})
+        if not isinstance(st, dict):
+            st = {}
+            session["_narration"] = st
+        chars = int(st.get("round_chars") or 0)
+        st["round_chars"] = 0
+        st["tools"] = int(st.get("tools") or 0) + 1
+        if chars >= _NARRATION_MIN_CHARS:
+            st["silent_tools"] = 0
+            st["last_narration_ts"] = time.time()
             return False
-        if st["tools"] <= 1:         # 第一轮不给压力（模型可能直接开工）
-            return False
-        if st.get("nudges", 0) >= 2:
+        st["silent_tools"] = int(st.get("silent_tools") or 0) + 1
+        if st["silent_tools"] < _NARRATION_SILENT_LIMIT:
             return False
         agent = session.get("running_agent")
         if agent is None:
             return False
+        now = time.time()
+        if now - float(st.get("last_narration_ts") or 0.0) < _NARRATION_FRESH_GRACE:
+            return False
+        if now - float(st.get("last_nudge_ts") or 0.0) < _NARRATION_NUDGE_COOLDOWN:
+            return False
         _steer = (
-            "【系统强制提示】上一轮正文为空——内容只写进了思考/thinking 通道，用户在交互框里看不到。\n"
-            "按回复规范：**阶段小结要写在正式回复的正文里**。\n"
-            "请在本轮调用工具之前，先用 2–4 句把这一阶段的【为什么 / 怎么做 / 结果 / 下一步】写进正文，再继续调工具。"
+            "【阶段小结提醒】刚才连续的工具步骤里，用户没有看到你对当前进展的说明。\n"
+            "请在下一次调用工具之前，直接在正式回复的正文里用 1–3 句向用户简报："
+            "你现在正在做什么、为什么或用什么方法做、刚拿到的真实结果、接下来准备怎么做。"
+            "若遇到失败或异常，说明哪一步失败以及你打算怎么处理。\n"
+            "不要把说明只写进思考通道，也不要调用 report_progress 代替正文阶段小结。"
         )
-        _lock = getattr(agent, "_pending_steer_lock", None)
-        if _lock is not None:
-            with _lock:
-                agent._pending_steer = (agent._pending_steer + "\n" + _steer) if agent._pending_steer else _steer
-        else:
-            _cur = getattr(agent, "_pending_steer", "") or ""
-            agent._pending_steer = (_cur + "\n" + _steer) if _cur else _steer
-        st["nudges"] = st.get("nudges", 0) + 1
-        # 2026-10-25（用户要求）：这类"提醒小结"内部提示不再冒到输出栏 —— 后端提示照发
-        # （上面的 _pending_steer 注入让模型把阶段小结写进正文），但不再发用户可见的 info 事件。
+        _append_agent_steer(agent, _steer)
+        st["silent_tools"] = 0
+        st["nudges"] = int(st.get("nudges") or 0) + 1
+        st["last_nudge_ts"] = now
+        logger.info("[阶段小结提醒] session=%s 已排队普通提醒 tool_steps=%s", session.get("id", ""), st.get("tools", 0))
+        return True
+    except Exception:
+        return False
+
+
+def _tool_result_is_failure(result) -> bool:
+    """只把明确的工具失败/阻塞判成异常，避免正文里出现 error 单词就误报。"""
+    if isinstance(result, dict):
+        obj = result
+    else:
+        s = str(result or "").strip()
+        if not s:
+            return False
+        obj = None
+        if s[:1] in ("{", "["):
+            try:
+                obj = json.loads(s)
+            except Exception:
+                obj = None
+        if not isinstance(obj, dict):
+            return bool(re.search(
+                r"(?im)^\s*(?:\[exit code:\s*[1-9]\d*\]|exit code[:=]\s*[1-9]\d*|Traceback \(most recent call last\):)",
+                s,
+            ))
+    if not isinstance(obj, dict):
+        return False
+    if obj.get("is_error") is True or obj.get("ok") is False or obj.get("success") is False:
+        return True
+    state = str(obj.get("status") or "").strip().lower()
+    if state in ("error", "failed", "fail", "timeout", "timed_out", "blocked", "cancelled", "canceled"):
+        return True
+    if obj.get("blocked") is True:
+        return True
+    for key in ("exit_code", "exit", "returncode", "return_code"):
+        value = obj.get(key)
+        if isinstance(value, int) and not isinstance(value, bool) and value != 0:
+            return True
+    return bool(obj.get("error"))
+
+
+def _maybe_tool_outcome_nudge(session, tool_name: str, result) -> bool:
+    """工具返回明确失败/阻塞时，提醒模型在正文对用户说明原因与补救思路。"""
+    try:
+        if session is None or not tool_name or tool_name == "report_progress":
+            return False
+        if not _tool_result_is_failure(result):
+            return False
+        agent = session.get("running_agent")
+        if agent is None:
+            return False
+        marker = "【阶段小结提醒·异常】"
+        if marker in str(getattr(agent, "_pending_steer", "") or ""):
+            return False
+        st = session.setdefault("_narration", {})
+        if not isinstance(st, dict):
+            st = {}
+            session["_narration"] = st
+        _steer = (
+            marker + f"刚才的工具 {tool_name} 返回了失败或阻塞。\n"
+            "请在下一次调用工具之前，直接用 1–2 句正式回复正文向用户说明："
+            "哪一步失败或卡住、关键报错/影响是什么、你判断的原因、接下来打算怎么处理或已经改用了什么方案；"
+            "若只是计划内的探查，也请简要说明。不要把原始日志整段贴给用户，也不要只写进思考通道。"
+        )
+        _append_agent_steer(agent, _steer)
+        st["outcome_nudges"] = int(st.get("outcome_nudges") or 0) + 1
+        st["last_outcome_nudge_ts"] = time.time()
+        logger.info("[阶段小结提醒] session=%s 工具 %s 返回失败/阻塞，已排队异常说明提醒", session.get("id", ""), tool_name)
+        return True
+    except Exception:
+        return False
+
+
+def _maybe_heartbeat_narration_nudge(session) -> bool:
+    """长工具运行超过 60 秒且用户较久没看到文字说明 → 下一次模型调用前提醒补一句现状。"""
+    try:
+        if session is None:
+            return False
+        live_tool = session.get("_live_tool") or ""
+        if not live_tool:
+            return False
+        agent = session.get("running_agent")
+        if agent is None:
+            return False
+        now = time.time()
+        started = float(session.get("_live_tool_ts") or 0.0)
+        if not started or now - started < _HEARTBEAT_NUDGE_MIN_ELAPSED:
+            return False
+        st = session.setdefault("_narration", {})
+        if not isinstance(st, dict):
+            st = {}
+            session["_narration"] = st
+        if now - float(st.get("last_heartbeat_nudge_ts") or 0.0) < _HEARTBEAT_NUDGE_INTERVAL:
+            return False
+        marker = "【阶段小结提醒·长任务】"
+        if marker in str(getattr(agent, "_pending_steer", "") or ""):
+            return False
+        _steer = (
+            marker + f"工具 {live_tool} 已经运行较长时间。等你能输出时，请先用 1–2 句正文告诉用户："
+            "任务现在跑到哪一步/还在等什么、已确认了什么、下次准备检查什么；如果已经失败或超时，直接说明异常与处理办法。"
+            "不要只写内部进度时间线。"
+        )
+        _append_agent_steer(agent, _steer)
+        st["last_heartbeat_nudge_ts"] = now
+        st["heartbeat_nudges"] = int(st.get("heartbeat_nudges") or 0) + 1
+        logger.info("[阶段小结提醒] session=%s 长工具 %s 已运行超过阈值，已排队补报提醒", session.get("id", ""), live_tool)
         return True
     except Exception:
         return False
@@ -18038,6 +19431,8 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
         def _wx_tool_progress_cb(event_type, **kwargs):
             msg_text = kwargs.get("message", kwargs.get("text", ""))
             tool_name = kwargs.get("tool", "")
+            if tool_name == "report_progress":
+                return
             percent = kwargs.get("percent", 0)
             _session_emit(session, {"type": "tool_progress", "tool": tool_name, "content": msg_text[:500] if msg_text else "", "percent": percent, "ts": datetime.now().strftime("%H:%M:%S"), "session_id": sid})
             if msg_text and _weixin_adapter:
@@ -18050,6 +19445,8 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
                     pass
 
         def _wx_tool_start_cb(tool_name, args=None):
+            if tool_name == "report_progress":
+                return
             _session_emit(session, {"type": "tool_start", "tool": tool_name, "args": args or {}, "ts": datetime.now().strftime("%H:%M:%S"), "session_id": sid})
             # P1-2(2026-09-23): 改动复核 —— 微信通道同样抓「改前」快照
             try:
@@ -18058,6 +19455,8 @@ async def _process_weixin_agent_reply(sender_id: str, sender_name: str, text: st
                 pass
 
         def _wx_tool_complete_cb(tool_name, result_str=""):
+            if tool_name == "report_progress":
+                return
             _ev_wx = {"type": "tool_complete", "tool": tool_name, "result": result_str[:500], "ts": datetime.now().strftime("%H:%M:%S"), "session_id": sid}
             if tool_name in ("debate_analysis", "evidence_ledger"):  # 2026-09-18: 附完整辩论归档，前端渲染过程表格
                 try:
@@ -19308,16 +20707,39 @@ async def post_lit_marks(payload: dict = None):
 
 
 def _lit_compare_translate(texts):
-    """给对照任务复用片段翻译入口；错误响应要变成任务失败，而不是写入错误页。"""
-    result = post_lit_translate({"texts": texts, "to": "zh"})
-    if isinstance(result, JSONResponse):
-        detail = ""
-        try:
-            detail = result.body.decode("utf-8", "replace")
-        except Exception:
-            pass
-        raise RuntimeError("片段翻译失败: " + detail[:300])
-    return result
+    """对照任务的学术整段翻译（不再走 1500 字截断的短片段接口）。
+
+    与 translate_paper 完全同一条质量链路：
+      长段 → _split_units 按句子拆单元 → _translate_block_batch 的 ###N### 学术翻译
+      → _join_unit_texts 拼回原 block。保留原文完整上下文、术语、数字与单位，
+      且不截断长段。前端连续阅读只负责排版，不改变译文内容。
+    """
+    from memomics.bio_tools.literature_library import (
+        _split_units, _batch_blocks, _translate_block_batch, _join_unit_texts,
+    )
+    texts = [str(t or "") for t in (texts or [])]
+    if not texts:
+        return {"ok": True, "translations": []}
+    units = _split_units(texts)
+    unit_text = [""] * len(units)
+    batches = _batch_blocks([t for _bi, t in units], max_chars=6000, max_blocks=4)
+    offset = 0
+    for batch in batches:
+        part = _translate_block_batch(batch)
+        if len(part) != len(batch):
+            raise RuntimeError("学术翻译返回单元数不一致")
+        for k, value in enumerate(part):
+            unit_text[offset + k] = str(value or "").strip()
+        offset += len(batch)
+    by_block = {}
+    for ui, (bi, _txt) in enumerate(units):
+        by_block.setdefault(bi, []).append(ui)
+    out = []
+    for bi in range(len(texts)):
+        idxs = by_block.get(bi) or []
+        joined = _join_unit_texts([unit_text[j] for j in idxs]) if idxs else ""
+        out.append(joined)
+    return {"ok": True, "translations": out}
 
 
 @app.get("/api/lit/compare_job")
@@ -19336,7 +20758,8 @@ def post_lit_compare_job(payload: dict = None):
     from webui import lit_compare_job, lit_marks
     body = payload or {}
     try:
-        return lit_compare_job.start(str(body.get("path") or ""), _lit_compare_translate)
+        return lit_compare_job.start(str(body.get("path") or ""), _lit_compare_translate,
+                                     force=bool(body.get("force")))
     except lit_marks.MarksError as e:
         return JSONResponse({"ok": False, "error": e.message, "code": e.code}, status_code=e.status)
     except Exception as e:
@@ -20190,6 +21613,26 @@ async def set_session_pinned_skills(sid: str, req: PinnedSkillsRequest):
     clean = _pinned_skills_set(sid, req.skills or [])
     used = _skill_usage_get(sid)
     return {"ok": True, "session_id": sid, "pinned": [_pinned_item(n) for n in clean], "used": used}
+
+
+class ProgressStyleRequest(BaseModel):
+    style: str = "plain"
+
+
+@app.get("/api/sessions/{sid}/progress-style")
+async def get_session_progress_style(sid: str):
+    """读取会话阶段小结风格：plain=通俗 / concise=精简 / professional=专业。"""
+    return {"ok": True, "session_id": sid, "style": _progress_style_get(sid)}
+
+
+@app.post("/api/sessions/{sid}/progress-style")
+async def set_session_progress_style(sid: str, req: ProgressStyleRequest):
+    """设置会话阶段小结风格；只影响之后产生的小结，不改写历史。"""
+    try:
+        value = _progress_style_set(sid, req.style)
+    except ValueError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    return {"ok": True, "session_id": sid, "style": value}
 
 
 # --- 动态创建技能 ---
@@ -21348,6 +22791,158 @@ async def literature_library_list():
         return _json.loads(list_library())
     except Exception as e:
         return JSONResponse({"error": str(e)[:300]}, status_code=500)
+
+
+# ── 文献库体检去重 / 孤儿与重复修复（逻辑在 literature_dedup.py，薄路由）──────────
+
+
+def _run_lit_dedup_job(job_id: str, actions, auto_opts):
+    import json as _json  # noqa: F401
+    from memomics.bio_tools.literature_dedup import apply_repairs
+    try:
+        def _cb(phase, done, total, detail):
+            if job_id in _lit_jobs:
+                _lit_jobs[job_id].update({
+                    "status": "running", "phase": str(phase),
+                    "done": int(done or 0), "total": int(total or 0),
+                    "current": str(detail or "")[:150],
+                })
+        res = apply_repairs(actions=actions, dry_run=False, progress_cb=_cb, auto_opts=auto_opts)
+        _lit_jobs[job_id].update({
+            "status": "done" if res.get("ok") else "error",
+            "result": res,
+            "current": f"体检修复完成：合并后 {res.get('index_count_after')} 篇",
+        })
+    except Exception as e:
+        _lit_jobs[job_id].update({"status": "error", "error": str(e)[:300]})
+
+
+@app.get("/api/literature/dedup/scan")
+async def literature_dedup_scan():
+    """只读体检：确定重复组、疑似同题组、孤儿 PDF、缺失文件与疑似错配 DOI（不写文件）。"""
+    from memomics.bio_tools.literature_dedup import scan_library_health
+    return await asyncio.to_thread(scan_library_health)
+
+
+@app.post("/api/literature/dedup/apply")
+async def literature_dedup_apply(payload: dict):
+    """预演或执行修复。dry_run=true 同步返回预演；含孤儿收养/auto 模式走后台 job（复用 import/{job_id} 轮询）。"""
+    payload = payload if isinstance(payload, dict) else {}
+    actions = payload.get("actions") if isinstance(payload.get("actions"), list) else None
+    use_auto = bool(payload.get("auto"))
+    if actions is None and not use_auto:
+        return JSONResponse({"ok": False, "error": "需提供 actions 列表或 auto=true"}, status_code=400)
+    if actions is not None and len(actions) > 500:
+        return JSONResponse({"ok": False, "error": "单次 actions 上限 500 条"}, status_code=400)
+
+    auto_opts = None
+    if use_auto:
+        auto_opts = {
+            "merge_duplicates": bool(payload.get("merge_duplicates", True)),
+            # 安全默认：疑似同题（DOI 不同，可能预印本 vs 正式版）默认不自动合并
+            "include_suspect_groups": bool(payload.get("include_suspect_groups", False)),
+            "adopt_orphans": bool(payload.get("adopt_orphans", True)),
+            "archive_duplicate_orphans": bool(payload.get("archive_duplicate_orphans", True)),
+            "clean_suspect_metadata": bool(payload.get("clean_suspect_metadata", True)),
+            "suspect_target_overrides": payload.get("suspect_target_overrides")
+            if isinstance(payload.get("suspect_target_overrides"), dict) else {},
+        }
+    dry_run = bool(payload.get("dry_run", False))
+    from memomics.bio_tools.literature_dedup import apply_repairs
+    if dry_run:
+        res = await asyncio.to_thread(apply_repairs, actions, True, None, auto_opts)
+        return res
+
+    needs_network_or_auto = use_auto or any(
+        isinstance(a, dict) and str(a.get("op")) == "adopt_orphans" for a in (actions or [])
+    )
+    if needs_network_or_auto:
+        import uuid as _uuid
+        job_id = _uuid.uuid4().hex[:8]
+        _lit_jobs[job_id] = {"job_id": job_id, "status": "running", "phase": "dedup",
+                             "done": 0, "total": 0, "current": "体检修复任务已创建"}
+        asyncio.create_task(asyncio.to_thread(_run_lit_dedup_job, job_id, actions, auto_opts))
+        return {"job_id": job_id, "status": "running", "async": True}
+
+    # 纯本地合并 / 归档孤儿 / 字段清理：本地文件操作很快，同步执行返回确定结果
+    res = await asyncio.to_thread(apply_repairs, actions, False, None, None)
+    return res
+
+
+@app.post("/api/literature/dedup/restore")
+async def literature_dedup_restore(payload: dict):
+    """按 batch_id 回滚指定修复批次（不物理删除文件，幂等）。"""
+    from memomics.bio_tools.literature_dedup import restore_batch
+    batch_id = str((payload or {}).get("batch_id") or "").strip()
+    if not batch_id:
+        return JSONResponse({"ok": False, "error": "batch_id required"}, status_code=400)
+    res = await asyncio.to_thread(restore_batch, batch_id)
+    if not res.get("ok") and "不存在" in str(res.get("error") or ""):
+        return JSONResponse(res, status_code=404)
+    return res
+
+
+@app.get("/api/literature/dedup/batches")
+async def literature_dedup_batches(limit: int = 20):
+    """列出最近可回滚的体检修复批次。"""
+    from memomics.bio_tools.literature_dedup import list_batches
+    batches = await asyncio.to_thread(list_batches, max(1, min(int(limit or 20), 100)))
+    return {"ok": True, "batches": batches}
+
+
+# ── 文献项目目录（用户自定义目录，区别于知识库物种分类）与中文标题自动翻译 ─────────
+
+
+@app.get("/api/literature/projects")
+async def literature_projects_get():
+    """列出文献项目目录树、文献归属映射与目录篇数统计（只读）。"""
+    from memomics.bio_tools import literature_projects
+    res = await asyncio.to_thread(literature_projects.list_projects)
+    if not res.get("ok"):
+        return JSONResponse(res, status_code=500)
+    return res
+
+
+@app.post("/api/literature/projects")
+async def literature_projects_post(payload: dict):
+    """项目目录操作：action=create/rename/delete/move（只动逻辑目录归属，绝不删 PDF）。"""
+    payload = payload if isinstance(payload, dict) else {}
+    from memomics.bio_tools import literature_projects
+    try:
+        return await asyncio.to_thread(
+            literature_projects.mutate_projects,
+            payload.get("action") or "",
+            payload,
+        )
+    except ValueError as e:
+        return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=500)
+
+
+@app.get("/api/literature/titles_zh")
+async def literature_titles_zh_get():
+    """读取已缓存的文献中文标题映射 + 未译数量 + 后台翻译进度（快速同步返回）。"""
+    from memomics.bio_tools import literature_titles
+    res = await asyncio.to_thread(literature_titles.get_titles_zh)
+    if not res.get("ok"):
+        return JSONResponse(res, status_code=500)
+    return res
+
+
+@app.post("/api/literature/titles_zh")
+async def literature_titles_zh_start(payload: dict | None = None):
+    """启动/复用后台英文题名自动翻译成中文任务（立即返回，前端轮询 GET titles_zh）。"""
+    payload = payload if isinstance(payload, dict) else {}
+    from memomics.bio_tools import literature_titles
+    files = payload.get("files") if isinstance(payload.get("files"), list) else None
+    try:
+        return await asyncio.to_thread(
+            literature_titles.start_title_translation,
+            files, bool(payload.get("force")), True,
+        )
+    except Exception as e:
+        return JSONResponse({"ok": False, "error": str(e)[:300]}, status_code=500)
 
 
 def _find_best_results_dir(sid: str) -> str:
@@ -23636,6 +25231,8 @@ async def get_progress(sid: str):
         "reasoning_log": [r.get("content", "") for r in session.get("reasoning_log", []) if r.get("content")],
         # 2026-08-17: 半截流式文本（刷新/重连时恢复进行中的回复，HTTP 兜底同款）
         "partial_text": session.get("_partial_text", ""),
+        # report_progress 不进普通 progress_log；单独回放当前回合的过程事件。
+        "process_events": _session_current_progress_events(session),
         "is_running": bool(session.get("running_agent") or session.get("running_task")),
         # 2026-08-23: 最近一次工具调用（刷新后状态条显示 agent 在干什么）
         "last_tool": _last_tool_of(sid),
@@ -24071,6 +25668,10 @@ async def ws_endpoint(ws: WebSocket):
     current_sid = None
     current_request_id = ""
     current_request_sid = ""
+    # A claimed turn is still owned by this WS loop until its asyncio task is
+    # actually scheduled.  Every early exit / disconnect must release it.
+    unstarted_claim_id = ""
+    unstarted_claim_sid = ""
     loop = asyncio.get_event_loop()
 
     try:
@@ -24094,9 +25695,19 @@ async def ws_endpoint(ws: WebSocket):
                 continue
             current_request_id = _clean_ws_request_id(msg.get("request_id"))
             current_request_sid = ""
+            unstarted_claim_id = ""
+            unstarted_claim_sid = ""
 
             # --- 消息类型 ---
             msg_type = msg.get("type", "chat")
+
+            # 应用层保活：页面可见时 15s 一次。该消息不进入会话、不创建空会话；
+            # 后台进入 BFCache/断网后由 pageshow/online 触发前端立即重连。
+            if msg_type == "ping":
+                await ws.send_text(json.dumps({
+                    "type": "pong", "ts": datetime.now().strftime("%H:%M:%S"),
+                }, ensure_ascii=False))
+                continue
 
             # 微信订阅/列表不涉及 MemOmics 会话
             if msg_type == "weixin_subscribe":
@@ -24120,6 +25731,20 @@ async def ws_endpoint(ws: WebSocket):
                     "type": "weixin_list",
                     "messages": _weixin_msg_store[-50:],
                 }, ensure_ascii=False))
+                continue
+
+            # 更新提醒是全局事件，不属于某个聊天会话。每个在线界面都订阅；
+            # 订阅当场回送持久化状态，后接入用户也能看到同一新版本。
+            if msg_type == "update_subscribe":
+                _UPDATE_WS_CLIENTS.add((ws, loop))
+                await ws.send_text(json.dumps({
+                    "type": "update_state", "update_state": _auto_check_public(),
+                }, ensure_ascii=False))
+                continue
+            if msg_type == "update_unsubscribe":
+                for _entry in list(_UPDATE_WS_CLIENTS):
+                    if _entry[0] is ws:
+                        _UPDATE_WS_CLIENTS.discard(_entry)
                 continue
 
             # 后台任务面板订阅/退订：订阅当场回一份快照，之后由扫描循环按变化推
@@ -24203,6 +25828,8 @@ async def ws_endpoint(ws: WebSocket):
                     "reasoning_log": [r.get("content", "") for r in session.get("reasoning_log", []) if r.get("content")],
                     # 2026-08-17: 半截流式文本（刷新/重连时恢复进行中的回复）
                     "partial_text": session.get("_partial_text", ""),
+                    "process_events": _session_current_progress_events(session),
+                    "progress_style": _progress_style_get(session["id"]),
                     "is_running": is_running,
                     "session_id": session["id"],
                 }, ensure_ascii=False))
@@ -24230,6 +25857,12 @@ async def ws_endpoint(ws: WebSocket):
                 turn_image_urls = list(image_urls) if isinstance(image_urls, (list, tuple)) else image_urls
                 claimed, owner_request_id = _claim_session_user_turn(turn_session, turn_request_id)
                 if not claimed:
+                    logger.info("[turn] session %s rejected request=%s owner=%s active=%s task=%s agent=%s",
+                                turn_session["id"][:16], turn_request_id[:24],
+                                owner_request_id[:24],
+                                bool(turn_session.get("_user_turn_active")),
+                                type(turn_session.get("running_task")).__name__,
+                                bool(turn_session.get("running_agent") is not None))
                     await ws.send_text(json.dumps({
                         "type": "error",
                         "code": "turn_in_progress",
@@ -24240,6 +25873,8 @@ async def ws_endpoint(ws: WebSocket):
                         "content": "该会话正在处理上一条消息；本次草稿未提交，已保留，请等待完成后再发送。",
                     }, ensure_ascii=False))
                     continue
+                unstarted_claim_id = turn_request_id
+                unstarted_claim_sid = turn_session["id"]
                 # From here through task scheduling these names describe one
                 # immutable turn.  Closures below capture the frozen aliases,
                 # not the WebSocket loop's next inbound message.
@@ -24296,6 +25931,7 @@ async def ws_endpoint(ws: WebSocket):
                 session["_tool_dedup"] = {}  # 每轮用户消息重置重复执行拦截:用户反复重跑相同代码是合法的
                 session["_live_tool"] = ""
                 session["_live_tool_ts"] = time.time()
+                _clear_live_tool_context(session)
                 session["_proc_hist"] = []  # 2026-08-16: 进程采样历史（回合级窗口）
                 session["_stall_notice_last"] = 0
                 session["_turn_activity_ts"] = time.time()
@@ -24536,6 +26172,7 @@ async def ws_endpoint(ws: WebSocket):
                         _apply_deferred_model_update(session)
                         if _released_turn and _thread_state is not None:
                             _thread_state.mark_turn_end(session["id"])
+                        unstarted_claim_id = ""
                         continue
                     try:
                         agent = _create_agent(session["model_config"], session_id=session["id"], session=session)
@@ -24556,6 +26193,7 @@ async def ws_endpoint(ws: WebSocket):
                         _apply_deferred_model_update(session)
                         if _released_turn and _thread_state is not None:
                             _thread_state.mark_turn_end(session["id"])
+                        unstarted_claim_id = ""
                         continue
 
                 # 新建的 Agent 已在 _create_agent 内恢复；复用 Agent 也可能因上一轮清空
@@ -24652,7 +26290,8 @@ async def ws_endpoint(ws: WebSocket):
                     pass
                 _skills = _read_skills_index()
                 agent.ephemeral_system_prompt = (_soul_detail + "\n\n" + _skills + _PLANNING_PROMPT
-                                                 + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE)
+                                                 + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE
+                                                 + _progress_style_prompt(session))
                 if rd:
                     agent.ephemeral_system_prompt += f"\n\n## 当前会话输出目录\n所有 R/Python/终端脚本的输出文件（图片、表格、报告）请保存到：\n`{rd.replace(chr(92), '/')}`\n请使用绝对路径或在脚本开头 `setwd()` / `os.chdir()` 到此目录。\n**脚本落盘约定**：分析/绘图脚本(.py/.r/.sh)统一保存到 `{rd}/scripts/`(用描述性文件名)；重复跑图/统计时，先 `search_files` 查看 `{rd}/scripts/` 已有脚本再复用，不要每次重写。\n"
                     agent.ephemeral_system_prompt += (
@@ -24739,10 +26378,14 @@ async def ws_endpoint(ws: WebSocket):
                 def tool_start_cb(tool_id, tool_name, args=None, _s=session,
                                   _turn_tool_call_log=turn_tool_call_log,
                                   _send_progress_fn=_send_progress):
+                    # UI-only：小结由工具自身发 process_summary，不进入普通工具日志/计数/门禁。
+                    if tool_name == "report_progress":
+                        return
+                    _set_live_tool_context(_s, tool_name, args)
                     try:
                         # 循环检测：连续重复工具调用（如反复 tail 日志监控安装）
                         _loop_check(_s, None, "tool_start", tool_name=tool_name, args=args, tool_id=tool_id)
-                        # 2026-10-23：上一轮正文为空（内容全写进思考）→ 提醒把阶段小结写进正文
+                        # 连续执行但没有过程事件 → 提醒调用 report_progress
                         _maybe_narration_nudge(_s)
                         # 2026-08-16 任务类型：terminal background=True = 长任务运行时证据
                         if tool_name == "terminal" and isinstance(args, dict) and args.get("background") is True:
@@ -24942,6 +26585,9 @@ async def ws_endpoint(ws: WebSocket):
 
                 def tool_complete_cb(tool_id, tool_name, args=None, result=None, _s=session, _agent=agent,
                                      _send_progress_fn=_send_progress, _scan_new_figures_fn=_scan_new_figures):
+                    if tool_name == "report_progress":
+                        return
+                    _clear_live_tool_context(_s, tool_name)
                     try:
                         result_str = str(result or "")
                         # 2026-08-16: 长工具完成后刷新活动时间 + 清除工具在飞标记——
@@ -24963,6 +26609,11 @@ async def ws_endpoint(ws: WebSocket):
                             except Exception:
                                 pass
                         _session_emit(_s, _ev_complete)
+                        # 2026-12-22：工具明确失败/阻塞 → 下一次模型调用前提醒先在正文向用户说明异常与处理办法
+                        try:
+                            _maybe_tool_outcome_nudge(_s, tool_name, result_str)
+                        except Exception:
+                            pass
                         # P1-2(2026-09-23): 改动复核 —— 工具跑完结算 before/after，产出 diff 并推送
                         try:
                             _finalize_file_change(_s, tool_name, args)
@@ -25299,6 +26950,8 @@ async def ws_endpoint(ws: WebSocket):
 
                 def tool_progress_cb(tool_name, progress_msg, percent=None, _s=session,
                                      _send_progress_fn=_send_progress):
+                    if tool_name == "report_progress":
+                        return
                     try:
                         _s["_turn_activity_ts"] = time.time()
                     except Exception:
@@ -25397,6 +27050,10 @@ async def ws_endpoint(ws: WebSocket):
                             _live_tool = _s.get("_live_tool", "") or ""
                             _live_since = _s.get("_live_tool_ts") or 0
                             _stalled = bool(_live_tool) and (time.time() - _live_since) > 180
+                            try:
+                                _maybe_heartbeat_narration_nudge(_s)
+                            except Exception:
+                                pass
                             # 2026-10-21：区分「执行工具 / 等待模型」相位 —— 用户反馈长时间思考像卡死。
                             # _live_tool_ts 在工具结束清空时同样刷新为当前时刻，可作本相位起点。
                             _phase = "tool" if _live_tool else "llm"
@@ -26211,12 +27868,14 @@ async def ws_endpoint(ws: WebSocket):
                         _final_retry_done = False
                         _final_authoritative = ""    # 非空 = 前端要按「最终结论」重建正文
                         _final_replace = False
+                        _gate_pending = False
                         try:
                             _gate_out = await _apply_final_answer_gate(
                                 _session, result, _turn_tool_call_log, user_text, _agent, loop)
                             result = _gate_out.get("result", result)
                             _final_authoritative = _gate_out.get("authoritative") or ""
                             _final_retry_done = bool(_gate_out.get("retry_done"))
+                            _gate_pending = bool(_gate_out.get("pending"))
                         except Exception as _e_gate:
                             # 闸门自身出错绝不允许阻塞回合收尾（v1 的挂死就是这么来的）
                             logger.warning("[MemOmics] 交付闸执行异常（照常收尾，不阻塞）: %s", _e_gate)
@@ -26236,18 +27895,26 @@ async def ws_endpoint(ws: WebSocket):
                             _chat_content = ""
                         # 2026-12-19：最终回答里的编号/字母选项 → 持久化 PendingDecision，
                         # 用户下一轮只回“1”时由状态锁定选择，不依赖被压缩的历史文本。
-                        try:
-                            _pd_final_text = _final_authoritative or result or _chat_content or ""
-                            _pd_registered = _register_pending_decision_from_final(_session, _pd_final_text)
-                            if _pd_registered:
-                                logger.info(
-                                    "[pending_decision] session %s: registered id=%s options=%s",
-                                    str(_session.get("id", ""))[:12], _pd_registered.get("id"),
-                                    [o.get("key") for o in (_pd_registered.get("options") or [])],
-                                )
-                        except Exception as _e_pd_reg:
-                            logger.warning("[pending_decision] register failed(不阻断): %s", _e_pd_reg)
-                        _session_emit(_session, {"type": "complete", "content": _chat_content, "final_replace": _final_replace, "session_id": _session["id"]})
+                        if not _gate_pending:
+                            try:
+                                _pd_final_text = _final_authoritative or result or _chat_content or ""
+                                _pd_registered = _register_pending_decision_from_final(_session, _pd_final_text)
+                                if _pd_registered:
+                                    logger.info(
+                                        "[pending_decision] session %s: registered id=%s options=%s",
+                                        str(_session.get("id", ""))[:12], _pd_registered.get("id"),
+                                        [o.get("key") for o in (_pd_registered.get("options") or [])],
+                                    )
+                            except Exception as _e_pd_reg:
+                                logger.warning("[pending_decision] register failed(不阻断): %s", _e_pd_reg)
+                            _session_emit(_session, {"type": "complete", "content": _chat_content, "final_replace": _final_replace, "session_id": _session["id"]})
+                        else:
+                            _session_emit(_session, {
+                                "type": "progress", "step": "外部任务运行中", "status": "pending",
+                                "detail": "任务尚未结束，不提前宣布交付失败",
+                                "ts": datetime.now().strftime("%H:%M:%S"),
+                                "session_id": _session["id"],
+                            })
 
                         # 代码级反"说而不做"：检测到行动承诺但未执行 → 自动补发执行指令
                         # 2026-08-14 v3 三重 AND 判定 → 2026-08-16 v4 提取为 _detect_action_promise
@@ -26423,6 +28090,7 @@ async def ws_endpoint(ws: WebSocket):
                     _released_turn = _release_session_user_turn(session, turn_request_id)
                     if _released_turn and _thread_state is not None:
                         _thread_state.mark_turn_end(session["id"])
+                    unstarted_claim_id = ""
                 else:
                     session["running_agent"] = agent
                     _res_req = _session_resource_request(session)
@@ -26440,6 +28108,8 @@ async def ws_endpoint(ws: WebSocket):
                     session["_running_request_id"] = turn_request_id
                     task = asyncio.ensure_future(run_agent())
                     session["running_task"] = task
+                    # Ownership now belongs to task.done()/_clear_session_running.
+                    unstarted_claim_id = ""
                     task.add_done_callback(
                         lambda _t, _sid=session["id"], _ls=_lease, _rid=turn_request_id:
                         (_release_lease(_sid, _ls), _clear_session_running(_sid, request_id=_rid, task=_t))
@@ -26675,8 +28345,30 @@ async def ws_endpoint(ws: WebSocket):
         # WS 断开 - 只断开 WS 引用，不杀 agent（agent 继续在后台运行）
         _detach_ws(ws)
         _TASK_WS_CLIENTS.discard(ws)  # 任务面板订阅也要摘掉，免得往死连接推
+        for _entry in list(_UPDATE_WS_CLIENTS):
+            if _entry[0] is ws:
+                _UPDATE_WS_CLIENTS.discard(_entry)
+        if unstarted_claim_id and unstarted_claim_sid:
+            _unstarted_session = _sessions.get(unstarted_claim_sid)
+            if _unstarted_session is not None and _release_session_user_turn(
+                    _unstarted_session, unstarted_claim_id):
+                _apply_deferred_model_update(_unstarted_session)
+                if _thread_state is not None:
+                    _thread_state.mark_turn_end(unstarted_claim_sid)
+                logger.info("[turn] session %s: ACK 前断开，已释放未启动回合 request=%s",
+                            unstarted_claim_sid[:12], unstarted_claim_id[:24])
         if current_sid and current_sid in _sessions:
             _cleanup_session_agent(_sessions[current_sid], kill_agent=False)
+    except asyncio.CancelledError:
+        # 客户端取消/服务关闭也不能留下无人负责的领取代次。
+        if unstarted_claim_id and unstarted_claim_sid:
+            _cancel_session = _sessions.get(unstarted_claim_sid)
+            if _cancel_session is not None and _release_session_user_turn(
+                    _cancel_session, unstarted_claim_id):
+                _apply_deferred_model_update(_cancel_session)
+                if _thread_state is not None:
+                    _thread_state.mark_turn_end(unstarted_claim_sid)
+        raise
     except Exception as e:
         logger.error("[ws] unhandled exception type=%s", type(e).__name__)
         error_sid = current_request_sid or ""
@@ -26697,9 +28389,14 @@ async def ws_endpoint(ws: WebSocket):
         except Exception:
             pass
         _detach_ws(ws)
+        for _entry in list(_UPDATE_WS_CLIENTS):
+            if _entry[0] is ws:
+                _UPDATE_WS_CLIENTS.discard(_entry)
         if error_sid and error_sid in _sessions:
             _err_session = _sessions[error_sid]
-            if _release_session_user_turn(_err_session, current_request_id):
+            if (unstarted_claim_id and unstarted_claim_sid == error_sid
+                    and _release_session_user_turn(_err_session, unstarted_claim_id)):
+                _apply_deferred_model_update(_err_session)
                 if _thread_state is not None:
                     _thread_state.mark_turn_end(error_sid)
             _cleanup_session_agent(_err_session, kill_agent=False)
@@ -27971,9 +29668,9 @@ async def cluster_node_delete(request: Request):
 
 
 @app.get("/api/cluster/status")
-async def api_cluster_status():
+async def api_cluster_status(cluster: str = ""):
     try:
-        return {"ok": True, "config": _cluster_view(), "actions": list(_CLUSTER_ACTIONS)}
+        return {"ok": True, "config": _cluster_view(cluster), "actions": list(_CLUSTER_ACTIONS)}
     except Exception as exc:
         return {"ok": False, "error": "%s: %s" % (type(exc).__name__, exc)}
 
@@ -29655,7 +31352,7 @@ async def api_cluster_install_key(request: Request):
 # memomics/connectors/dcs_cloud.py（agent 工具 dcs_cloud 用的是同一个 handler）。
 
 _DCS_ACTIONS = ("status", "bind", "unbind", "projects", "use_project", "current", "context",
-                "ls", "find", "info", "download", "upload",
+                "ls", "find", "info", "download", "upload", "install_cli", "diagnose",
                 "container_open", "container_exec", "container_close",
                 "tasks", "task_logs",
                 # 🚀 投递（2026-10-07）：只读表单三件套 + 写操作投递/取消

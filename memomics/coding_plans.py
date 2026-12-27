@@ -276,36 +276,63 @@ _UPSTREAM_UNAVAILABLE_HINTS = (
 )
 
 
+def _served_model_from_text(text: str) -> str:
+    """从 /chat/completions 的响应体里取出上游真正接单的模型名。
+
+    网关常把模型别名路由到新版本（例如 DCS 的 glm-5.1 → glm-5.3、
+    deepseek-flash → deepseek-v4.1-flash）。该字段只用于展示/刷新名称，
+    解析失败绝不影响探针结论。
+    """
+    raw = (text or "").strip()
+    if not raw.startswith("{"):
+        return ""
+    try:
+        obj = _json.loads(raw)
+    except Exception:
+        return ""
+    if not isinstance(obj, dict):
+        return ""
+    val = obj.get("model") or obj.get("model_name") or ""
+    return val.strip() if isinstance(val, str) else ""
+
+
 def _post_chat_json(url: str, headers: Dict[str, str], payload: Dict[str, Any],
                     timeout: float = 45.0) -> Dict[str, Any]:
     """POST 一条 JSON 到 chat 端点，**不按状态码抛异常**（探针要看错误正文分类）。
 
-    返回 {"ok": bool, "status": int, "text": str, "error": str}。
+    返回 {"ok": bool, "status": int, "text": str, "error": str, "served_model": str}。
     """
     try:
         import httpx  # memomics 底座依赖，与 _http_get_json 同一优先序
         with httpx.Client(timeout=timeout, follow_redirects=True) as client:
             resp = client.post(url, headers=headers, json=payload)
+            raw = resp.text or ""
             return {"ok": resp.status_code < 400, "status": resp.status_code,
-                    "text": (resp.text or "")[:800], "error": ""}
+                    "text": raw[:800], "error": "",
+                    "served_model": _served_model_from_text(raw)}
     except ImportError:
         pass
     except Exception as exc:  # 连接/超时/SSL：当作探针失败，不抛给上层
-        return {"ok": False, "status": 0, "text": "", "error": f"{type(exc).__name__}: {exc}"[:200]}
+        return {"ok": False, "status": 0, "text": "", "error": f"{type(exc).__name__}: {exc}"[:200],
+                "served_model": ""}
     try:
         body = _json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(url, data=body, method="POST", headers=headers)
         with urllib.request.urlopen(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", "replace")
             return {"ok": 200 <= resp.status < 400, "status": resp.status,
-                    "text": resp.read().decode("utf-8", "replace")[:800], "error": ""}
+                    "text": raw[:800], "error": "",
+                    "served_model": _served_model_from_text(raw)}
     except urllib.error.HTTPError as exc:
         try:
             text = exc.read().decode("utf-8", "replace")[:800]
         except Exception:
             text = ""
-        return {"ok": False, "status": int(exc.code or 0), "text": text, "error": ""}
+        return {"ok": False, "status": int(exc.code or 0), "text": text, "error": "",
+                "served_model": ""}
     except Exception as exc:
-        return {"ok": False, "status": 0, "text": "", "error": f"{type(exc).__name__}: {exc}"[:200]}
+        return {"ok": False, "status": 0, "text": "", "error": f"{type(exc).__name__}: {exc}"[:200],
+                "served_model": ""}
 
 
 def _classify_probe_failure(status: int, text: str, error: str) -> str:
@@ -362,7 +389,7 @@ def probe_chat_model(provider: Dict[str, Any], api_key: str, model_id: str,
     max_tokens=1、内容 'hi' 的最小请求，成本可忽略；失败时按响应正文分类，
     让界面能说清「为什么不能用」。
 
-    返回 {"id", "usable": bool, "status": int, "error": str, "ms": int}
+    返回 {"id", "usable": bool, "status": int, "error": str, "ms": int, "served_model": str}
     """
     base = str(provider.get("api") or "").rstrip("/")
     if not base:
@@ -396,7 +423,8 @@ def probe_chat_model(provider: Dict[str, Any], api_key: str, model_id: str,
         url_used = cand
         if res.get("ok"):
             return {"id": model_id, "usable": True, "status": int(res.get("status") or 200),
-                    "error": "", "ms": int((time.time() - t0) * 1000), "url_used": cand}
+                    "error": "", "ms": int((time.time() - t0) * 1000), "url_used": cand,
+                    "served_model": str(res.get("served_model") or "")}
         if int(res.get("status") or 0) not in (404, 405):
             break
     res = last or {}
@@ -410,11 +438,12 @@ def probe_chat_model(provider: Dict[str, Any], api_key: str, model_id: str,
             if _res2.get("ok"):
                 return {"id": model_id, "usable": True, "status": int(_res2.get("status") or 200),
                         "error": "", "ms": int((time.time() - t0) * 1000),
-                        "url_used": cand, "retried": True}
+                        "url_used": cand, "retried": True,
+                        "served_model": str(_res2.get("served_model") or "")}
             if int(_res2.get("status") or 0) not in (404, 405):
                 res, url_used = _res2, cand
                 break
     ms = int((time.time() - t0) * 1000)
     reason = _classify_probe_failure(int(res.get("status") or 0), res.get("text") or "", res.get("error") or "")
     return {"id": model_id, "usable": False, "status": int(res.get("status") or 0),
-            "error": reason, "ms": ms, "url_used": url_used}
+            "error": reason, "ms": ms, "url_used": url_used, "served_model": ""}

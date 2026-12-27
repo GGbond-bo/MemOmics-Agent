@@ -20,15 +20,26 @@ import pymupdf as fitz
 from webui import lit_marks
 
 CJK_FONT = "china-s"
-FONT_PATH = r"C:\Windows\Fonts\simhei.ttf"
-MIN_FONT = 4.5
+FONT_PATHS = (
+    # 优先清晰现代的无衬线中文黑体；不再把 Windows 路径写死为唯一选择。
+    r"C:\Windows\Fonts\msyh.ttc",
+    r"C:\Windows\Fonts\simhei.ttf",
+    "/System/Library/Fonts/PingFang.ttc",
+    "/System/Library/Fonts/STHeiti Light.ttc",
+    "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc",
+    "/usr/share/fonts/truetype/wqy/wqy-microhei.ttc",
+)
+MIN_FONT = 5.0
 MAX_TEXT = 12000
+LINE_HEIGHT = 1.35
 
 
 def _font_kwargs() -> dict:
-    """优先系统黑体：内置 china-s 会把拉丁字母/数字拉成全角间距。"""
-    if os.path.isfile(FONT_PATH):
-        return {"fontname": "litzh", "fontfile": FONT_PATH}
+    """优先平台自带中文黑体；无字体文件时退回 PyMuPDF 内置 china-s。"""
+    for path in FONT_PATHS:
+        if os.path.isfile(path):
+            return {"fontname": "litzh", "fontfile": path}
     return {"fontname": CJK_FONT}
 
 
@@ -58,7 +69,8 @@ def _trial_spare(rect: fitz.Rect, text: str, size: float) -> float:
         page = doc.new_page(width=max(1.0, rect.width), height=max(1.0, rect.height))
         box = fitz.Rect(0, 0, rect.width, rect.height)
         return float(page.insert_textbox(
-            box, text, fontsize=size, color=(0, 0, 0), align=0, **_font_kwargs()
+            box, text, fontsize=size, color=(0, 0, 0), align=0,
+            lineheight=LINE_HEIGHT, **_font_kwargs()
         ))
     finally:
         doc.close()
@@ -126,7 +138,8 @@ def build(src_rel: str, layout: dict, translations: dict, page: int | None = Non
                 # 白底只盖住原文本块；图片/公式不受影响
                 p.draw_rect(rect, color=None, fill=(1, 1, 1), overlay=True)
                 p.insert_textbox(rect, text, fontsize=size, color=(0, 0, 0),
-                                 align=0, overlay=True, **_font_kwargs())
+                                 align=0, overlay=True, lineheight=LINE_HEIGHT,
+                                 **_font_kwargs())
                 written.append(bid)
                 if cut:
                     truncated.append(bid)

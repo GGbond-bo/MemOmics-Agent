@@ -456,6 +456,26 @@ body { font-family:'Segoe UI','Microsoft YaHei',sans-serif; background:var(--bg)
 .message .copy-btn:hover { background:var(--primary-light); border-color:var(--primary); color:var(--primary); }
 .message .copy-btn.copied { color:var(--success); border-color:var(--success); }
 
+/* 长段结论：核心引导 + 分条要点。只改展示结构，不改写结论内容。 */
+.update-release-card { margin:10px 0;padding:12px 13px;border:1px solid color-mix(in srgb,var(--primary) 34%,var(--border));border-radius:10px;background:color-mix(in srgb,var(--primary) 6%,var(--panel)); }
+.update-release-card .urc-head { display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:14px;font-weight:750;color:var(--text); }
+.update-release-card .urc-tag { color:var(--primary);font-family:ui-monospace,SFMono-Regular,Consolas,monospace; }
+.update-release-card ul { margin:7px 0 0;padding-left:18px; }
+.update-release-card li { margin:4px 0;line-height:1.55; }
+.update-settings { margin-top:12px;padding-top:10px;border-top:1px solid var(--border);display:flex;flex-direction:column;gap:8px; }
+.update-settings-row { display:flex;align-items:center;gap:8px;flex-wrap:wrap; }
+.update-notice-card { position:fixed;right:22px;bottom:92px;width:min(360px,calc(100vw - 32px));padding:14px 15px;border:1px solid color-mix(in srgb,var(--primary) 38%,var(--border));border-radius:12px;background:var(--panel);color:var(--text);box-shadow:0 10px 32px rgba(0,0,0,.25);z-index:99990;font-size:12px;line-height:1.6; }
+.concl-rich { margin:1px 0 3px; }
+.concl-title { color:var(--text); font-size:14px; font-weight:750; line-height:1.5; margin:0 0 8px; }
+.concl-lead { color:var(--text); font-size:14px; font-weight:650; line-height:1.65; margin:0 0 8px; }
+.concl-lead p { margin:0; }
+.concl-points { list-style:none; margin:0; padding:0; display:flex; flex-direction:column; gap:6px; }
+.concl-point { display:flex; align-items:flex-start; gap:8px; padding:4px 0 4px 9px; border-left:2px solid color-mix(in srgb,var(--primary) 28%,var(--border)); border-radius:0; background:transparent; line-height:1.65; }
+.concl-point-mark { flex:0 0 auto; color:var(--primary); font-size:15px; line-height:1.55; }
+.concl-point-body { flex:1 1 auto; min-width:0; color:var(--text); font-size:14px; font-weight:650; line-height:1.65; }
+.concl-point-body p { margin:0; }
+.concl-point-body strong { font-weight:750; }
+
 /* === 2026-10-14：过程/结论分层 —— 用户反馈"回答一半过程一半结论，太乱" ===
    同一条回答里：中间过程收进「关键过程」折叠块（短过程默认展开），结论正常突出显示；
    被辩论卡片等截断分出去的旧气泡整格瘦身（.msg-process），视觉上退为过程记录。 */
@@ -464,20 +484,53 @@ body { font-family:'Segoe UI','Microsoft YaHei',sans-serif; background:var(--bg)
 /* 2026-10-25（用户要求）：取消「✅ 最终结论」显式标签 —— 结论正常展示，阶段小结与结论
    的区分交给后端 phase（process 进折叠层 / conclusion 留正文）；样式保留待用但不再渲染。 */
 .message.assistant .concl-tag { display:none; }
-.proc-block { margin:0 0 8px; border:1px dashed var(--border); border-radius:8px; background:rgba(128,128,128,0.05); font-size:12px; }
-.proc-block > summary { padding:4px 12px; cursor:pointer; color:var(--text-light); font-size:11px; user-select:none; list-style:none; }
+.proc-block { margin:0 0 12px; border:1px solid color-mix(in srgb,var(--primary) 18%,var(--border)); border-radius:10px; background:color-mix(in srgb,var(--primary) 3%,var(--panel)); font-size:12px; overflow:hidden; box-shadow:0 1px 2px rgba(15,23,42,.025); }
+.proc-block > summary { min-height:48px; padding:8px 12px; cursor:pointer; color:var(--text-light); font-size:11px; user-select:none; list-style:none; display:flex; align-items:center; gap:10px; transition:background .16s ease; }
 .proc-block > summary::-webkit-details-marker { display:none; }
-.proc-block > summary::before { content:'▸ '; }
-.proc-block[open] > summary::before { content:'▾ '; }
-.proc-block > summary:hover { color:var(--primary); }
-.proc-block .proc-body { padding:2px 12px 8px; color:var(--text-light); line-height:1.6; white-space:normal; }
+.proc-block > summary:hover { background:color-mix(in srgb,var(--primary) 5%,transparent); }
+.proc-block[open] > summary { border-bottom:1px solid color-mix(in srgb,var(--primary) 12%,var(--border)); background:color-mix(in srgb,var(--primary) 3%,transparent); }
+.proc-summary-icon { width:28px; height:28px; flex:0 0 28px; display:grid; place-items:center; border-radius:8px; color:var(--primary); background:color-mix(in srgb,var(--primary) 10%,transparent); }
+.proc-summary-icon svg { width:16px; height:16px; }
+.proc-summary-copy { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:2px; }
+.proc-summary-heading { display:flex; align-items:center; gap:8px; min-width:0; }
+.proc-summary-title { color:var(--text); font-size:12px; font-weight:650; letter-spacing:.01em; }
+.proc-summary-count { color:var(--primary); font-size:10px; font-weight:600; padding:1px 6px; border-radius:10px; background:color-mix(in srgb,var(--primary) 9%,transparent); white-space:nowrap; }
+.proc-summary-latest { color:var(--text-light); font-size:10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+.proc-elapsed { flex:0 0 auto; color:var(--text-light); font-size:10px; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.proc-summary-action { flex:0 0 auto; display:flex; align-items:center; gap:4px; color:var(--text-light); font-size:10px; }
+.proc-summary-action svg { width:13px; height:13px; transition:transform .18s ease; }
+.proc-block[open] .proc-summary-action svg { transform:rotate(180deg); }
+.proc-open-label { display:inline; }
+.proc-close-label { display:none; }
+.proc-block[open] .proc-open-label { display:none; }
+.proc-block[open] .proc-close-label { display:inline; }
+.proc-block .proc-body { padding:10px 14px 10px 16px; color:var(--text-light); line-height:1.65; white-space:normal; }
 .proc-block .proc-body p { margin:3px 0; }
 /* 2026-10-23（用户口径修订）：「关键过程」= 阶段小结文字（不分文件/工具清单） */
-.proc-block .proc-stage { display:flex; gap:8px; margin:6px 0; }
-.proc-block .proc-stage + .proc-stage { padding-top:6px; border-top:1px dashed var(--border); }
-.proc-block .proc-no { flex:0 0 auto; color:var(--primary); opacity:.75; font-size:11px; line-height:1.7; }
-.proc-block .proc-say { flex:1 1 auto; min-width:0; color:var(--text); line-height:1.6; }
+.proc-block .proc-stage { display:flex; gap:10px; margin:0; }
+.proc-rail { flex:0 0 24px; display:flex; flex-direction:column; align-items:center; }
+.proc-block .proc-no { flex:0 0 auto; width:22px; height:22px; display:grid; place-items:center; border:1px solid color-mix(in srgb,var(--primary) 22%,var(--border)); border-radius:50%; background:var(--panel); color:var(--primary); font-size:9px; font-weight:650; line-height:1; font-variant-numeric:tabular-nums; }
+.proc-rail-line { width:1px; flex:1 1 auto; min-height:10px; margin:4px 0 0; background:color-mix(in srgb,var(--primary) 16%,var(--border)); }
+.proc-stage:last-child .proc-rail-line { display:none; }
+.proc-entry-main { flex:1 1 auto; min-width:0; padding:0 0 13px; }
+.proc-stage:last-child .proc-entry-main { padding-bottom:2px; }
+.proc-entry-head { display:flex; align-items:center; gap:6px; min-height:22px; margin-bottom:2px; }
+.proc-entry-title { color:var(--text); font-size:12px; font-weight:650; line-height:1.45; }
+.proc-status-badge { flex:0 0 auto; padding:1px 5px; border-radius:4px; font-size:9px; font-weight:600; }
+.proc-stage[data-status="failed"] .proc-no { color:var(--danger); border-color:color-mix(in srgb,var(--danger) 35%,var(--border)); }
+.proc-stage[data-status="failed"] .proc-status-badge { color:var(--danger); background:color-mix(in srgb,var(--danger) 9%,transparent); }
+.proc-stage[data-status="blocked"] .proc-no { color:var(--warning); border-color:color-mix(in srgb,var(--warning) 35%,var(--border)); }
+.proc-stage[data-status="blocked"] .proc-status-badge { color:var(--warning); background:color-mix(in srgb,var(--warning) 10%,transparent); }
+.proc-block .proc-say { flex:1 1 auto; min-width:0; color:color-mix(in srgb,var(--text) 86%,var(--text-light)); line-height:1.65; font-size:12px; }
 .proc-block .proc-say p { margin:3px 0; }
+.proc-next { margin-top:5px; padding:4px 7px; border-left:2px solid color-mix(in srgb,var(--primary) 32%,var(--border)); color:var(--text-light); font-size:11px; line-height:1.5; background:color-mix(in srgb,var(--primary) 2%,transparent); }
+.proc-next-label { margin-right:5px; color:var(--primary); font-weight:600; }
+@media (max-width:640px) {
+  .proc-block > summary { padding:8px 10px; gap:8px; }
+  .proc-summary-latest,.proc-elapsed { display:none; }
+  .proc-block .proc-body { padding:9px 10px 9px 12px; }
+  .proc-summary-action { font-size:0; gap:0; }
+}
 
 /* 思考折叠 */
 .reasoning-block { margin:6px 0; border:1px solid var(--border); border-radius:6px; overflow:hidden; }
@@ -1343,6 +1396,8 @@ html[data-theme="dark"] .ev-chain .ev-t, #kb-node-modal .ev-chain .ev-t { color:
 .sk3-hit.ok { border-color:var(--success); color:var(--success); background:rgba(63,158,106,0.10); }
 .sk3-hit.warn { border-color:var(--warning); color:var(--warning); background:rgba(224,135,42,0.12); }
 .sk3-hit.none { border-color:var(--border); color:var(--text-light); background:var(--tool-bg); cursor:default; }
+.sk3-hit.more { cursor:pointer; border-color:color-mix(in srgb,var(--primary) 38%,var(--border)); color:var(--primary); background:color-mix(in srgb,var(--primary) 7%,transparent); }
+.sk3-hit.more:hover { background:color-mix(in srgb,var(--primary) 13%,transparent); }
 .sk3-slash { display:none; max-width:90%; margin:0 auto 4px; }
 .sk3-slash.on { display:block; }
 .sk3-slash-list { background:var(--panel); border:1px solid var(--border); border-radius:8px; overflow:hidden;
@@ -1515,20 +1570,20 @@ html[data-theme="dark"] .ev-chain .ev-t, #kb-node-modal .ev-chain .ev-t { color:
 .lit-sent-nav button { font-size:10.5px; padding:2px 9px; border-radius:4px; border:1px solid var(--border); background:var(--bg); color:var(--text); cursor:pointer; }
 .lit-sent-nav button:hover { background:var(--primary); color:#fff; }
 .lit-sent-nav .lit-sent-info { font-size:10.5px; color:var(--text-light); margin-left:auto; }
-.lit-mod-pane { overflow-y:auto; padding:2px 2px 2px 0; }
-.lit-mod-card { border:1px solid var(--border); border-radius:8px; margin-bottom:10px; background:var(--bg); overflow:hidden; }
+.lit-mod-pane { overflow-y:auto; padding:2px 10px 2px 0; font-family:"Microsoft YaHei UI","Microsoft YaHei","PingFang SC","Noto Sans CJK SC","Source Han Sans SC",system-ui,-apple-system,"Segoe UI",sans-serif; }
+.lit-mod-card { border:1px solid var(--border); border-radius:8px; margin-bottom:16px; background:var(--bg); overflow:hidden; }
 .lit-mod-head { display:flex; align-items:center; gap:8px; padding:8px 12px; background:rgba(74,144,217,0.08); border-bottom:1px solid var(--border); cursor:pointer; }
 .lit-mod-head:hover { background:rgba(74,144,217,0.15); }
 .lit-mod-head.hl { background:rgba(74,144,217,0.25); }
 .lit-mod-title { font-weight:600; font-size:12.5px; flex:1; }
 .lit-mod-pages { font-size:10px; color:var(--text-light); background:var(--panel); padding:1px 6px; border-radius:3px; white-space:nowrap; }
-.lit-mod-para { position:relative; padding:7px 12px; font-size:12px; line-height:1.75; border-bottom:1px dashed var(--border); cursor:pointer; }
+.lit-mod-para { position:relative; padding:6px 12px 9px; font-size:14px; line-height:1.86; letter-spacing:.012em; border-bottom:none; margin-bottom:7px; cursor:pointer; text-align:justify; text-justify:inter-ideograph; }
 .lit-mod-para:last-child { border-bottom:none; }
 .lit-mod-para:hover { background:rgba(74,144,217,0.06); }
 .lit-mod-para.hl { background:rgba(230,126,34,0.16); }
 .lit-mod-para .lit-p-chip { position:absolute; right:8px; top:6px; font-size:9px; color:var(--primary); background:var(--panel); border:1px solid var(--border); border-radius:3px; padding:0 5px; cursor:pointer; }
 .lit-mod-para .lit-p-chip:hover { background:var(--primary); color:#fff; }
-.lit-mod-para.h { font-weight:700; color:var(--primary); background:rgba(74,144,217,0.05); }
+.lit-mod-para.h { font-weight:650; color:var(--primary); background:rgba(74,144,217,0.035); border-left:2px solid #2d8659; }
 /* 批O：引用卡 / 知识卡 */
 .lit-cite-item { border:1px solid var(--border); border-radius:8px; padding:8px 12px; margin:8px 0; background:var(--bg); }
 .lit-cite-item .lit-cite-head { display:flex; align-items:center; gap:8px; font-size:11px; color:var(--text-light); margin-bottom:4px; }
@@ -2094,6 +2149,7 @@ var I18N = {
      'rv_sys':'🖥 系统打开','rv_sys_title':'用系统默认程序打开（word/excel 原生打开）','rv_folder':'📂 定位','rv_folder_title':'在文件管理器中定位',
      'rv_close_title':'关闭预览（Esc）','rv_actual':'原始大小（可横向滚动）','rv_fit':'适应面板宽度',
      'rv_sent':'已交给系统','rv_failed':'失败：{0}','rv_missing':'文件不存在','rv_missing_desc':'可能已被删除或移动。',
+     'rv_img_load_failed':'图片预览加载失败','rv_img_load_failed_desc':'文件仍然存在，可直接打开原文件或下载。',
      'rv_trunc':'内容较大，仅显示前一部分{0}，完整内容请下载或用系统程序打开。','rv_trunc_lines':'（共 {0} 行）',
      'rv_trunc_rows':'表格较大，仅显示前 {0} 行，共 {1} 行。',
      'rv_note_pdf':'浏览器内嵌不了 PDF？点「↗ 原文件」在新标签打开，或用「🖥 系统打开」交给本机阅读器。',
@@ -2105,8 +2161,11 @@ var I18N = {
      'rv_col':'列 {0}','rv_sort_col_title':'点击按此列排序','rv_rows_note':'显示 {0} / {1} 行{2}　（点表头排序）','rv_cols_n':' · {0} 列',
      'rv_nb_empty':'空 notebook','rv_nb_no_cells':'没有单元格。','rv_out_err':'❌ 报错','rv_out_img':'🖼️ 图片输出','rv_out':'▶ 输出',
      'rv_nb_cells':'共 {0} 个单元格{1}','rv_truncated':'（已截断）',
-     'proc_block':'📋 阶段小结（关键过程）· {0} 个阶段{1}（点击展开/收起）',
-      'proc_elapsed':'用时',
+      'proc_block':'📋 阶段小结（关键过程）· {0} 个阶段{1}（点击展开/收起）',
+       'proc_elapsed':'用时',
+       'proc_title':'关键过程','proc_stage_count':'{0} 个阶段','proc_expand':'展开','proc_collapse':'收起',
+       'proc_next':'下一步','proc_failed':'失败','proc_blocked':'阻塞',
+       'conclusion_heading':'结论',
       'rs_badge_new':'有 {0} 个新分析结果，点击查看',
     'af_kind_intent':'开工前意图确认',
     'af_kind_plan':'方案选择',
@@ -2114,6 +2173,11 @@ var I18N = {
     'af_multi':'可多选（勾选后提交）',
     'af_single':'单选（点选后提交）',
     'af_fill':'请在下方填写',
+    'af_fallback_recommend':'采用你推荐的方案',
+    'af_fallback_recommend_desc':'由你结合当前数据和目标给出推荐选择，再继续。',
+    'af_fallback_list':'先列出具体方案再决定',
+    'af_fallback_list_desc':'补充可选项、差异和推荐理由，暂不执行。',
+    'af_fallback_note':'原问题缺少具体选项，已补上通用选择；也可以在下方自定义。',
     'af_recommended':'（推荐）',
     'af_other':'其他（补充说明／自定义选项）',
     'af_other_ph':'没有合适选项时在这里写清楚…',
@@ -2150,6 +2214,7 @@ var I18N = {
     'sk3_invoke':'你点名的','sk3_unknown':'本机没有这个技能','sk3_ambiguous':'名字有歧义（先跟用户确认）',
     'sk3_slash_hint':'输入 / 点名技能 · ↑↓ 选择 · Enter/Tab 补全 · Esc 关闭','sk3_no_match':'没有匹配的技能',
     'sk3_clear':'清空命中提示','sk3_unknown_tip':'核对技能名：可能拼错、改名或已删除',
+    'sk3_more':'其余 {0} 项','sk3_collapse':'收起','sk3_expand':'展开全部 {0} 个命中技能',
     'sk3_overflow':'超出上限未生效（一次最多 4 个，请分批点名）'
   },
   en: {
@@ -2197,6 +2262,7 @@ var I18N = {
      'rv_sys':'🖥 System app','rv_sys_title':'Open with the system default app (native Word/Excel)','rv_folder':'📂 Reveal','rv_folder_title':'Reveal in the file manager',
      'rv_close_title':'Close preview (Esc)','rv_actual':'Actual size (scroll horizontally)','rv_fit':'Fit panel width',
      'rv_sent':'Handed to the system','rv_failed':'Failed: {0}','rv_missing':'File not found','rv_missing_desc':'It may have been deleted or moved.',
+     'rv_img_load_failed':'The image could not be rendered','rv_img_load_failed_desc':'The file is still available. Open the original or download it directly.',
      'rv_trunc':'Large file — showing only the beginning{0}. Download it or open it with a system app for the full content.','rv_trunc_lines':' ({0} lines total)',
      'rv_trunc_rows':'Large table — showing the first {0} rows out of {1}.',
      'rv_note_pdf':'Cannot embed the PDF? Click “↗ Raw file” to open it in a new tab, or “🖥 System app” to use the local reader.',
@@ -2208,8 +2274,11 @@ var I18N = {
      'rv_col':'Col {0}','rv_sort_col_title':'Click to sort by this column','rv_rows_note':'Showing {0} / {1} rows{2}　(click a header to sort)','rv_cols_n':' · {0} cols',
      'rv_nb_empty':'Empty notebook','rv_nb_no_cells':'No cells.','rv_out_err':'❌ Error','rv_out_img':'🖼️ Image output','rv_out':'▶ Output',
      'rv_nb_cells':'{0} cells{1}','rv_truncated':' (truncated)',
-     'proc_block':'📋 Stage summaries (key steps) · {0} stages{1} (click to expand/collapse)',
-      'proc_elapsed':'elapsed',
+      'proc_block':'📋 Stage summaries (key steps) · {0} stages{1} (click to expand/collapse)',
+       'proc_elapsed':'elapsed',
+       'proc_title':'Key process','proc_stage_count':'{0} stages','proc_expand':'Expand','proc_collapse':'Collapse',
+       'proc_next':'Next','proc_failed':'Failed','proc_blocked':'Blocked',
+       'conclusion_heading':'Conclusion',
       'rs_badge_new':'{0} new analysis result(s) — click to view',
     'af_kind_intent':'Confirm intent before starting',
     'af_kind_plan':'Choose a plan',
@@ -2217,6 +2286,11 @@ var I18N = {
     'af_multi':'Multiple choice (tick, then submit)',
     'af_single':'Single choice (pick one, then submit)',
     'af_fill':'Please fill in the box below',
+    'af_fallback_recommend':'Use your recommended option',
+    'af_fallback_recommend_desc':'Choose the best option from the current data and goal, then continue.',
+    'af_fallback_list':'List concrete options first',
+    'af_fallback_list_desc':'Provide the options, trade-offs and recommendation before executing.',
+    'af_fallback_note':'Specific options were missing, so general choices have been added; you can also write a custom answer below.',
     'af_recommended':'(recommended)',
     'af_other':'Other (add detail / a custom option)',
     'af_other_ph':'If none of the options fits, write it here…',
@@ -2253,6 +2327,7 @@ var I18N = {
     'sk3_invoke':'You named it','sk3_unknown':'no such skill on this machine','sk3_ambiguous':'ambiguous name (confirm with the user first)',
     'sk3_slash_hint':'Type / to name a skill · Up/Down to choose · Enter/Tab to complete · Esc to close','sk3_no_match':'No matching skill',
     'sk3_clear':'Clear the hit display','sk3_unknown_tip':'Check the skill name: misspelled, renamed or deleted',
+    'sk3_more':'{0} more','sk3_collapse':'Collapse','sk3_expand':'Show all {0} matched skills',
     'sk3_overflow':'over the per-message limit (max 4 — please name them in batches)'
   }
 };
@@ -3934,6 +4009,7 @@ document.addEventListener('DOMContentLoaded', applyUILang);
           <span class="ij-dot" id="ij-dot"></span><span class="ij-chip-label">ImageJ</span>
           <span class="ij-chip-sub" id="ij-chip-sub">关</span>
         </button>
+        <!-- 2026-12-25：移除阶段小结风格选择器；过程提示统一使用通俗表达。 -->
         <!-- 2026-10-21：模型+思考强度一体化弹层（DSH-Claude-Style-Reasoning-Slider 形态：点模型名 → 模型列表 + 吸附滑块） -->
         <div class="model-picker" id="model-picker">
           <button type="button" class="model-chip" id="model-chip" onclick="toggleModelPicker(event)" title="选择模型 / 调整思考强度"><span id="model-chip-label">选择模型</span><span class="eff" id="model-chip-effort"></span> <span class="chev">⌃</span></button>
@@ -4054,11 +4130,17 @@ document.addEventListener('DOMContentLoaded', applyUILang);
           <button onclick="switchKbView('browse')" id="kb-btn-browse" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">浏览</button>
           <button onclick="switchKbView('graph')" id="kb-btn-graph" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">图谱</button>
           <button onclick="toggleKbMatrix()" id="kb-btn-matrix" title="物种×组织×方向×类别的知识库覆盖矩阵（含陈旧度）" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🗺️ 矩阵</button>
-          <button onclick="toggleScienceSearch()" id="kb-btn-sci" title="科学文献检索 + 本地文献导入（arXiv/OpenAlex，带溯源）" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🔬 文献</button>
+          <button onclick="toggleScienceSearch()" id="kb-btn-sci" title="文献：点击直接展示全部文献（中文名/英文题名对照、按项目目录组织，自动加宽面板）" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🔬 文献</button>
         </span>
       </div>
       <div id="kb-science" style="display:none;flex-direction:column;flex:1;min-height:0;">
-        <div style="padding:6px 10px;display:flex;gap:6px;">
+        <div style="display:flex;align-items:center;gap:6px;padding:5px 10px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <button id="lit-subtab-papers" onclick="litShowSubTab('papers')" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">📚 全部文献</button>
+          <button id="lit-subtab-online" onclick="litShowSubTab('online')" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🔍 在线检索</button>
+          <button onclick="litToggleFullPanel()" id="lit-btn-fullpanel" title="临时收起中间聊天区，让文献铺满剩余宽度；切走或再点自动恢复聊天区" style="margin-left:auto;font-size:11px;padding:3px 9px;border-radius:4px;background:var(--bg);color:var(--text);border:1px solid var(--border);cursor:pointer;">🗖 铺满</button>
+          <button onclick="litTogglePanelWidth()" id="lit-btn-wide" title="放大面板宽度以看全中英文题名；再次点击还原原宽度" style="margin-left:4px;font-size:11px;padding:3px 9px;border-radius:4px;background:var(--bg);color:var(--text);border:1px solid var(--border);cursor:pointer;">⤢ 还原栏宽</button>
+        </div>
+        <div id="lit-online-bar" style="display:none;padding:6px 10px;gap:6px;align-items:center;">
           <input id="science-q" type="text" placeholder="🔬 检索论文关键词，如 aging skeletal muscle single-cell" style="flex:1;font-size:12px;padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);" onkeydown="if(event.key==='Enter')doScienceSearch()">
           <select id="science-source" style="font-size:12px;padding:4px 6px;border-radius:6px;border:1px solid var(--border);background:var(--panel);color:var(--text);">
             <option value="arxiv">arXiv</option>
@@ -4066,15 +4148,14 @@ document.addEventListener('DOMContentLoaded', applyUILang);
           </select>
           <button onclick="doScienceSearch()" style="font-size:12px;padding:4px 12px;border-radius:6px;background:var(--primary);color:#fff;border:none;cursor:pointer;">检索</button>
         </div>
-        <div id="science-results" style="flex:1;overflow-y:auto;padding:0 10px 10px;font-size:12px;">
-          <div style="color:var(--text-light);line-height:1.7;">📌 <b>导入</b> = 把你的 PDF 收进文献库（自动识别期刊/文章名/DOI/卷期页码，去重）。<br>📌 <b>提炼</b> = 📝 读全文出 9 项摘要（思路/背景/问题/方法/结论/验证，给人看）。<br>📌 <b>知识</b> = 🧠 提取生物学知识（结论/基因marker/类器官条件/化学信息）与生信知识（测序方法/流程/软件包/参数），写入知识库给 AI 调用。<br>📌 <b>翻译</b> = 🌐 学术中文翻译 + ⇄ 中英对照双屏。<br>📌 <b>引用</b> = 📎 GB/T 7714 / APA / NLM / MLA / BibTeX / RIS 专业引用格式，一键复制/下载/整库导出。<br>📌 步骤：① 下方"📂 选择目录"一键导入 → ② "📚 文献库"里点每篇的 📄 查看详情（大窗口可拖拽调节）。<br>也可在上方输入关键词检索 arXiv / OpenAlex 文献。</div>
+        <div id="science-results" style="display:none;flex:1;overflow-y:auto;padding:0 10px 10px;font-size:12px;">
+          <div style="color:var(--text-light);line-height:1.7;padding:6px 0;">📌 输入关键词检索 arXiv / OpenAlex 文献；查看已入库全部文献请切回上方「📚 全部文献」。</div>
         </div>
-        <div id="lit-library" style="display:none;flex:1;overflow-y:auto;padding:0 10px 10px;font-size:12px;"></div>
-        <div style="padding:6px 10px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;">
+        <div id="lit-library" style="display:flex;flex:1;min-height:0;overflow:hidden;padding:0;font-size:12px;"></div>
+        <div style="padding:6px 10px;border-top:1px solid var(--border);display:flex;gap:6px;align-items:center;flex-shrink:0;">
           <input id="lit-import-path" type="text" placeholder="或粘贴绝对路径（多个用 ; 分隔）" style="flex:1;font-size:11px;padding:5px 8px;border-radius:6px;border:1px solid var(--border);background:var(--bg);color:var(--text);" onkeydown="if(event.key==='Enter')importLocalPdfs(null)">
           <button onclick="openLitPicker()" title="弹出目录窗口选择要导入的 PDF（可浏览任意盘符）" style="font-size:12px;padding:4px 12px;border-radius:6px;background:var(--primary);color:#fff;border:none;cursor:pointer;white-space:nowrap;">📂 选择目录</button>
           <button onclick="importLocalPdfs(null)" title="按输入框里的路径导入" style="font-size:12px;padding:4px 12px;border-radius:6px;background:var(--border);color:var(--text);border:none;cursor:pointer;white-space:nowrap;">导入</button>
-          <button onclick="loadLiteratureLibrary()" title="查看文献库（含 agent 下载的）" style="font-size:12px;padding:4px 12px;border-radius:6px;background:var(--border);color:var(--text);border:none;cursor:pointer;white-space:nowrap;">📚 文献库</button>
         </div>
       </div>
       <div id="kb-search-results" style="display:none;max-height:60%;overflow-y:auto;padding:8px;"></div>
@@ -4710,7 +4791,7 @@ function _guardFetchedSessionTitles(sessions) {
 }
 const _sessionScopedEventTypes = new Set([
   'thinking', 'progress', 'progress_replay', 'reasoning', 'delta',
-  'agent_running', 'complete', 'cancelled', 'tool_start', 'tool_complete',
+  'agent_running', 'complete', 'cancelled', 'process_summary', 'tool_start', 'tool_complete',
   'tool_progress', 'tool_gen', 'status', 'notice', 'notice_clear',
   'new_figure', 'event', 'steer_sent', 'clarify', 'todos', 'todos_update',
   'goal_update', 'context_usage', 'resource_state', 'timeout', 'final_answer',
@@ -4719,13 +4800,75 @@ const _sessionScopedEventTypes = new Set([
 ]);
 
 // === WebSocket ===
-function connect() {
-  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
-  ws = new WebSocket(proto + '//' + location.host + '/ws');
-  ws.onopen = function() { setStatus(T('已连接'), 'var(--success)'); loadModels(); loadSessions().then(function() { if (!currentSid) { autoSelectLatestSession(); } else if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'switch_session', session_id: currentSid })); } _reconcileRunningState(currentSid); }); ws.send(JSON.stringify({ type: 'weixin_subscribe' })); ws.send(JSON.stringify({ type: 'weixin_list' })); checkWeixinStatus(); refreshContextPanel(); };
-  ws.onclose = function() { setStatus('断开', 'var(--danger)'); setTimeout(connect, 3000); };
-  ws.onmessage = function(event) { handleMessage(JSON.parse(event.data)); };
+var _wsReconnectTimer = null;
+var _wsConnectInFlight = false;
+var _wsLastConnectAttempt = 0;
+
+function _scheduleWsReconnect(delay) {
+  if (_wsReconnectTimer) return;
+  _wsReconnectTimer = setTimeout(function() {
+    _wsReconnectTimer = null;
+    _ensureWsConnected(true);
+  }, delay == null ? 3000 : delay);
 }
+
+function _ensureWsConnected(force) {
+  // OPEN 或正在 CONNECTING 都不重复建连。force 只用于 pageshow/online 等恢复事件，
+  // 让 BFCache 中早已关闭但 onclose 被浏览器延迟的连接立即进入重连。
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  if (_wsConnectInFlight && !force) return;
+  if (!force && Date.now() - _wsLastConnectAttempt < 1500) return;
+  connect();
+}
+
+function connect() {
+  if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+  _wsConnectInFlight = true;
+  _wsLastConnectAttempt = Date.now();
+  const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+  try {
+    var socket = new WebSocket(proto + '//' + location.host + '/ws');
+    ws = socket;
+  } catch (e) {
+    _wsConnectInFlight = false;
+    _scheduleWsReconnect(3000);
+    return;
+  }
+  socket.onopen = function() {
+    if (socket !== ws) return;
+    _wsConnectInFlight = false;
+    setStatus(T('已连接'), 'var(--success)'); ws.send(JSON.stringify({ type: 'update_subscribe' })); loadModels(); loadSessions().then(function() { if (!currentSid) { autoSelectLatestSession(); } else if (ws && ws.readyState === 1) { ws.send(JSON.stringify({ type: 'switch_session', session_id: currentSid })); } _reconcileRunningState(currentSid); }); ws.send(JSON.stringify({ type: 'weixin_subscribe' })); ws.send(JSON.stringify({ type: 'weixin_list' })); checkWeixinStatus(); refreshContextPanel();
+  };
+  socket.onclose = function() {
+    if (socket !== ws) return;
+    _wsConnectInFlight = false;
+    setStatus(T('连接中断，后台任务继续 · 正在重连…'), 'var(--warning)');
+    _scheduleWsReconnect(3000);
+  };
+  socket.onerror = function() {
+    if (socket !== ws) return;
+    _wsConnectInFlight = false;
+    try { socket.close(); } catch (e) {}
+    _scheduleWsReconnect(3000);
+  };
+  socket.onmessage = function(event) {
+    if (socket !== ws) return;
+    handleMessage(JSON.parse(event.data));
+  };
+}
+
+// 页面恢复时立即检查，不依赖可能已被浏览器节流/暂停的 onclose 定时器。
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'visible') _ensureWsConnected(true);
+});
+window.addEventListener('pageshow', function() { _ensureWsConnected(true); });
+window.addEventListener('online', function() { _ensureWsConnected(true); });
+setInterval(function() {
+  if (document.visibilityState === 'visible') _ensureWsConnected(false);
+  if (ws && ws.readyState === 1) {
+    try { ws.send(JSON.stringify({ type: 'ping', ts: Date.now() })); } catch (e) {}
+  }
+}, 15000);
 
 function setStatus(text, color) {
   document.querySelector('.status .dot').style.background = color;
@@ -4734,6 +4877,18 @@ function setStatus(text, color) {
 
 // === 消息处理 ===
 function handleMessage(msg) {
+  // 更新提醒属于整个服务，不属于当前聊天会话；所有在线用户共用同一版本状态。
+  if (msg && msg.type === 'update_state') {
+    applyAutoUpdateState(msg.update_state || {});
+    return;
+  }
+  if (msg && msg.type === 'update_available') {
+    var updateResult = msg.update || { status: 'update_available', remote: { tag: msg.tag || '', notes_summary: msg.summary || [] } };
+    _updateCheckCache = updateResult;
+    applyAutoUpdateState({ done: true, status: 'update_available', tag: msg.tag || '',
+                           result: updateResult, config: { enabled: true } });
+    return;
+  }
   // Protocol errors deliberately have no session_id.  They are a global
   // transport problem, not a failure of whichever chat happens to be open;
   // never let them clear a normal chat's pending/running state.
@@ -4765,6 +4920,12 @@ function handleMessage(msg) {
       }
       updateSessionListThrottled();
     }
+    return;
+  }
+  if (msg && msg.type === 'error' && msg.code === 'turn_in_progress') {
+    // 服务端明确未提交本次消息，且仍在处理旧回合。不能把旧回合的“运行中”
+    // 当成空闲：撤掉乐观气泡、原样放回草稿、保持运行指示，完成事件会再放开输入。
+    _settleBusyChatDraft(requestId, msg);
     return;
   }
   if (msg && msg.type === 'error' && requestId && _pendingChatRequests[requestId]) {
@@ -4926,7 +5087,10 @@ function handleMessage(msg) {
       // 2026-10-23（过程/结论分层配套）：没有分段基线时先垫「整稿一段」——
       // 收尾折叠要求「分段拼接 == 整稿」，丢了分段会整轮小结摊在聊天里不折。
       if (!fullSegs.length) fullSegs = [msg.partial_text];
-      if (currentBubble) renderBubbleIncremental(currentBubble, fullText);
+      if (currentBubble) {
+        if (currentBubble._procFolded) _scheduleStreamRender();
+        else renderBubbleIncremental(currentBubble, fullText);
+      }
     }
     // 2026-10-23（配套）：本地恢复的全文可能落后于服务端累计文本（持久化快照约 5 秒粒度），
     // 服务端文本是权威值 —— 只在前缀一致时补齐差值，并补进最后一段（保持分段与整稿对齐）。
@@ -4936,7 +5100,10 @@ function handleMessage(msg) {
       fullText = msg.partial_text;
       if (!fullSegs.length) fullSegs = [''];
       fullSegs[fullSegs.length - 1] += _ptMiss;
-      if (currentBubble) renderBubbleIncremental(currentBubble, fullText);
+      if (currentBubble) {
+        if (currentBubble._procFolded) _scheduleStreamRender();
+        else renderBubbleIncremental(currentBubble, fullText);
+      }
     }
     // 如果本地缓存已恢复进度时间线，跳过服务器重放（避免覆盖）
     if (progressTimelineEl || progressItems.length > 0) {
@@ -4947,6 +5114,7 @@ function handleMessage(msg) {
         document.getElementById('stop').classList.add('active');
         document.getElementById('steer-hint').style.display = '';
         _currentRunningSid = msg.session_id || currentSid;
+        _replayProcessEvents(msg.process_events);
       }
       return;
     }
@@ -4970,6 +5138,7 @@ function handleMessage(msg) {
       document.getElementById('stop').classList.add('active');
       document.getElementById('steer-hint').style.display = '';
       _currentRunningSid = msg.session_id || currentSid;
+      _replayProcessEvents(msg.process_events);
     }
     return;
   }
@@ -5012,6 +5181,9 @@ function handleMessage(msg) {
   } else if (msg.type === 'reasoning') {
     reasoningText += (msg.content || '');
     updateReasoningBlock(true);   // 💭 行只显示最新一条思考（快速闪过），点开是全文
+  } else if (msg.type === 'process_summary') {
+    // report_progress 的权威过程事件：只进「关键过程」，绝不拼进正文。
+    _applyProcessSummary(msg);
   } else if (msg.type === 'delta') {
     if (typeof _setConversationRailStreaming === 'function') _setConversationRailStreaming(true, msg.session_id || currentSid);
     if (!currentAssistantEl || !currentBubble) {
@@ -5028,16 +5200,7 @@ function handleMessage(msg) {
       fullSegs = [msg.content || ''];
       _segBreak = false;
     } else {
-      fullText += (msg.content || '');
-      // 2026-10-14 过程/结论分层：工具调用后的第一段文字开新段（模型回合边界）
-      if (_segBreak && fullSegs.length && fullSegs[fullSegs.length - 1].trim()) { fullSegs.push(''); }
-      _segBreak = false;
-      if (!fullSegs.length) fullSegs.push('');
-      // 2026-10-23：新一段刚开始 → 先前的段先收进折叠块，只让当前段继续长（边跑边折叠）
-      if (fullSegs.length >= 2 && !(fullSegs[fullSegs.length - 1] || '').length) {
-        try { _foldDoneSegs(); } catch (e) {}
-      }
-      fullSegs[fullSegs.length - 1] += (msg.content || '');
+      _appendDeltaText(msg.content || '');
     }
     if (currentBubble) {
       // 2026-08-27 防闪烁：节流合并（150ms），不再每个 token 重建 DOM；
@@ -5187,19 +5350,31 @@ function handleMessage(msg) {
     _applyFinalAnswer(msg.content || '');
   } else if (msg.type === 'complete') {
     var completeContent = msg.content || '';
-    if (currentBubble) {
+    if (msg.source === 'self_check') {
+      // 自动续跑的有效结论是独立回答，不替换、也不折进上一轮正文。
+      currentAssistantEl = null;
+      currentBubble = null;
+      fullText = '';
+      fullSegs = [];
+      _segBreak = false;
+      addAssistantMsg(completeContent, { conclusion: true });
+    } else if (currentBubble) {
       if (msg.final_replace && completeContent) {
         // 权威正文（服务端 final_replace）：同上，整格重建，过程收进折叠层
         _applyFinalAnswer(completeContent);
       } else {
         // 2026-08-27：统一走 flush（节流定时器若还在，先清掉并立即渲染最终稿）
+        if (completeContent && !fullText && fullSegs.length === 1 && !(fullSegs[0] || '').trim()) {
+          // 只有过程事件、正文未流式输出时，complete 是最终正文的首个来源。
+          fullSegs[0] = completeContent;
+        }
         if (completeContent && completeContent.length > fullText.length) fullText = completeContent;
         if (!fullText) fullText = completeContent;
         _flushStreamRender();
         _splitProcessConclusion();   // 2026-10-14：过程/结论分层 —— 收尾时把中间过程收进折叠块，结论突出
       }
     }
-    else if (!currentBubble) { addAssistantMsg(completeContent); }
+    else if (!currentBubble) { addAssistantMsg(completeContent, { conclusion: true }); }
     // 完成时自动折叠进度时间线
     hideLiveStatus('✅ 已完成' + (_runStartTs ? ' · 用时 ' + _fmtDur((Date.now() - _runStartTs) / 1000) : ''));
     _stopLiveStatusTicker();
@@ -5789,7 +5964,8 @@ function _sameSendView(sid, epoch) {
   return currentSid === sid && (typeof _switchSeq === 'undefined' || _switchSeq === epoch);
 }
 function _setSessionTransportError(sid, text) {
-  var session = (_allSessions || []).find(function(item) { return item.id === sid; });
+  var sessions = (typeof _allSessions !== 'undefined' && _allSessions) ? _allSessions : [];
+  var session = sessions.find(function(item) { return item.id === sid; });
   if (session) {
     session.last_error = text;
     session.is_running = false;
@@ -5799,11 +5975,20 @@ function _setSessionTransportError(sid, text) {
 function _restorePendingDraft(pending) {
   if (!pending) return;
   if (!_sameSendView(pending.sid, pending.epoch)) {
-    try { _ensureSessionRenderCache(pending.sid).inputDraft = pending.text; } catch (e) {}
+    try {
+      var origin = _ensureSessionRenderCache(pending.sid);
+      var olderDraft = String(origin.inputDraft || '');
+      var originSep = /\n$/.test(pending.text) ? '' : '\n';
+      origin.inputDraft = olderDraft && olderDraft !== pending.text
+        ? (pending.text + originSep + olderDraft) : pending.text;
+    } catch (e) {}
     return;
   }
   var input = document.getElementById('input');
-  if (input && !input.value) input.value = pending.text;
+  if (input) {
+    if (!input.value) input.value = pending.text;
+    else if (input.value !== pending.text) input.value = pending.text + (/\n$/.test(pending.text) ? '' : '\n') + input.value;
+  }
   var sendButton = document.getElementById('send');
   if (sendButton && (!agentRunning || _currentRunningSid !== pending.sid)) sendButton.disabled = false;
   var stopButton = document.getElementById('stop');
@@ -5815,19 +6000,74 @@ function _forgetPendingChat(requestId, accepted, errorText, suppressVisibleError
   delete _pendingChatRequests[requestId];
   if (pending.timer) clearTimeout(pending.timer);
   if (!accepted) {
+    // 服务器没有接受这条消息：连同刚才乐观插入的用户气泡一起撤销。
+    try {
+      if (pending.optimisticEl && pending.optimisticEl.parentNode) {
+        pending.optimisticEl.parentNode.removeChild(pending.optimisticEl);
+      }
+    } catch (e) {}
     _setSessionTransportError(pending.sid, errorText || '消息未被服务器接收');
+    if (typeof agentRunning !== 'undefined' && _sameSendView(pending.sid, pending.epoch)) {
+      agentRunning = false;
+      _currentRunningSid = null;
+      var sendBtn = document.getElementById('send');
+      var stopBtn = document.getElementById('stop');
+      if (sendBtn) sendBtn.disabled = false;
+      if (stopBtn) stopBtn.classList.remove('active');
+      try { setFloatBar(false); } catch (e) {}
+      try { _stopLiveStatusTicker(); } catch (e) {}
+    }
     _restorePendingDraft(pending);
     if (!suppressVisibleError && _sameSendView(pending.sid, pending.epoch)) addError(errorText || '消息未被服务器接收，请检查连接后重试。');
   }
   return pending;
 }
-function _trackPendingChat(requestId, sid, epoch, text) {
-  var pending = { sid: sid, epoch: epoch, text: text, timer: null };
+function _trackPendingChat(requestId, sid, epoch, text, optimisticEl) {
+  var pending = { sid: sid, epoch: epoch, text: text, timer: null, optimisticEl: optimisticEl || null };
   _pendingChatRequests[requestId] = pending;
   pending.timer = setTimeout(function() {
     if (!_pendingChatRequests[requestId]) return;
     _forgetPendingChat(requestId, false, '消息未收到服务器确认，已保留输入内容；请检查连接后重试。');
   }, 12000);
+  return pending;
+}
+function _settleBusyChatDraft(requestId, msg) {
+  var pending = requestId ? _pendingChatRequests[requestId] : null;
+  if (pending) {
+    delete _pendingChatRequests[requestId];
+    if (pending.timer) clearTimeout(pending.timer);
+    try {
+      if (pending.optimisticEl && pending.optimisticEl.parentNode) {
+        pending.optimisticEl.parentNode.removeChild(pending.optimisticEl);
+      }
+    } catch (e) {}
+  }
+  var busySid = String((msg && msg.session_id) || (pending && pending.sid) || '');
+  var sessions = (typeof _allSessions !== 'undefined' && _allSessions) ? _allSessions : [];
+  var busySession = sessions.find(function(item) { return item.id === busySid; });
+  if (busySession) {
+    busySession.last_error = '';
+    busySession.is_running = true;
+  }
+  var sameView = !pending || _sameSendView(pending.sid, pending.epoch);
+  if (busySid && busySid === currentSid && sameView) {
+    agentRunning = true;
+    _currentRunningSid = busySid;
+    if (pending) _restorePendingDraft(pending);
+    var sendBtn = document.getElementById('send');
+    var stopBtn = document.getElementById('stop');
+    if (sendBtn) sendBtn.disabled = true;
+    if (stopBtn) stopBtn.classList.add('active');
+    var hint = document.getElementById('steer-hint');
+    if (hint) hint.style.display = '';
+    try { setFloatBar(true); } catch (e) {}
+  } else if (pending) {
+    _restorePendingDraft(pending);
+  }
+  try { updateSessionListThrottled(); } catch (e) {}
+  if (sameView) {
+    try { showToast('⏳ 上一条任务仍在处理中；本次消息未提交，已放回输入框。'); } catch (e) {}
+  }
   return pending;
 }
 function _sendConnectionFeedback(text) {
@@ -5836,7 +6076,15 @@ function _sendConnectionFeedback(text) {
   if (currentSid) addError(message);
 }
 
-async function send(background) {
+function _canResumeAnswerBubble(bubble) {
+  // 仅确认弹窗触发的同一任务续跑允许复用气泡：旧正文已正式交付时，
+  // 后续回答必须另起，不能把新结论拼进已经完成的回答。
+  return !!(bubble && !bubble._splitDone && !bubble._finalApplied);
+}
+
+async function send(background, opts) {
+  opts = opts || {};
+  var resumeBubble = !!opts.resumeBubble && _canResumeAnswerBubble(currentBubble);
   var input = document.getElementById('input');
   var rawText = String((input && input.value) || '');
   var text = rawText.trim();
@@ -5861,6 +6109,7 @@ async function send(background) {
     return;
   }
   var targetSid = currentSid;
+  var _sendEpoch = (typeof _switchSeq !== 'undefined') ? _switchSeq : 0;
   input.value = '';
   // 发送后恢复固化高度（若用户拖拽过则保留，否则默认 100px）
   input.style.height = (typeof window._getInputHeight === 'function' ? window._getInputHeight() : 100) + 'px';
@@ -5895,25 +6144,37 @@ async function send(background) {
   if (!_stillHere) {
     clearPendingImages(_sendImages);
     _dropComposerImages(targetSid, _sendImages);
-    ws.send(JSON.stringify({ type: 'chat', message: text, session_id: targetSid, background: background, images: imageUrls }));
+    var _backgroundRequestId = _newChatRequestId(targetSid);
+    _trackPendingChat(_backgroundRequestId, targetSid, _sendEpoch, rawText, null);
+    try {
+      ws.send(JSON.stringify({ type: 'chat', message: text, session_id: targetSid, background: background,
+                               images: imageUrls, request_id: _backgroundRequestId }));
+    } catch (sendError) {
+      _forgetPendingChat(_backgroundRequestId, false, '消息未发送，草稿已保留。', true);
+      throw sendError;
+    }
     _clearAttachChips(_sendChips);
     _dropComposerChips(targetSid, _sendChips);
     return;
   }
-  addUserMsg(text, imageUrls);
+  var optimisticEl = addUserMsg(text, imageUrls);
   // 2026-10-23：上一轮若是异常收尾（没走 complete），发下一条前先把它折起来
-  try { if (currentBubble && fullSegs.length >= 2) _splitProcessConclusion(); } catch (e) {}
+  try { if (!resumeBubble && currentBubble && fullSegs.length >= 2) _splitProcessConclusion(); } catch (e) {}
   clearPendingImages(_sendImages);
   _dropComposerImages(targetSid, _sendImages);
-  fullText = '';
-  fullSegs = [];
-  _segBreak = false;
-  reasoningText = '';
-  currentAssistantEl = null;
-  currentBubble = null;
-  progressTimelineEl = null;
-  progressItems = [];
-  _lastMermaidHash = '';
+  var sendCache = _ensureSessionRenderCache(targetSid);
+  if (!resumeBubble) {
+    fullText = '';
+    fullSegs = [];
+    reasoningText = '';
+    currentAssistantEl = null;
+    currentBubble = null;
+    sendCache.processEvents = [];
+    progressTimelineEl = null;
+    progressItems = [];
+    _lastMermaidHash = '';
+  }
+  _segBreak = !!resumeBubble;
   if (!background) document.getElementById('send').disabled = true;
   document.getElementById('stop').classList.add('active');
   setFloatBar(true);
@@ -5926,7 +6187,15 @@ async function send(background) {
     _lastTool = '';
     updateLiveStatus(0, 0, null, false);
     _startLiveStatusTicker();
-  ws.send(JSON.stringify({ type: 'chat', message: text, session_id: targetSid, background: background, images: imageUrls }));
+  var requestId = _newChatRequestId(targetSid);
+  _trackPendingChat(requestId, targetSid, _sendEpoch, rawText, optimisticEl);
+  try {
+    ws.send(JSON.stringify({ type: 'chat', message: text, session_id: targetSid, background: background,
+                             images: imageUrls, request_id: requestId }));
+  } catch (sendError) {
+    _forgetPendingChat(requestId, false, '消息未发送，草稿已保留。', true);
+    throw sendError;
+  }
   _clearAttachChips(_sendChips);
   _dropComposerChips(targetSid, _sendChips);
 }
@@ -6021,11 +6290,69 @@ function _sendAnswerToSession(sid, text) {
 
 // ===== 多问题表单（2026-10-21）：一张弹窗问 N 个问题，一次提交全部答复 =====
 function _afEsc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+// 2026-12-22：选择题不能静默退化成“只有一个文本框”。新事件优先认后端
+// options_required 显式标记；kind / 问句识别只用于兼容尚未带标记的旧消息。
+function _askFormNeedsOptions(question, kind, required) {
+  if (required === true) return true;
+  if (required === false) return false;
+  if (String(kind || 'clarify').toLowerCase() === 'plan' || String(kind || 'clarify').toLowerCase() === 'intent') return true;
+  var text = String(question || '').trim();
+  if (!text) return false;
+  var zh = ['\u9009\u54ea\u79cd', '\u9009\u54ea\u4e2a', '\u9009\u54ea\u5957', '\u9009\u4e00\u4e2a', '\u9009\u62e9\u54ea', '\u9009\u62e9\u4e00',
+            '\u54ea\u79cd\u65b9\u6848', '\u54ea\u4e2a\u65b9\u6848', '\u54ea\u5957\u65b9\u6848', '\u8981\u4e0d\u8981', '\u662f\u5426', '\u8fd8\u662f',
+            '\u7ee7\u7eed\u5417', '\u7ee7\u7eed\uff1f', '\u7ee7\u7eed?', '\u786e\u8ba4\u5417', '\u786e\u8ba4\uff1f', '\u786e\u8ba4?', '\u53ef\u4ee5\u5417', '\u80fd\u5426'];
+  for (var i = 0; i < zh.length; i++) { if (text.indexOf(zh[i]) >= 0) return true; }
+  return /\b(?:which|choose|select|whether)\b|\b(?:do you want to|shall i|should i)\b|\b(?:continue|proceed)\?/i.test(text);
+}
+function _askFormEnsureOptions(question, kind, options, rich, required) {
+  var raw = Array.isArray(options) ? options.slice(0, 8) : [];
+  var labels = [], metas = [];
+  for (var i = 0; i < raw.length; i++) {
+    var item = raw[i], lab = '';
+    if (item && typeof item === 'object') lab = item.label || item.title || item.value || '';
+    else lab = item == null ? '' : String(item);
+    lab = String(lab || '').trim().slice(0, 120);
+    if (!lab) continue;
+    var oldMeta = (Array.isArray(rich) && rich[i] && typeof rich[i] === 'object') ? rich[i] :
+      ((item && typeof item === 'object') ? item : {});
+    labels.push(lab);
+    metas.push({ label: lab, desc: String(oldMeta.desc || oldMeta.description || '').slice(0, 200),
+                 recommended: !!oldMeta.recommended });
+  }
+  var needs = _askFormNeedsOptions(question, kind, required), fallback = false;
+  var distinct = [];
+  for (var j = 0; j < labels.length; j++) { if (distinct.indexOf(labels[j]) < 0) distinct.push(labels[j]); }
+  if (needs && distinct.length < 2) {
+    // 一个候选（或重复候选）也不是选择；保留原项并补通用项，旧弹窗恢复时同样生效。
+    var oldLabels = labels.slice(), oldMetas = metas.slice();
+    labels = []; metas = []; distinct = [];
+    for (var k = 0; k < oldLabels.length; k++) {
+      if (distinct.indexOf(oldLabels[k]) >= 0) continue;
+      distinct.push(oldLabels[k]); labels.push(oldLabels[k]); metas.push(oldMetas[k]);
+    }
+    var extras = [
+      { label: t('af_fallback_recommend'), desc: t('af_fallback_recommend_desc'), recommended: true },
+      { label: t('af_fallback_list'), desc: t('af_fallback_list_desc'), recommended: false }
+    ];
+    for (var x = 0; x < extras.length && distinct.length < 2; x++) {
+      if (distinct.indexOf(extras[x].label) >= 0) continue;
+      distinct.push(extras[x].label); labels.push(extras[x].label); metas.push(extras[x]);
+    }
+    fallback = true;
+  }
+  return { options: labels, rich: metas, required: needs, fallback: fallback };
+}
 function showAskFormMulti(msg) {
   try {
     var _prevMulti = (_askForm && _askForm.multi_q && _askForm.form_id === (msg.form_id || '')) ? _askForm : null;
     hideAskForm();
-    var qs = (msg.questions || []).slice(0, 6);
+    var qs = (msg.questions || []).slice(0, 6).map(function(q) {
+      var norm = _askFormEnsureOptions(q.question, q.kind || msg.kind, q.options, q.form_options, q.options_required);
+      var out = Object.assign({}, q);
+      out.options = norm.options; out.form_options = norm.rich;
+      out.options_required = norm.required; out.options_fallback = norm.fallback;
+      return out;
+    });
     var sid = msg.session_id || currentSid || '';
     _askForm = {
       msg: msg, form_id: msg.form_id || '', multi_q: true, questions: qs, sid: sid,
@@ -6045,9 +6372,17 @@ function showAskFormMulti(msg) {
     html += '<span style="font-size:11px;color:var(--muted,#9aa4b2);">' + T('共 ') + qs.length + T(' 个问题') + '</span></div>';
     qs.forEach(function (q, qi) {
       html += '<div style="margin:14px 0 4px;font-weight:600;font-size:13px;">' + (qi + 1) + '. ' + _afEsc(q.question) + (q.multi_select ? ' <span style="font-size:11px;color:var(--muted,#9aa4b2);">' + T('（可多选）') + '</span>' : '') + '</div>';
-      (q.options || []).forEach(function (lab) {
+      if (q.options_fallback) {
+        html += '<div style="font-size:11px;color:var(--muted,#9aa4b2);margin:3px 0 6px;">' + _afEsc(t('af_fallback_note')) + '</div>';
+      }
+      (q.options || []).forEach(function (lab, oi) {
+        var rr = (q.form_options || [])[oi] || {};
+        var desc = rr.desc || '';
+        var rec = rr.recommended ? ' <span style="font-size:11px;color:#4ec97a;">' + t('af_recommended') + '</span>' : '';
         html += '<label style="display:flex;gap:9px;align-items:flex-start;padding:7px 10px;margin-bottom:5px;border:1px solid var(--border,#333a45);border-radius:8px;cursor:pointer;">';
-        html += '<input type="' + (q.multi_select ? 'checkbox' : 'radio') + '" name="af-q' + qi + '" value="' + _afEsc(lab) + '" style="margin-top:2px;"><span>' + _afEsc(lab) + '</span></label>';
+        html += '<input type="' + (q.multi_select ? 'checkbox' : 'radio') + '" name="af-q' + qi + '" value="' + _afEsc(lab) + '" style="margin-top:2px;"><span><span>' + _afEsc(lab) + '</span>' + rec;
+        if (desc) html += '<div style="font-size:12px;color:var(--muted,#9aa4b2);">' + _afEsc(desc) + '</div>';
+        html += '</span></label>';
       });
       if (q.allow_other !== false) {
         html += '<textarea class="afq-other" data-qi="' + qi + '" rows="2" placeholder="' + T('其他（可选，自由填写）') + '" style="width:100%;box-sizing:border-box;margin:4px 0 2px;background:var(--input-bg,#12151b);color:var(--text,#e6e6e6);border:1px solid var(--border,#333a45);border-radius:8px;padding:7px 9px;font-size:12px;resize:vertical;"></textarea>';
@@ -6118,7 +6453,7 @@ function _submitAskFormMulti() {
   var input = document.getElementById('input');
   if (!input) { addError(t('af_no_input') + ansText); return; }
   input.value = input.value.trim() ? (input.value.trim() + '\n' + ansText) : ansText;
-  send();
+  send(false, { resumeBubble: true });
 }
 
 function showAskForm(msg) {
@@ -6130,6 +6465,8 @@ function showAskForm(msg) {
     var _prevForm = (_askForm && _askForm.form_id === (msg.form_id || '')) ? _askForm : null;
     var _prevOther = _prevForm ? (_prevForm.other || ((document.getElementById('askform-other') || {}).value || '')) : '';
     var _sid = msg.session_id || currentSid || '';
+    var _normOptions = _askFormEnsureOptions(
+      msg.question || msg.content || '', msg.kind || 'clarify', msg.options, msg.form_options, msg.options_required);
     _askForm = {
       msg: msg,
       sid: _sid,
@@ -6137,8 +6474,10 @@ function showAskForm(msg) {
       kind: msg.kind || 'clarify',
       header: msg.header || t('af_kind_clarify'),
       question: msg.question || msg.content || '',
-      options: (msg.options || []).slice(0, 8),
-      rich: msg.form_options || [],
+      options: _normOptions.options,
+      rich: _normOptions.rich,
+      optionsRequired: _normOptions.required,
+      optionsFallback: _normOptions.fallback,
       multi: !!msg.multi_select,
       allowOther: msg.allow_other !== false,
       selected: _prevForm ? (_prevForm.selected || []).slice() : [],
@@ -6158,6 +6497,9 @@ function showAskForm(msg) {
     html += '<span style="font-size:11px;padding:1px 7px;border-radius:9px;background:rgba(90,150,255,.18);color:#7fb0ff;">' + _askFormEsc(kindTxt) + '</span>';
     html += '</div>';
     html += '<div style="white-space:pre-wrap;margin:6px 0 12px;color:var(--text,#e6e6e6);">' + _askFormEsc(f.question) + '</div>';
+    if (f.optionsFallback) {
+      html += '<div style="font-size:11px;color:var(--muted,#9aa4b2);margin:-5px 0 8px;">' + _askFormEsc(t('af_fallback_note')) + '</div>';
+    }
     html += '<div style="font-size:12px;color:var(--muted,#9aa4b2);margin-bottom:6px;">' + t(f.multi ? 'af_multi' : (f.options.length ? 'af_single' : 'af_fill')) + '</div>';
     html += '<div id="askform-opts">';
     for (var i = 0; i < f.options.length; i++) {
@@ -6267,7 +6609,7 @@ async function _submitAskForm() {
   if (!input) { addError(t('af_no_input') + ansText); return; }
   if (input.value.trim()) { input.value = input.value.trim() + '\n' + ansText; } else { input.value = ansText; }
   if (!posted) { addProgressItem(t('af_unreported'), 'done', '', _nowTs()); }
-  send();
+  send(false, { resumeBubble: true });
 }
 // === 停止 agent ===
 function stopAgent() {
@@ -6416,11 +6758,20 @@ function addAssistantMsg(text, meta) {
   // 2026-10-14：meta.procSegs = 本轮的中间过程段 → 收进「关键过程」折叠块，正文（最后一段=结论）突出
   var procHtml = (meta && meta.procSegs && meta.procSegs.length) ? _procBlockHtml(meta.procSegs, {
       stats: { steps: meta.procSegs.length,
-               elapsed: (meta.elapsed !== undefined && meta.elapsed !== null) ? _fmtDur(meta.elapsed) : '' }
+               elapsed: (meta.elapsed !== undefined && meta.elapsed !== null) ? _fmtDur(meta.elapsed) : '' },
+      // 2026-12-23：历史回放和已完成回答一律收起；仅运行中的 liveProcess
+      // 沿用临时的展开状态。用户需要过程时可自行点开。
+      open: (meta && meta.liveProcess) ? undefined : false
     }) : '';
+  // 2026-12-22：运行中的历史回放也保留「边跑边折叠」结构。它与已完成气泡的
+  // 直接 details 不同：后续 delta 仍要向同一个气泡追加增量正文，而不是新起一条。
+  if (meta && meta.liveProcess && procHtml) procHtml = '<div class="proc-fold">' + procHtml + '</div>';
   // 2026-10-25（用户要求）：去掉「✅ 最终结论」显式标签 —— 最终结论正常展示即可，
   // 阶段小结与结论的区分由后端 phase（process→折叠层 / conclusion→正文）承担，前端不再打标。
-  div.innerHTML = '<div class="role"><span>🧬 MemOmics</span></div><div class="bubble">' + procHtml + _citeWrapHtml(renderMarkdown(text)) + foot + '<button class="copy-btn" onclick="copyMessage(this)" title="' + T('复制此消息') + '">' + T('📋 复制') + '</button></div>';
+  // 2026-12-23：只有权威最终结论才使用 concl-title/concl-rich。普通 assistant
+  // 消息（尤其带工具调用的阶段小结、运行中回放）不应被无条件套成“结论”。
+  var bodyHtml = (meta && meta.conclusion) ? _renderConclusionRichText(text) : _citeWrapHtml(renderMarkdown(text));
+  div.innerHTML = '<div class="role"><span>🧬 MemOmics</span></div><div class="bubble">' + procHtml + bodyHtml + foot + '<button class="copy-btn" onclick="copyMessage(this)" title="' + T('复制此消息') + '">' + T('📋 复制') + '</button></div>';
   document.getElementById('messages').appendChild(div);
   // P1-4: 回答归到当前轮次（历史回放用后端给的 turn，实时消息用当前轮）
   _registerTurnEl(div, (meta && meta.turn && meta.turn > 0) ? meta.turn : _turnSeq, 'assistant');
@@ -6468,7 +6819,7 @@ var _runStartTs = null, _lastHeartbeatTs = 0, _lastApiCalls = 0, _lastTool = '',
 // 2026-09-26：最后一次"界面有新内容"的时刻。此前 _lastActivityTs 只在 tool_progress
 // 分支里赋值（而且是隐式全局），delta/reasoning 都不算 → 静默计时根本没数据可用。
 var _lastActivityTs = 0;
-var _ACTIVITY_TYPES = { delta: 1, reasoning: 1, thinking: 1, tool_start: 1, tool_progress: 1, progress: 1, tool_complete: 1, status: 1 };
+var _ACTIVITY_TYPES = { delta: 1, reasoning: 1, thinking: 1, process_summary: 1, tool_start: 1, tool_progress: 1, progress: 1, tool_complete: 1, status: 1 };
 
 function _fmtDur(sec) {
   sec = Math.max(0, Math.floor(sec || 0));
@@ -8769,23 +9120,184 @@ function _procElapsedShort() {
   if (!_runStartTs) return '';
   try { return _fmtDur((Date.now() - _runStartTs) / 1000); } catch (e) { return ''; }
 }
+function _procStageData(seg) {
+  var item = (seg && typeof seg === 'object') ? seg : { text: String(seg == null ? '' : seg) };
+  var text = String(item.text == null ? (item.content || '') : item.text).trim();
+  var title = String(item.title || '').trim();
+  var next = String(item.next || '').trim();
+  var status = String(item.status || 'done').toLowerCase();
+  if (['done', 'failed', 'blocked'].indexOf(status) < 0) status = 'done';
+  var nextMatch = text.match(/(?:\r?\n)\s*(?:下一步|Next)\s*[：:]\s*([^\n]+)\s*$/i);
+  if (nextMatch) {
+    if (!next) next = nextMatch[1].trim();
+    text = text.slice(0, nextMatch.index).trim();
+  }
+  var titleMatch = text.match(/^\*\*([^*\n]{1,80})\*\*\s*[：:]\s*/);
+  if (titleMatch) {
+    if (!title) title = titleMatch[1].trim();
+    text = text.slice(titleMatch[0].length).trim();
+  }
+  if (/\（失败\）$/.test(title)) status = 'failed';
+  if (/\（阻塞\）$/.test(title)) status = 'blocked';
+  return { title: title, text: text, next: next, status: status };
+}
+
 function _procBlockHtml(segs, opt) {
   opt = opt || {};
+  segs = Array.isArray(segs) ? segs : [];
   var stats = opt.stats || {};
+  var count = (stats.steps != null) ? stats.steps : segs.length;
   var dur = stats.elapsed ? (' · ' + t('proc_elapsed') + ' ' + stats.elapsed) : '';
-  var summary = tf('proc_block', (stats.steps != null) ? stats.steps : segs.length, dur);
-  var joined = segs.join('\n\n');
-  // 短过程（≤2 段且 ≤200 字）默认展开，长过程折叠成一行摘要
-  var open = (segs.length <= 2 && joined.length <= 200) ? ' open' : '';
-  var _nos = ['①','②','③','④','⑤','⑥','⑦','⑧','⑨','⑩','⑪','⑫','⑬','⑭','⑮','⑯','⑰','⑱','⑲','⑳'];
+  var summary = tf('proc_block', count, dur); // 完整说明保留给无障碍标签
+  var joined = segs.map(function(s) { return String((s && typeof s === 'object') ? (s.text || s.content || '') : s); }).join('\n\n');
+  var defaultOpen = (segs.length <= 2 && joined.length <= 200);
+  var isOpen = (typeof opt.open === 'boolean') ? opt.open : defaultOpen;
+  var open = isOpen ? ' open' : '';
+  var stages = segs.map(_procStageData);
+  var last = stages.length ? stages[stages.length - 1] : { title: '', text: '' };
+  var latest = String(last.title || last.text || '').replace(/[*_\[\]#\x60]/g, '').replace(/\s+/g, ' ').trim();
+  if (latest.length > 56) latest = latest.slice(0, 55) + '…';
   var body = '';
-  for (var i = 0; i < segs.length; i++) {
-    var no = (i < _nos.length) ? _nos[i] : ('(' + (i + 1) + ')');
-    body += '<div class="proc-stage"><span class="proc-no">' + no + '</span>' +
-            '<div class="proc-say">' + _citeWrapHtml(renderMarkdown(segs[i])) + '</div></div>';
+  for (var i = 0; i < stages.length; i++) {
+    var stage = stages[i];
+    var no = (i + 1 < 10 ? '0' : '') + (i + 1);
+    var statusBadge = '';
+    if (stage.status === 'failed') statusBadge = '<span class="proc-status-badge">' + escapeHtml(t('proc_failed')) + '</span>';
+    if (stage.status === 'blocked') statusBadge = '<span class="proc-status-badge">' + escapeHtml(t('proc_blocked')) + '</span>';
+    body += '<div class="proc-stage" data-status="' + stage.status + '">' +
+      '<div class="proc-rail"><span class="proc-no">' + no + '</span><span class="proc-rail-line"></span></div>' +
+      '<div class="proc-entry-main">' +
+      (stage.title ? '<div class="proc-entry-head"><span class="proc-entry-title">' + escapeHtml(stage.title) + '</span>' + statusBadge + '</div>' : statusBadge) +
+      (stage.text ? '<div class="proc-say">' + _citeWrapHtml(renderMarkdown(stage.text)) + '</div>' : '') +
+      (stage.next ? '<div class="proc-next"><span class="proc-next-label">' + escapeHtml(t('proc_next')) + '</span>' + escapeHtml(stage.next) + '</div>' : '') +
+      '</div></div>';
   }
-  return '<details class="proc-block"' + open + '><summary>' + escapeHtml(summary) + '</summary>' +
-         '<div class="proc-body">' + body + '</div></details>';
+  return '<details class="proc-block"' + open + '><summary aria-label="' + escapeHtml(summary) + '">' +
+    '<span class="proc-summary-icon" aria-hidden="true"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M5 4.5h10M5 10h10M5 15.5h6"/><circle cx="3" cy="4.5" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="10" r=".8" fill="currentColor" stroke="none"/><circle cx="3" cy="15.5" r=".8" fill="currentColor" stroke="none"/></svg></span>' +
+    '<span class="proc-summary-copy"><span class="proc-summary-heading"><span class="proc-summary-title">' + escapeHtml(t('proc_title')) + '</span><span class="proc-summary-count">' + escapeHtml(tf('proc_stage_count', count)) + '</span></span>' +
+    (latest ? '<span class="proc-summary-latest">' + escapeHtml(latest) + '</span>' : '') + '</span>' +
+    (stats.elapsed ? '<span class="proc-elapsed">' + escapeHtml(t('proc_elapsed') + ' ' + stats.elapsed) + '</span>' : '') +
+    '<span class="proc-summary-action"><span class="proc-open-label">' + escapeHtml(t('proc_expand')) + '</span><span class="proc-close-label">' + escapeHtml(t('proc_collapse')) + '</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg></span>' +
+    '</summary><div class="proc-body">' + body + '</div></details>';
+}
+
+function _nextProcSeq(bubble) {
+  if (!bubble) return 0;
+  bubble._procSeq = (Number(bubble._procSeq) || 0) + 1;
+  return bubble._procSeq;
+}
+
+function _noteProcTextSeq(bubble, idx) {
+  if (!bubble) return;
+  if (!Array.isArray(bubble._procTextSeq)) bubble._procTextSeq = [];
+  if (!(Number(bubble._procTextSeq[idx]) > 0)) bubble._procTextSeq[idx] = _nextProcSeq(bubble);
+}
+
+function _procEventSegs(bubble) {
+  if (!bubble || !Array.isArray(bubble._procEvents)) return [];
+  return bubble._procEvents.filter(function(item) { return item && item.text; }).map(function(item) {
+    return { id: item.id || '', text: item.text, title: item.title || '', status: item.status || 'done',
+             next: item.next || '', ts: item.ts || '', _seq: Number(item._seq) || 0 };
+  });
+}
+
+/* 2026-12-22：阶段小结主通道 = 模型在工具回合之间写的正文（带工具调用的 assistant 正文）。
+   report_progress 事件只作旧流程兜底。两者同时出现时，按它们实际发生的先后合并：
+   每个正文段与事件各带 bubble 内单调递增的 _seq；旧快照没有序号时保持旧顺序。 */
+function _orderedProcSegs(bubble, textItems) {
+  var merged = [];
+  _procEventSegs(bubble).forEach(function(item, i) {
+    item._ord = i;
+    merged.push(item);
+  });
+  (Array.isArray(textItems) ? textItems : []).forEach(function(item, i) {
+    var obj = (item && typeof item === 'object') ? Object.assign({}, item) : { text: String(item == null ? '' : item) };
+    if (obj.text == null) obj.text = String(obj.content || '');
+    if (!(Number(obj._seq) > 0)) obj._seq = 0;
+    obj._ord = 100000 + i;   // 同为 0 的旧数据：保持正文原有先后
+    merged.push(obj);
+  });
+  merged.sort(function(a, b) {
+    var da = Number(a && a._seq) || 0, db = Number(b && b._seq) || 0;
+    if (da !== db) return da - db;
+    return (a._ord || 0) - (b._ord || 0);
+  });
+  return merged;
+}
+
+function _appendDeltaText(content) {
+  var text = String(content || '');
+  fullText += text;
+  // 工具调用后的第一段文字开新段（模型回合边界）
+  if (_segBreak && fullSegs.length && fullSegs[fullSegs.length - 1].trim()) { fullSegs.push(''); }
+  _segBreak = false;
+  if (!fullSegs.length) fullSegs.push('');
+  if (fullSegs.length >= 2 && !(fullSegs[fullSegs.length - 1] || '').length) {
+    try { _foldDoneSegs(); } catch (e) {}
+  }
+  // 段序号在段第一次出现时分配：保证文字与 report_progress 事件可按下标合并排序。
+  try { _noteProcTextSeq(currentBubble, fullSegs.length - 1); } catch (e) {}
+  fullSegs[fullSegs.length - 1] += text;
+}
+
+/* 新通道：report_progress → process_summary。过程事件与 fullText/fullSegs 正文流分离，
+   但渲染仍复用原来的「关键过程」折叠块。 */
+function _applyProcessSummary(msg) {
+  var text = String((msg && msg.content) || '').trim();
+  if (!text) return;
+  if (!currentAssistantEl || !currentBubble || currentAssistantEl.classList.contains('thinking')) {
+    if (currentAssistantEl && currentAssistantEl.classList.contains('thinking')) currentAssistantEl.remove();
+    currentAssistantEl = addAssistantMsg('');
+    currentBubble = currentAssistantEl ? currentAssistantEl.querySelector('.bubble') : null;
+    fullText = '';
+    fullSegs = [''];
+    _segBreak = false;
+  }
+  if (!currentBubble) return;
+  // report_progress 的 tool_start 被 ui_only 隐藏，因此由过程事件本身承担
+  // 模型回合边界：此前若有旧正文，下一段 delta 必须另起一段。
+  if (fullSegs.length && fullSegs[fullSegs.length - 1].trim()) _segBreak = true;
+  if (!Array.isArray(currentBubble._procEvents)) currentBubble._procEvents = [];
+  var id = String((msg && msg.summary_id) || '');
+  if (id && currentBubble._procEvents.some(function(item) { return item.id === id; })) return;
+  currentBubble._procEvents.push({ id: id, text: text,
+    title: String(msg.title || ''), status: String(msg.status || 'done'),
+    next: String(msg.next || ''), ts: String(msg.ts || ''),
+    _seq: _nextProcSeq(currentBubble) });
+  var host = currentBubble.querySelector('.proc-fold');
+  var procOpen;
+  if (!host) {
+    host = document.createElement('div');
+    host.className = 'proc-fold';
+    currentBubble.insertBefore(host, currentBubble.firstChild);
+  } else {
+    var oldDetails = typeof host.querySelector === 'function' ? host.querySelector('details') : null;
+    if (oldDetails) procOpen = !!oldDetails.open;
+  }
+  var legacySegs = [];
+  // 已经边跑边折叠的旧正文段必须保留；当前正在流式写的最后一段不提前折入。
+  if (currentBubble._procFolded && fullSegs.length > 1) {
+    var _tseq = Array.isArray(currentBubble._procTextSeq) ? currentBubble._procTextSeq : [];
+    for (var i = 0; i < fullSegs.length - 1; i++) {
+      var legacyText = String(fullSegs[i] || '').trim();
+      if (legacyText && legacyText !== '(empty)') legacySegs.push({ text: fullSegs[i], _seq: Number(_tseq[i]) || 0 });
+    }
+  }
+  var orderedSegs = _orderedProcSegs(currentBubble, legacySegs);
+  host.innerHTML = _procBlockHtml(orderedSegs, {
+    stats: { steps: orderedSegs.length, elapsed: _procElapsedShort() },
+    open: procOpen
+  });
+  if (!currentBubble._splitDone) currentBubble._procFolded = true;
+  try { scrollBottom(); } catch (e) {}
+}
+
+function _replayProcessEvents(events) {
+  if (!Array.isArray(events)) return;
+  events.slice(0, 500).forEach(function(item) {
+    if (!item || !item.content) return;
+    _applyProcessSummary(Object.assign({ type: 'process_summary' }, item));
+  });
 }
 
 /* 2026-10-23：**边跑边折叠** —— 每到新一轮（工具边界后的第一段开始），先把已完成的段收进
@@ -8794,18 +9306,24 @@ function _procBlockHtml(segs, opt) {
 function _foldDoneSegs() {
   if (!currentBubble) return;
   var done = [];
+  var _tseq = Array.isArray(currentBubble._procTextSeq) ? currentBubble._procTextSeq : [];
   for (var i = 0; i < fullSegs.length; i++) {
     var s = (fullSegs[i] || '').trim();
-    if (s && s !== '(empty)') done.push(fullSegs[i]);
+    if (s && s !== '(empty)') done.push({ text: fullSegs[i], _seq: Number(_tseq[i]) || 0 });
   }
   if (!done.length) return;
   var host = currentBubble.querySelector('.proc-fold');
+  var procOpen;
   if (!host) {
     host = document.createElement('div');
     host.className = 'proc-fold';
     currentBubble.insertBefore(host, currentBubble.firstChild);
+  } else {
+    var oldDetails = typeof host.querySelector === 'function' ? host.querySelector('details') : null;
+    if (oldDetails) procOpen = !!oldDetails.open;
   }
-  host.innerHTML = _procBlockHtml(done, { stats: { steps: done.length, elapsed: _procElapsedShort() } });
+  var allProc = _orderedProcSegs(currentBubble, done);
+  host.innerHTML = _procBlockHtml(allProc, { stats: { steps: allProc.length, elapsed: _procElapsedShort() }, open: procOpen });
   currentBubble._procFolded = true;   // 后续流式只画「当前段」
   _flushStreamRender();
 }
@@ -8826,18 +9344,28 @@ function _splitProcessConclusion() {
     return;
   }
   var segs = [];
+  var procItems = [];
+  var _tseq = Array.isArray(currentBubble._procTextSeq) ? currentBubble._procTextSeq : [];
   for (var i = 0; i < fullSegs.length; i++) {
     var s = (fullSegs[i] || '').trim();
-    if (s && s !== '(empty)') segs.push(fullSegs[i]);
+    if (s && s !== '(empty)') {
+      segs.push(fullSegs[i]);
+      procItems.push({ text: fullSegs[i], _seq: Number(_tseq[i]) || 0 });
+    }
   }
-  if (segs.length < 2) return;   // 单段回答本来就是一整块，无需分层
-  var concl = segs.pop();
+  var eventSegs = _procEventSegs(currentBubble);
+  if (segs.length < 2 && !eventSegs.length) return;   // 单段旧回答无需分层
+  var concl = segs.length ? segs.pop() : '';
+  if (procItems.length) procItems.pop();   // 最后一段是结论，不进过程折叠块
   if (tail) concl += (concl.trim() ? '\n\n' : '') + tail;   // 额外收尾并入结论（保内容完整）
+  if (!concl.trim()) return;
+  var allProc = _orderedProcSegs(currentBubble, procItems);
   currentBubble._incr = null;            // 增量渲染块缓存作废（DOM 已整格重建）
   currentBubble._splitDone = true;       // 防残留流式定时器把合并稿重新渲染回来
   currentBubble._procFolded = false;     // 收尾整格重建后，「边跑边折叠」的中间形态结束
-  currentBubble.innerHTML = _procBlockHtml(segs, { stats: { steps: segs.length, elapsed: _procElapsedShort() } }) +
-    _citeWrapHtml(renderMarkdown(concl)) +
+  // 2026-12-23：complete 是明确收尾，关键过程自动收起，只展示最终结论。
+  currentBubble.innerHTML = (allProc.length ? _procBlockHtml(allProc, { stats: { steps: allProc.length, elapsed: _procElapsedShort() }, open: false }) : '') +
+    _renderConclusionRichText(concl) +
     '<button class="copy-btn" onclick="copyMessage(this)" title="' + T('复制此消息') + '">' + T('📋 复制') + '</button>';
   initMermaid();
 }
@@ -8861,6 +9389,46 @@ function _stripStagePrefix(text) {
   return t;
 }
 
+function _conclusionParts(text) {
+  var raw = String(text == null ? '' : text).trim();
+  // 只拆长单段纯文本；已有标题、列表、表格、代码块和多段 Markdown 保持原样。
+  var rich = raw.length >= 110 && raw.indexOf('\n') < 0 && !/^(?:#{1,6}\s|[-*+]\s|\||\x60\x60\x60)/.test(raw);
+  if (!rich) return { rich: false, lead: '', points: [] };
+  var sentences = raw.match(/[^。！？!?]+[。！？!?]?/g) || [raw];
+  var lead = '', points = [];
+  sentences.forEach(function(sentence) {
+    var s = String(sentence || '').trim();
+    if (!s) return;
+    if (!lead && s.indexOf('——') >= 0) {
+      var halves = s.split('——');
+      if (halves[0].length <= 64 && halves[0].indexOf('结论') >= 0) {
+        lead = halves.shift().trim();
+        s = halves.join('——').trim();
+      }
+    }
+    s.split('；').forEach(function(part) {
+      var point = String(part || '').trim();
+      if (point) points.push(point);
+    });
+  });
+  return { rich: points.length >= 2, lead: lead, points: points };
+}
+
+function _renderConclusionRichText(text) {
+  var hasHeading = /(?:\r?\n|^)#{1,6}\s*(?:最终)?(?:结论|总结)\s*\r?\n/i.test(text);
+  var parts = _conclusionParts(text);
+  if (!parts.rich) return (hasHeading ? '' : '<div class="concl-title">' + escapeHtml(t('conclusion_heading')) + '</div>') + _citeWrapHtml(renderMarkdown(text));
+  var html = '<div class="concl-rich">';
+  if (!hasHeading) html += '<div class="concl-title">' + escapeHtml(t('conclusion_heading')) + '</div>';
+  if (parts.lead) html += '<div class="concl-lead">' + _citeWrapHtml(renderMarkdown(parts.lead)) + '</div>';
+  html += '<ul class="concl-points">';
+  parts.points.forEach(function(point) {
+    html += '<li class="concl-point"><span class="concl-point-mark" aria-hidden="true">•</span>' +
+            '<div class="concl-point-body">' + _citeWrapHtml(renderMarkdown(point)) + '</div></li>';
+  });
+  return html + '</ul></div>';
+}
+
 /* 2026-11-01（交付闸 v3）：**权威正文**（最终结论）一次性重建气泡。
    用户实测的交付问题：补写那一轮又写成「阶段小结：…」，直接流进气泡就顶到了正文位置，
    正文里始终没有结论。现在补写轮的流式 token 不再进气泡（服务端已抑制），补写结果先由
@@ -8874,7 +9442,7 @@ function _applyFinalAnswer(concl) {
     // 必须把 currentBubble/currentAssistantEl 挂上：紧随其后的 complete 还会带同一条
     // 权威正文，不挂就会再 addAssistantMsg 一次（正文重复两遍）。
     if (!concl) return;
-    currentAssistantEl = addAssistantMsg(concl);
+    currentAssistantEl = addAssistantMsg(concl, { conclusion: true });
     currentBubble = currentAssistantEl ? currentAssistantEl.querySelector('.bubble') : null;
     if (currentBubble) {
       currentBubble._incr = null;
@@ -8889,26 +9457,36 @@ function _applyFinalAnswer(concl) {
   }
   if (currentBubble._finalApplied === concl) return;   // 幂等：final_answer / complete 都会来
   var segs = [];
+  var procItems = [];
+  var _tseq = Array.isArray(currentBubble._procTextSeq) ? currentBubble._procTextSeq : [];
   for (var i = 0; i < fullSegs.length; i++) {
     var s = (fullSegs[i] || '').trim();
-    if (s && s !== '(empty)') segs.push(fullSegs[i]);
+    if (s && s !== '(empty)') {
+      segs.push(fullSegs[i]);
+      procItems.push({ text: fullSegs[i], _seq: Number(_tseq[i]) || 0 });
+    }
   }
   // 整稿比分段多出来的尾巴（服务端补全的内容不进分段）也收进过程，别丢内容
   var joined = segs.join('').trim();
   var ft = (fullText || '').trim();
   if (ft && joined && ft.indexOf(joined) === 0 && ft.length > joined.length) {
     var tail = ft.slice(joined.length).trim();
-    if (tail) segs.push(tail);
+    if (tail) {
+      segs.push(tail);
+      procItems.push({ text: tail, _seq: _nextProcSeq(currentBubble) });
+    }
   }
   currentBubble._incr = null;
   currentBubble._splitDone = true;
   currentBubble._procFolded = false;
   currentBubble._finalApplied = concl;
-  currentBubble.innerHTML = (segs.length ? _procBlockHtml(segs, { stats: { steps: segs.length, elapsed: _procElapsedShort() } }) : '') +
-    _citeWrapHtml(renderMarkdown(concl)) +
+  var allProc = _orderedProcSegs(currentBubble, procItems);
+  // 2026-12-23：权威最终回答到达时同样强制收起，不继承运行中展开状态。
+  currentBubble.innerHTML = (allProc.length ? _procBlockHtml(allProc, { stats: { steps: allProc.length, elapsed: _procElapsedShort() }, open: false }) : '') +
+    _renderConclusionRichText(concl) +
     '<button class="copy-btn" onclick="copyMessage(this)" title="' + T('复制此消息') + '">' + T('📋 复制') + '</button>';
   initMermaid();
-  // 与重建后的画面保持一致：后续快照/收尾逻辑都以「正文 = 结论」为准
+  // 与重建后的画面保持一致：后续快照/收尾逻辑都以「正文 = 结论」为准。
   fullText = concl;
   fullSegs = concl ? [concl] : [];
   try { scrollBottom(); } catch (e) {}
@@ -9020,9 +9598,9 @@ function renderBubbleIncremental(bubble, text) {
     var _pre = bubble.querySelector('.md-incremental-body');
     if (_pre) {
       _pre.innerHTML = ''; state.content = _pre;
-    } else if (bubble.querySelector('.proc-block')) {
-      // 2026-10-23（重复输出修复配套）：已经收尾成「过程折叠块 + 结论」的气泡（没有增量
-      // 渲染块）—— 再渲染会把整稿又挂一份到结论下面，这类气泡直接放弃本次渲染。
+    } else if (bubble.querySelector('.proc-block') && !bubble._procFolded) {
+      // 已完成收尾的「过程折叠块 + 结论」不再增量渲染；运行中历史回放的
+      // liveProcess 气泡则带 _procFolded，必须把后续 delta 继续接到同一气泡。
       bubble._incr = state;
       return;
     }
@@ -10338,7 +10916,56 @@ function _isInjectMsg(m) {
 // 耗时与工具数按整轮累加，与实时显示一致；整轮无文本（纯工具调用）不生成空气泡。
 // msgEls 仍按「源消息序号」逐条占位（被合并的片段指向它所属的那个气泡），
 // 辩论时间线 _dcbInsertPoint(msgEls[rel-1]) 的插入位置因此不受影响。
-function _renderHistoryFlow(msgs) {
+function _liveHistoryState(stageTexts, partialText) {
+  /* 运行中刷新：state.db 已有各工具回合的阶段小结；_partial_text 则是本轮所有 delta
+     的原始累计。把两者按前缀对齐，得到 fullText/fullSegs；只把尚未落库的尾部作为
+     当前增量正文显示。这样后续 complete 仍能沿用「末段=结论，其余=关键过程」。 */
+  var texts = (Array.isArray(stageTexts) ? stageTexts : []).map(function(x) {
+    return String(x == null ? '' : x);
+  }).filter(function(x) { return !!x.trim(); });
+  var known = texts.join('');
+  var partial = String(partialText == null ? '' : partialText);
+  var full = known, tail = '', segs = texts.slice();
+  if (!known) {
+    full = partial;
+    tail = partial;
+  } else if (partial.indexOf(known) === 0) {
+    full = partial;
+    tail = partial.slice(known.length);
+  } else if (known.indexOf(partial) === 0) {
+    // 服务端半截文本略落后于已落库消息：保留已落库部分，等待下一次 delta 补齐。
+    full = known;
+    tail = '';
+  } else {
+    // 理论上两者同源；若历史被改写导致前缀不一致，逐段定位，避免把已折进
+    // 关键过程的小结又原样铺到正文。不能对齐时宁可先显示已确认的小结。
+    var cursor = 0, positions = [], aligned = true;
+    for (var i = 0; i < texts.length; i++) {
+      var pos = partial.indexOf(texts[i], cursor);
+      if (pos < 0) { aligned = false; break; }
+      positions.push(pos);
+      cursor = pos + texts[i].length;
+    }
+    if (aligned && positions.length) {
+      full = partial;
+      segs = [];
+      if (positions[0] > 0) segs.push(partial.slice(0, positions[0]));
+      for (var j = 0; j < texts.length; j++) segs.push(texts[j]);
+      tail = partial.slice(positions[positions.length - 1] + texts[texts.length - 1].length);
+    } else {
+      full = known;
+      segs = texts.slice();
+      tail = '';
+    }
+  }
+  segs.push(tail);
+  return { fullText: full, fullSegs: segs, tail: tail, stageCount: texts.length };
+}
+
+function _renderHistoryFlow(msgs, options) {
+  options = options || {};
+  msgs = Array.isArray(msgs) ? msgs : [];
+  var lastTurn = msgs.length ? Number(msgs[msgs.length - 1].turn || 0) : -1;
   var box = document.getElementById('messages');
   var msgEls = [];
   var lastEl = null;   // 最近一个真实气泡：空片段占位时指回它，别把锚点弄丢
@@ -10374,7 +11001,10 @@ function _renderHistoryFlow(msgs) {
         // 2026-11-01（v3）：服务端判定「误标的完整交付」→ 已标 strip_stage_prefix，
         // 正文里不能再出现那句「阶段小结：」（否则刷新后又变成小结顶正文）。
         if (m.strip_stage_prefix) _s = _stripStagePrefix(_s);
-        if (m.phase === 'process') _phProc.push(_s);
+        if (m.phase === 'process') _phProc.push({
+          id: m.summary_id || '', text: _s, title: m.title || '', status: m.status || 'done',
+          next: m.next || '', ts: m.time || m.ts || '', source: m.source || ''
+        });
         else if (m.phase === 'conclusion') _phConcl.push(_s);
         else _phUn.push(_s);
       });
@@ -10387,30 +11017,81 @@ function _renderHistoryFlow(msgs) {
         var _foldSegs = _phProc.concat(_phUn);
         procSegs = _foldSegs.length ? _foldSegs : null;
       } else if (_hasPhaseMark) {
-        // 2026-11-01（交付闸 v3）：服务端已显式判定「本轮没有最终结论」——
-        // 别再按"最后一段就是结论"的旧启发式把一段阶段小结顶到正文
-        // （用户实测：刷新 / 切会话后阶段小结跑到正文、正文里没有结论）。
-        // 过程全部折进「关键过程」，正文只留一句如实的说明。
-        text = '（本轮没有最终结论 —— 已完成的阶段见上方「关键过程」）';
         var _allProc = _phProc.concat(_phUn);
         procSegs = _allProc.length ? _allProc : null;
+        var _isLiveTurn = !!options.running && Number(group.turn || 0) === lastTurn;
+        if (_isLiveTurn) {
+          // 2026-12-22（memomics-4f76bc8f 实测）：运行中刷新时最新一轮只有过程、
+          // 还没有结论是正常状态，不能显示「本轮没有最终结论」。恢复为原来的
+          // 过程折叠 + 当前正文流，后续 delta/complete 继续写入同一气泡。
+          text = '';
+          var _naturalTexts = _phProc.filter(function(p) {
+            return p.source !== 'report_progress';
+          }).map(function(p) { return p.text; }).concat(_phUn);
+          var _live = _liveHistoryState(_naturalTexts, options.partialText || '');
+          el = addAssistantMsg('', {
+            turn: group.turn,
+            elapsed: hasElapsed ? Math.round(elapsed * 10) / 10 : undefined,
+            tool_count: tools, tool_names: names, procSegs: procSegs,
+            conclusion: false, liveProcess: true
+          });
+          if (el) {
+            currentAssistantEl = el;
+            currentBubble = el.querySelector('.bubble');
+            fullText = _live.fullText;
+            fullSegs = _live.fullSegs.slice();
+            _segBreak = !_live.tail && fullSegs.some(function(s) { return String(s || '').trim(); });
+            if (currentBubble) {
+              currentBubble._procFolded = true;
+              currentBubble._procEvents = [];
+              currentBubble._procTextSeq = [];
+              currentBubble._procSeq = 0;
+              var _naturalIdx = 0;
+              _allProc.forEach(function(p) {
+                var seq = _nextProcSeq(currentBubble);
+                if (p && p.source === 'report_progress') {
+                  currentBubble._procEvents.push(Object.assign({}, p, { _seq: seq }));
+                } else {
+                  var txt = String((p && typeof p === 'object') ? (p.text || p.content || '') : (p || ''));
+                  while (_naturalIdx < _live.stageCount && fullSegs[_naturalIdx] !== txt) _naturalIdx++;
+                  if (_naturalIdx < _live.stageCount) currentBubble._procTextSeq[_naturalIdx] = seq;
+                  _naturalIdx++;
+                }
+              });
+              currentBubble._procTextSeq[fullSegs.length - 1] = _nextProcSeq(currentBubble);
+              if (_live.tail) renderBubbleIncremental(currentBubble, _live.tail);
+            }
+          }
+        } else {
+          // 已结束且服务端明确没有结论：保留如实说明，不把最后一小段过程冒充交付。
+          text = '（本轮没有最终结论 —— 已完成的阶段见上方「关键过程」）';
+        }
       } else {
         text = segs[segs.length - 1];
         procSegs = segs.length >= 2 ? segs.slice(0, -1) : null;
       }
-      el = addAssistantMsg(text, {
-        turn: group.turn,
-        elapsed: hasElapsed ? Math.round(elapsed * 10) / 10 : undefined,
-        tool_count: tools,
-        tool_names: names,
-        procSegs: procSegs
-      });
+      if (!el) {
+        el = addAssistantMsg(text, {
+          turn: group.turn,
+          elapsed: hasElapsed ? Math.round(elapsed * 10) / 10 : undefined,
+          tool_count: tools,
+          tool_names: names,
+          procSegs: procSegs,
+          conclusion: _phConcl.length > 0
+        });
+      }
     }
     if (el) lastEl = el;
     group.idx.forEach(function(i) { msgEls[i] = el || lastEl || null; });
     group = null;
   }
   (msgs || []).forEach(function(m, i) {
+    // 某些恢复路径仍保留原始 tool role；服务端已显式标成过程的消息不能被
+    // _isInjectMsg 的工具过滤吞掉。普通工具结果仍然过滤。
+    if (m && m.role === 'tool' && m.tool_name === 'report_progress' &&
+        (m.phase === 'process' || m.source === 'report_progress')) {
+      m = Object.assign({}, m, { role: 'assistant' });
+    }
     if (_isInjectMsg(m)) return;   // 注入/工具消息不渲染，但索引继续对齐
     if (m.role === 'user') {
       flushGroup();
@@ -10420,7 +11101,7 @@ function _renderHistoryFlow(msgs) {
       return;
     }
     var t = (m.turn === undefined || m.turn === null) ? 0 : m.turn;
-    if (group && group.turn === t) {
+    if (group && group.turn === t && group.source !== 'self_check' && m.source !== 'self_check') {
       // 2026-10-24：截断续写（服务端标 cont）→ 并回上一段，别让结论的前半段被当成过程小结折掉
       // （用户实测 memomics-d3bd77da：finish_reason=length 的前半段结论被折进「关键过程」，
       //   而真正可见的"结尾"只是它的续写）。
@@ -10433,7 +11114,7 @@ function _renderHistoryFlow(msgs) {
       group.items.push(m); group.idx.push(i); return;
     }
     flushGroup();
-    group = { turn: t, items: [m], idx: [i] };
+    group = { turn: t, source: m.source || '', items: [m], idx: [i] };
   });
   flushGroup();
   return msgEls;
@@ -10463,7 +11144,9 @@ function loadAllMessages(sid) {
     document.getElementById('messages').innerHTML = '';
     _debateKeys[targetSid] = {};   // 全部消息加载后，卡片重新按真实位置插入
     // 2026-10-07: 历史回放也走「同轮合并」渲染（与实时流一致，不再一轮拆成多气泡）
-    var msgEls = _renderHistoryFlow(d.messages || []);
+    var msgEls = _renderHistoryFlow(d.messages || [], {
+      running: !!d.is_running, partialText: d.partial_text || ''
+    });
     renderSessionStats(d.stats);
     if (typeof _outlineDirty === 'function') _outlineDirty();
     // 2026-09-18: 「加载全部消息」→ 每场辩论插回它发生的位置（全部加载时 offset=0）
@@ -10489,6 +11172,7 @@ function _ensureSessionRenderCache(sid) {
     cache = {
       items: [], running: false, runningSid: null, pendingEvents: [],
       hasSnapshot: false, messageHtml: '', fullText: '', reasoningText: '',
+      processEvents: [], procTextSeq: [], procSeq: 0,
       streamingAssistant: false, scrollTop: 0
     };
     _sessionProgressCache[sid] = cache;
@@ -10519,6 +11203,15 @@ function _snapshotCurrentSession() {
   cache.messageHtml = messagesEl.innerHTML;
   cache.fullText = fullText;
   cache.fullSegs = (typeof fullSegs !== 'undefined' && fullSegs) ? fullSegs.slice() : [];   // 2026-10-14：分段也入快照
+  // 历史重建后 currentBubble 可能暂时为空；不要把已恢复的过程元数据又清掉。
+  // 新用户回合在 send() 中显式清空，旧回合事件不会串到下一轮。
+  cache.processEvents = (currentBubble && Array.isArray(currentBubble._procEvents))
+    ? currentBubble._procEvents.slice()
+    : (Array.isArray(cache.processEvents) ? cache.processEvents.slice() : []);
+  cache.procTextSeq = (currentBubble && Array.isArray(currentBubble._procTextSeq))
+    ? currentBubble._procTextSeq.slice()
+    : (Array.isArray(cache.procTextSeq) ? cache.procTextSeq.slice() : []);
+  cache.procSeq = Number((currentBubble && currentBubble._procSeq) || cache.procSeq) || 0;
   cache.segBreak = (typeof _segBreak !== 'undefined') ? _segBreak : false;
   cache.reasoningText = reasoningText;
   cache.items = progressItems.slice();
@@ -10554,6 +11247,11 @@ function _restoreSessionSnapshot(cache) {
     var assistants = messagesEl.querySelectorAll('.message.assistant');
     currentAssistantEl = assistants.length ? assistants[assistants.length - 1] : null;
     currentBubble = currentAssistantEl ? currentAssistantEl.querySelector('.bubble') : null;
+    if (currentBubble) {
+      currentBubble._procEvents = Array.isArray(cache.processEvents) ? cache.processEvents.slice() : [];
+      currentBubble._procTextSeq = Array.isArray(cache.procTextSeq) ? cache.procTextSeq.slice() : [];
+      currentBubble._procSeq = Number(cache.procSeq) || 0;
+    }
     // 2026-10-23（重复输出修复配套）：恢复回来的这个气泡可能带着旧缺陷留下的重复段
     // （旧节点删不掉积累的历史副本）。渲染块子节点数与「当前全文应有的段数」不一致，
     // 就立刻按全文重建一次（单份、干净）；一致则原样不动，保持「刷新后逐字节不变」。
@@ -10601,6 +11299,7 @@ function _drainSessionEvents(cache, sid) {
 // 三层：内存快照（同页面切会话）→ localStorage 热备（关页面瞬间同步写，刷新首选）
 // → IndexedDB（超大画面/换浏览器/长期保留）。任何一层失败都只是退化成旧行为，不报错。
 var _VIEW_DB = 'memomics_view_db', _VIEW_DB_VER = 1, _VIEW_STORE = 'views';
+var _VIEW_SCHEMA_VERSION = 5; // v4 可能保存着完成后仍展开的关键过程，必须按新口径重渲染
 var _VIEW_KEEP = 8;                        // 最多保留 8 个会话的画面快照
 var _VIEW_TTL_MS = 7 * 24 * 3600 * 1000;   // 7 天没动过就丢弃
 var _VIEW_HOT_KEY = 'memomics_view_hot_';
@@ -10701,12 +11400,15 @@ function _viewRecord(sid) {
   var cache = _sessionProgressCache[sid];
   if (!cache || !cache.hasSnapshot || !cache.messageHtml) return null;
   return {
-    v: 1, sid: sid, ts: Date.now(),
+    v: _VIEW_SCHEMA_VERSION, sid: sid, ts: Date.now(),
     html: cache.messageHtml,
     fullText: cache.fullText || '',
     // 2026-10-23（过程/结论分层配套）：分段基线也要随快照持久化 —— 刷新后接着跑时，
     // 收尾折叠要求「分段拼接 == 整稿」；丢了分段，整轮阶段小结就会摊在聊天里不折。
     fullSegs: Array.isArray(cache.fullSegs) ? cache.fullSegs.slice() : [],
+    processEvents: Array.isArray(cache.processEvents) ? cache.processEvents.slice() : [],
+    procTextSeq: Array.isArray(cache.procTextSeq) ? cache.procTextSeq.slice() : [],
+    procSeq: Number(cache.procSeq) || 0,
     segBreak: !!cache.segBreak,
     reasoningText: cache.reasoningText || '',
     items: _viewSafeItems(cache.items),
@@ -10738,7 +11440,7 @@ function _persistViewSoon(sid) {
 }
 
 // 哪些事件算"正在跑"（用表查，别在这里写 msg.type === 'xxx' 干扰静态检查）
-var _VIEW_STREAM_TYPES = { delta: 1, reasoning: 1, thinking: 1, tool_start: 1, tool_progress: 1, progress: 1 };
+var _VIEW_STREAM_TYPES = { delta: 1, reasoning: 1, thinking: 1, process_summary: 1, tool_start: 1, tool_progress: 1, progress: 1 };
 function _viewIsStreamEvent(t) { return !!_VIEW_STREAM_TYPES[t]; }
 
 // 运行中每 5 秒落一次盘 → 跑到一半刷新，交互框也基本原样回来
@@ -10804,6 +11506,7 @@ function _viewHotRead(sid) {
     if (!raw) return null;
     var rec = JSON.parse(raw);
     if (!rec || !rec.html) return null;
+    if (rec.v !== _VIEW_SCHEMA_VERSION) { localStorage.removeItem(_VIEW_HOT_KEY + sid); return null; }
     if (Date.now() - (rec.ts || 0) > _VIEW_TTL_MS) { localStorage.removeItem(_VIEW_HOT_KEY + sid); return null; }
     return rec;
   } catch (e) { return null; }
@@ -10812,6 +11515,10 @@ function _viewHotRead(sid) {
 function _loadViewSnapshot(sid) {
   var hot = _viewHotRead(sid);
   return _viewDbGet(sid).then(function(rec) {
+    if (rec && rec.v !== _VIEW_SCHEMA_VERSION) {
+      _viewDbDelete(sid);
+      rec = null;
+    }
     if (rec && hot && (hot.ts || 0) > (rec.ts || 0)) return hot;
     return rec || hot;
   }).catch(function() { return hot; });
@@ -10824,6 +11531,9 @@ function _viewApplyToCache(sid, rec) {
   cache.messageHtml = rec.html || '';
   cache.fullText = rec.fullText || '';
   cache.fullSegs = Array.isArray(rec.fullSegs) ? rec.fullSegs.slice() : [];   // 2026-10-23：分段随持久化快照还原
+  cache.processEvents = Array.isArray(rec.processEvents) ? rec.processEvents.slice() : [];
+  cache.procTextSeq = Array.isArray(rec.procTextSeq) ? rec.procTextSeq.slice() : [];
+  cache.procSeq = Number(rec.procSeq) || 0;
   cache.segBreak = !!rec.segBreak;
   cache.reasoningText = rec.reasoningText || '';
   cache.items = Array.isArray(rec.items) ? rec.items : [];
@@ -10987,6 +11697,7 @@ function switchSession(sid) {
 
   currentSid = sid;
   _syncForkCurrentButton();
+  loadPinnedSkills(sid);  // P8: 切会话/刷新恢复会话时同步该会话的置顶 skill
   _syncLineageBadge();
   // 2026-11-11：切换会话立即清空目标条（goal + 待办）。refreshTodos 是异步的，
   // 等它回来才重置会让上一个会话的清单在新会话里停留数秒（实测 2/2 串屏）。
@@ -10997,7 +11708,6 @@ function switchSession(sid) {
   _restoreAskFormFor(sid);
   // 记住当前会话（2026-08-08：刷新后 autoSelectLatestSession 优先恢复它）
   try { localStorage.setItem('memomics_last_session', sid); } catch(e) {}
-  loadPinnedSkills(sid);  // P8: 切会话/刷新恢复会话时同步该会话的置顶 skill
   // 2026-10-21：技能触发标记随会话隔离 —— 会话1 的「本轮应加载/已加载/为什么命中」
   // 不再带进会话2（用户要求：会话完全独立）。标记存进各会话自己的渲染缓存。
   try {
@@ -11010,6 +11720,7 @@ function switchSession(sid) {
     _p8.turnUsed = (_nm2 && _nm2.turnUsed) || {};
     _sk3.hits = (_nm2 && _nm2.hits) || [];
     _sk3.invoke = (_nm2 && _nm2.invoke) || null;
+    _sk3.expanded = false;
     _sk3RenderHits();
   } catch (e) {}
 
@@ -11148,18 +11859,26 @@ function switchSession(sid) {
     if (!msgs.length && !liveBubble) showNewSessionWelcome();
     // 每条消息的 DOM（与源消息序号对齐），辩论卡片按 after_index 插回对应位置。
     // 2026-10-07: 走「同轮合并」渲染 —— 同一轮的多个 LLM 片段合成一个气泡（= 实时流的展示）。
-    var msgEls = _renderHistoryFlow(msgs);
+    var msgEls = _renderHistoryFlow(msgs, {
+      running: !!(d.is_running || (agentRunning && _currentRunningSid === sid)),
+      partialText: d.partial_text || liveText || ''
+    });
     renderSessionStats(d.stats);
     // 2026-09-18: 打开/切回会话时，把该会话的每一场辩论都插回它真正发生的位置
     // （此前只有「辩论刚跑完的那个页面」看得到卡片，刷新或切会话就消失/堆在末尾）
     _lastDebateSig = '';
     _dcbTimelineCtx = { sid: sid, msgEls: msgEls, offset: (typeof d.shown_offset === 'number' ? d.shown_offset : 0) };
-    if (liveBubble) {
+    var adoptedLiveBubble = !!(liveBubble && currentAssistantEl && currentAssistantEl !== liveBubble &&
+                               currentBubble && currentBubble._procFolded);
+    if (liveBubble && !adoptedLiveBubble) {
       document.getElementById('messages').appendChild(liveBubble);
       currentAssistantEl = liveBubble;
       currentBubble = liveBubble.querySelector('.bubble');
       fullText = liveText;
-      if (currentBubble) renderBubbleIncremental(currentBubble, fullText);
+      if (currentBubble) {
+        if (currentBubble._procFolded) _scheduleStreamRender();
+        else renderBubbleIncremental(currentBubble, fullText);
+      }
     }
     // 如果还有更多历史消息，显示加载提示
     // 2026-08-17: 返回窗口已满(100)就一定显示入口——旧会话 _msg_count 可能为 0，
@@ -11205,7 +11924,10 @@ function switchSession(sid) {
       fullText = d.partial_text;
       if (!fullSegs.length) fullSegs = [''];
       fullSegs[fullSegs.length - 1] += _ptMiss2;
-      if (currentBubble) renderBubbleIncremental(currentBubble, fullText);
+      if (currentBubble) {
+        if (currentBubble._procFolded) _scheduleStreamRender();
+        else renderBubbleIncremental(currentBubble, fullText);
+      }
     }
     // 只有本地缓存为空且 WS progress_replay 也没填进度时才用 HTTP 重放
     if (d.progress_log && d.progress_log.length > 0 && !cached.hasSnapshot && !progressTimelineEl && progressItems.length === 0) {
@@ -11235,6 +11957,7 @@ function switchSession(sid) {
         var _ls = _ensureLiveStatus();
         if (_ls) _ls.textContent = '🔄 运行中 · 最近工具: ' + _toolLabel(d.last_tool) + ' · 详情见上方进度';
       }
+      _replayProcessEvents(d.process_events);
     }
     _rbRestoreHistoryRow();   // 思考已恢复 → 挂到最后一条回答上（💭 行，点开是全文）
     // 恢复的画面若还带着"运行中"的样子，而服务器说这轮已经结束 → 收尾，别一直转圈
@@ -11286,8 +12009,13 @@ function switchView(view) {
     if (panelMap[view] !== _rvHostPanel) closeFileViewer();
   }
   if (view === 'files') browseFiles('');
-  if (view === 'kb') { switchKbView(_kbMode || 'browse'); browseKb(currentPath.kb || ''); }
-  else { pauseKbGraph3D(); }
+  if (view === 'kb') {
+    if (_kbView === 'science') { enterLiteratureView(); }
+    else { switchKbView(_kbMode || 'browse'); browseKb(currentPath.kb || ''); }
+  } else {
+    if (typeof litSetPanelWide === 'function') litSetPanelWide(false);
+    pauseKbGraph3D();
+  }
   if (view === 'skills') { loadSkills(); loadSkillMgr(); }
   if (view === 'results') { _rsBadgeClear(); refreshResults(); }   // 2026-10-23：点开「分析结果」= 已看到，红点消失
   if (view === 'settings') { loadSettings(); loadImageGenConfig(); ijLoadSettingsForm(); }
@@ -11450,18 +12178,7 @@ async function loadModels() {
     try {
       var ac = await fetch('/api/update/autocheck', { cache: 'no-store' });
       var ad = await ac.json();
-      if (ad.config && ad.config.enabled === false) {
-        // 检查已关闭，不显示
-      } else if (ad.done && ad.status === 'update_available') {
-        updateStatusDot('🔄 有更新', 'var(--warning)');
-      } else if (ad.done && ad.status === 'local_ahead') {
-        // 2026-08-26: 开发版不误导为"本地最新"——远端可能有新发布，开发仓库走 git 更新
-        updateStatusDot(T('开发版'), 'var(--primary)');
-      } else if (ad.done && ad.status === 'up_to_date') {
-        updateStatusDot('已是最新', 'var(--success)');
-      } else if (ad.done && ad.status === 'error') {
-        // 静默（检查失败不打扰）
-      }
+      applyAutoUpdateState(ad);
     } catch(e) {}
     // 加载 provider 列表到设置页
     await loadProviders();
@@ -14041,7 +14758,7 @@ async function browseKb(path) {
   var totalNote = (!path && d.total_files) ? ' <span style="font-size:10px;color:var(--text-light);">(共 ' + d.total_files + T(' 个文件，分布在下方目录中)') + '</span>' : '';
   document.getElementById('kb-path').textContent = (d.path || '/') + totalNote;
   document.getElementById('kb-preview').style.display = 'none';
-  document.getElementById('kb-list').style.display = _kbMode === 'graph' ? 'none' : '';
+  document.getElementById('kb-list').style.display = (_kbMode === 'graph' || _kbView === 'science') ? 'none' : '';
   var parentPath = '';
   if (path) {
     var parts = path.split('/').filter(function(p){return p;});
@@ -14097,6 +14814,8 @@ var _kbLastSig = null;
 var _kbWatcher = null;
 
 async function previewKb(path) {
+  var _sciP = document.getElementById('kb-science'); if (_sciP) _sciP.style.display = 'none';
+  if (typeof litSetPanelWide === 'function') litSetPanelWide(false);
   _kbMode = 'browse';
   document.getElementById('kb-graph').style.display = 'none';
   setKbModeButtons(true);
@@ -14199,6 +14918,8 @@ function onKbSearch(v) {
 async function doKbSearch(q) {
   var box = document.getElementById('kb-search-results');
   if (!q || !q.trim()) { box.style.display = 'none'; return; }
+  var _sci0 = document.getElementById('kb-science'); if (_sci0) _sci0.style.display = 'none';
+  if (typeof litSetPanelWide === 'function') litSetPanelWide(false);
   _kbMode = 'browse';
   document.getElementById('kb-graph').style.display = 'none';
   setKbModeButtons(true);
@@ -14241,21 +14962,37 @@ function _kbSubviews() {
 function toggleScienceSearch() {
   var v = _kbSubviews();
   if (!v.science) return;
-  var show = (v.science.style.display === 'none');
-  v.science.style.display = show ? 'flex' : 'none';
-  v.list.style.display = show ? 'none' : '';
-  v.path.style.display = show ? 'none' : '';
+  var isOpen = (_kbView === 'science' && v.science.style.display !== 'none');
+  if (!isOpen) {
+    enterLiteratureView();
+  } else {
+    switchKbView(_kbMode === 'graph' ? 'graph' : 'browse');
+  }
+}
+
+function enterLiteratureView() {
+  var v = _kbSubviews();
+  if (!v.science) return;
+  v.list.style.display = 'none';
+  v.path.style.display = 'none';
   v.preview.style.display = 'none';
   v.graph.style.display = 'none';
   v.matrix.style.display = 'none';
   v.searchResults.style.display = 'none';
-  if (show) {
-    setKbViewButtons('science');
+  v.science.style.display = 'flex';
+  setKbViewButtons('science');
+  if (typeof setPanelMini === 'function') setPanelMini(false);
+  if (typeof litSetPanelWide === 'function') litSetPanelWide(true);
+  if (typeof litShowSubTab === 'function') {
+    litShowSubTab('papers', false);
   } else {
-    // 回到之前的浏览/图谱视图（并恢复高亮与显示）
-    switchKbView(_kbMode === 'graph' ? 'graph' : 'browse');
+    var lb = document.getElementById('lit-library');
+    if (lb) lb.style.display = '';
+    loadLiteratureLibrary();
   }
 }
+
+
 
 // === 本地 PDF 导入 + 文献库（批F 2026-08-16；批I 异步任务化 + 实时进度条）===
 var _litPollTimer = null;
@@ -14347,56 +15084,84 @@ var _litFilters = {kw: '', sp: '', dir: '', st: ''};
 async function loadLiteratureLibrary() {
   var box = document.getElementById('science-results');
   var lib = document.getElementById('lit-library');
-  lib.style.display = '';
-  box.style.display = 'none';
-  lib.innerHTML = '<span style="color:var(--text-light);">' + T('加载文献库…') + '</span>';
+  var onlineBar = document.getElementById('lit-online-bar');
+  if (!lib) return;
+  lib.style.display = 'flex';
+  if (box) box.style.display = 'none';
+  if (onlineBar) onlineBar.style.display = 'none';
+  if (typeof litSyncSubTabUi === 'function') litSyncSubTabUi('papers');
+  lib.innerHTML = '<span style="color:var(--text-light);padding:12px;">' + T('加载文献…') + '</span>';
   try {
     var r = await fetch('/api/literature/library');
     var d = await r.json();
     if (!d.ok) { lib.innerHTML = '<span style="color:var(--danger);">' + escapeHtml(d.error || T('加载失败')) + '</span>'; return; }
     var items = d.library || [];
-    if (!items.length) { lib.innerHTML = '<span style="color:var(--text-light);">' + T('文献库为空——可用下方输入框导入你自己的 PDF，或让 Agent 用 download_pdf 下载后自动入库。') + '</span>'; return; }
     _litAllItems = items;
-    var nSum = items.filter(function(e) { return !e.summary_done; }).length;
-    var nKnow = items.filter(function(e) { return !e.knowledge_done; }).length;
-    var nMeta = items.filter(function(e) { return !e.meta_complete; }).length;
-    var html = '<div style="font-weight:600;margin:4px 0;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">📚 文献库共 ' + d.total + T(' 篇') +
-      '<span id="lit-binding-chip" style="font-size:10px;color:var(--text-light);">' + T('绑定加载中…') + '</span>' +
-      '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">' +
-      '<button onclick="litProcessAll()" title="' + T('一键全流程：对全部未完成文献跑 翻译→9项提炼→证据链知识→双语锚定（幂等跳过已完成步骤；篇级并发 2 路）') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:linear-gradient(135deg,#6ea8ff,#9b6bff);color:#fff;border:none;cursor:pointer;">' + T('⚡ 一键全流程') + '</button>' +
-      '<button onclick="summarizeAllPapers()" title="' + T('只对未提炼的文章做 9 项全文提炼（思路/背景/问题/方法/结论/验证）') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">📝 一键全文提炼(未提炼 ' + nSum + ')</button>' +
-      '<button onclick="extractAllKnowledge()" title="' + T('结构化知识提取：结论/基因marker/类器官/化学 + 测序方法/流程/软件包/参数，写入知识库') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🧠 一键知识提取(未提取 ' + nKnow + ')</button>' +
-      '<button onclick="litEnrichAll()" title="' + T('Crossref 补全卷/期/页码/PMID，修正乱码作者与脏DOI（引用格式更完整）') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">🛠 补全元数据(' + nMeta + ')</button>' +
-      '<button onclick="litExportAll()" title="' + T('导出整库引用（BibTeX/RIS/GB/T 7714）') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('⬇ 导出引用') + '</button>' +
-      '</span></div>' +
-      '<div id="lit-extract-progress" style="display:none;padding:8px;border:1px solid var(--border);border-radius:6px;margin-bottom:6px;"></div>' +
-      '<div style="display:flex;gap:6px;align-items:center;padding:4px 0 6px;flex-wrap:wrap;font-size:11px;">' +
-      '<input id="lit-f-kw" placeholder="' + T('🔍 标题关键字') + '" style="width:150px;padding:3px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text);" oninput="litApplyFilter()">' +
-      '<select id="lit-f-sp" onchange="litApplyFilter()" style="padding:3px 6px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--text);"><option value="">' + T('全部物种') + '</option></select>' +
-      '<select id="lit-f-dir" onchange="litApplyFilter()" style="padding:3px 6px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--text);"><option value="">' + T('全部方向') + '</option></select>' +
-      '<select id="lit-f-st" onchange="litApplyFilter()" style="padding:3px 6px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--text);">' +
-      '<option value="">' + T('全部状态') + '</option><option value="sum_pending">' + T('未提炼') + '</option><option value="sum_done">' + T('已提炼') + '</option>' +
-      '<option value="kb_pending">' + T('未入库') + '</option><option value="kb_done">' + T('已入库') + '</option><option value="zh_pending">' + T('未翻译') + '</option></select>' +
-      '</div>' +
-      '<div class="bubble"><div class="table-wrap"><table><thead><tr><th>' + T('文章名') + '</th><th>' + T('期刊') + '</th><th>' + T('状态') + '</th><th>' + T('操作') + '</th></tr></thead><tbody id="lit-rows"></tbody></table></div></div>';
-    lib.innerHTML = html;
-    // 填充过滤下拉
+    if (typeof litLoadProjects === 'function') {
+      try { await litLoadProjects(); } catch (e0) { /* 项目目录接口异常不影响文献列表展示 */ }
+    }
+    var curKw = _litFilters.kw || '';
+    var curSp = _litFilters.sp || '', curDir = _litFilters.dir || '', curSt = _litFilters.st || '';
     var spSet = {}, dirSet = {};
     items.forEach(function(e) {
       var tg = e.tags || {};
       [].concat(tg.species || []).forEach(function(s) { if (s && s !== 'unknown') spSet[s] = 1; });
       [].concat(tg.direction || []).forEach(function(s) { if (s) dirSet[s] = 1; });
     });
-    var spSel = document.getElementById('lit-f-sp');
-    Object.keys(spSet).sort().forEach(function(s) {
-      spSel.innerHTML += '<option value="' + escapeHtml(s) + '">' + escapeHtml(s) + '</option>';
-    });
-    var dirSel = document.getElementById('lit-f-dir');
-    Object.keys(dirSet).sort().forEach(function(s) {
-      dirSel.innerHTML += '<option value="' + escapeHtml(s) + '">' + escapeHtml(s) + '</option>';
-    });
+    function optsFor(setObj, curVal) {
+      return Object.keys(setObj).sort().map(function(k) {
+        return '<option value="' + escapeHtml(k) + '"' + (k === curVal ? ' selected' : '') + '>' + escapeHtml(k) + '</option>';
+      }).join('');
+    }
+    function stOpt(v, label) {
+      return '<option value="' + v + '"' + (curSt === v ? ' selected' : '') + '>' + T(label) + '</option>';
+    }
+    // 只保留「⚡ 一键全流程」「🧹 体检去重」两个流程按钮；项目目录与移动由左侧项目树和「项目」列承担
+    var html =
+      '<div id="lit-proj-pane" style="width:212px;flex-shrink:0;border-right:1px solid var(--border);display:flex;flex-direction:column;overflow:hidden;background:var(--panel);">' +
+        '<div id="lit-proj-tree" style="flex:1;overflow-y:auto;padding:6px;"></div>' +
+      '</div>' +
+      '<div id="lit-papers-pane" style="flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;">' +
+        '<div style="padding:6px 10px 4px;border-bottom:1px solid var(--border);flex-shrink:0;">' +
+          '<div style="font-weight:600;display:flex;align-items:center;gap:8px;flex-wrap:wrap;">' +
+            '<span>📚 文献 <span id="lit-shown-count" style="font-weight:normal;font-size:11px;color:var(--text-light);"></span></span>' +
+            '<span id="lit-crumb" style="font-weight:normal;font-size:11px;color:var(--primary);"></span>' +
+            '<span id="lit-binding-chip" style="font-size:10px;color:var(--text-light);font-weight:normal;">' + T('绑定加载中…') + '</span>' +
+            '<button onclick="litToggleProjPane()" title="收起/展开左侧项目目录栏" style="font-size:10px;padding:2px 6px;border-radius:4px;background:var(--bg);color:var(--text);border:1px solid var(--border);cursor:pointer;">« 目录</button>' +
+            '<span style="margin-left:auto;display:flex;gap:6px;flex-wrap:wrap;">' +
+            '<button onclick="litProcessAll()" title="' + T('一键全流程：对全部未完成文献跑 翻译→9项提炼→证据链知识→双语锚定（幂等跳过已完成步骤；篇级并发 2 路）') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:linear-gradient(135deg,#6ea8ff,#9b6bff);color:#fff;border:none;cursor:pointer;">' + T('⚡ 一键全流程') + '</button>' +
+            '<button onclick="litOpenDedup()" title="' + T('体检去重：扫描合并重复条目、处理未入索引的孤儿PDF、清理错配补充材料DOI；原件入 .trash 可一键撤销') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🧹 体检去重') + '</button>' +
+            '</span></div>' +
+          '<div id="lit-extract-progress" style="display:none;padding:6px;border:1px solid var(--border);border-radius:6px;margin-top:6px;"></div>' +
+          '<div style="display:flex;gap:6px;align-items:center;padding:6px 0 2px;flex-wrap:wrap;font-size:11px;font-weight:normal;">' +
+            '<input id="lit-f-kw" placeholder="' + T('🔍 中文名 / 题名 / DOI') + '" value="' + escapeHtml(curKw) + '" style="width:215px;padding:3px 8px;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text);" oninput="litApplyFilter()">' +
+            '<select id="lit-f-sp" onchange="litApplyFilter()" style="padding:3px 6px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--text);"><option value="">' + T('全部物种') + '</option>' + optsFor(spSet, curSp) + '</select>' +
+            '<select id="lit-f-dir" onchange="litApplyFilter()" style="padding:3px 6px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--text);"><option value="">' + T('全部方向') + '</option>' + optsFor(dirSet, curDir) + '</select>' +
+            '<select id="lit-f-st" onchange="litApplyFilter()" style="padding:3px 6px;border-radius:4px;border:1px solid var(--border);background:var(--panel);color:var(--text);">' +
+              stOpt('', '全部状态') + stOpt('sum_pending', '未提炼') + stOpt('sum_done', '已提炼') + stOpt('kb_pending', '未入库') + stOpt('kb_done', '已入库') + stOpt('zh_pending', '未翻译') +
+            '</select>' +
+            '<span id="lit-zh-badge" style="font-size:10px;color:var(--text-light);"></span>' +
+          '</div>' +
+          '<div style="display:flex;gap:6px;align-items:center;padding:3px 0 4px;flex-wrap:wrap;font-size:11px;font-weight:normal;">' +
+            '<span id="lit-sel-info" style="color:var(--text-light);">已选 0 篇</span>' +
+            '<select id="lit-move-select" style="font-size:11px;padding:2px 6px;border-radius:4px;border:1px solid var(--border);background:var(--bg);color:var(--text);max-width:200px;"></select>' +
+            '<button onclick="litMoveSelectedToProject()" style="font-size:11px;padding:2px 8px;border-radius:4px;background:var(--bg);color:var(--text);border:1px solid var(--border);cursor:pointer;">移动到项目</button>' +
+            '<span style="color:var(--text-light);font-size:10px;">（也可直接拖拽文献行到左侧项目目录）</span>' +
+          '</div>' +
+          '<div id="lit-op-msg" style="font-size:11px;min-height:15px;line-height:1.4;color:var(--text-light);padding-bottom:2px;"></div>' +
+        '</div>' +
+        '<div id="lit-table-scroll" style="flex:1;overflow:auto;padding:4px 8px 10px;">' +
+          '<div class="bubble"><div class="table-wrap"><table style="width:100%;table-layout:fixed;border-collapse:collapse;">' +
+          '<colgroup><col style="width:34px;"><col style="width:26.5%;"><col style="width:26.5%;"><col style="width:15%;"><col style="width:13%;"><col style="width:13%;"><col style="width:72px;"></colgroup>' +
+          '<thead><tr><th><input type="checkbox" id="lit-check-all" title="全选当前显示的文献" onchange="litToggleCheckAll(this.checked)"></th>' +
+          '<th>' + T('中文名') + '</th><th>' + T('文章名') + '</th><th>' + T('项目') + '</th><th>' + T('期刊') + '</th><th>' + T('状态') + '</th><th>' + T('操作') + '</th></tr></thead>' +
+          '<tbody id="lit-rows"></tbody></table></div></div>' +
+        '</div>' +
+      '</div>';
+    lib.innerHTML = html;
     litRenderRows();
     loadLitBinding();
+    if (typeof litAfterLibraryRendered === 'function') litAfterLibraryRendered(items);
   } catch(e) {
     lib.innerHTML = '<span style="color:var(--danger);">加载失败: ' + escapeHtml(e.message || e) + '</span>';
   }
@@ -14414,11 +15179,24 @@ function litRenderRows() {
   var tbody = document.getElementById('lit-rows');
   if (!tbody) return;
   var f = _litFilters;
+  var pf = window._litProjectFilter || 'all';
+  var assigns = window._litAssignments || {};
+  var titlesZh = window._litTitleZh || {};
+  var sel = window._litSelectedFiles || {};
   var items = _litAllItems.filter(function(e) {
     var tg = e.tags || {};
     var sp = [].concat(tg.species || []);
     var dir = [].concat(tg.direction || []);
-    if (f.kw && (e.title || e.file || '').toLowerCase().indexOf(f.kw.toLowerCase()) < 0) return false;
+    var pid = assigns[e.file] || '';
+    if (pf === '__none__' && pid) return false;
+    if (pf !== 'all' && pf !== '__none__' && pid !== pf) return false;
+    if (f.kw) {
+      var kw = f.kw.toLowerCase();
+      var zh = titlesZh[e.file] || e.title_zh || '';
+      var authors = Array.isArray(e.authors) ? e.authors.join(' ') : String(e.authors || '');
+      var blob = ((e.title || '') + ' ' + zh + ' ' + authors + ' ' + (e.journal || '') + ' ' + (e.doi || '') + ' ' + (e.file || '')).toLowerCase();
+      if (blob.indexOf(kw) < 0) return false;
+    }
     if (f.sp && sp.indexOf(f.sp) < 0) return false;
     if (f.dir && dir.indexOf(f.dir) < 0) return false;
     if (f.st === 'sum_pending' && e.summary_done) return false;
@@ -14428,19 +15206,38 @@ function litRenderRows() {
     if (f.st === 'zh_pending' && e.translated) return false;
     return true;
   });
+  var scroller = document.getElementById('lit-table-scroll');
+  var keepTop = scroller ? scroller.scrollTop : 0;
   var html = '';
   items.forEach(function(e) {
-    var ref = (e.file || e.title || '').replace(/'/g, "\\'").replace(/"/g, '&quot;');
+    var fn = e.file || '';
+    var ref = fn.replace(/'/g, "\\'").replace(/"/g, '&quot;');
     var metaWarn = !e.meta_complete ? '<span title="' + T('期刊信息未在线核实或引用字段不完整') + '" style="color:#e67e22;cursor:help;">⚠️</span>' : '';
-    var status = '<span title="' + T('全文提炼') + '">全文 ' + (e.summary_done ? '✅' : '⏳') + '</span> · ' +
-      '<span title="' + T('知识入库') + '">知识 ' + (e.knowledge_done ? '✅' : '⏳') + '</span> · ' +
-      '<span title="' + T('中文翻译') + '">翻译 ' + (e.translated ? '✅' : '⏳') + '</span>';
-    html += '<tr><td style="cursor:pointer;line-height:1.5;" onclick="viewSummary(\'' + ref + '\', \'summary\')">' + escapeHtml(e.title || e.file) + ' ' + metaWarn + '</td>' +
-      '<td style="color:var(--text-light);font-size:11px;">' + escapeHtml(e.journal || '待定') + '</td>' +
-      '<td style="font-size:10px;white-space:nowrap;line-height:1.8;">' + status + '</td>' +
-      '<td><button onclick="viewSummary(\'' + ref + '\', \'summary\')" title="' + T('查看文献') + '" style="font-size:11px;padding:3px 12px;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">查看</button></td></tr>';
+    var status = '<div title="' + T('全文提炼') + '" style="white-space:nowrap;">全文 ' + (e.summary_done ? '✅' : '⏳') + '</div>' +
+      '<div title="' + T('知识入库') + '" style="white-space:nowrap;">知识 ' + (e.knowledge_done ? '✅' : '⏳') + '</div>' +
+      '<div title="' + T('中文翻译') + '" style="white-space:nowrap;">翻译 ' + (e.translated ? '✅' : '⏳') + '</div>';
+    var zh = titlesZh[fn] || e.title_zh || '';
+    var zhHtml = zh ? escapeHtml(zh) : '<span style="color:var(--text-light);font-size:11px;">⏳ ' + T('自动翻译中…') + '</span>';
+    var checkedAttr = sel[fn] ? ' checked' : '';
+    var pid = assigns[fn] || '';
+    var projSel = (typeof litProjectSelectHtml === 'function')
+      ? litProjectSelectHtml(pid, fn)
+      : '<select data-file="' + escapeHtml(fn) + '" onchange="litMovePaperToProject(this.value, this.getAttribute(\'data-file\'))"><option value="">未归档</option></select>';
+    html += '<tr draggable="true" ondragstart="litRowDragStart(event, \'' + ref + '\')">' +
+      '<td style="text-align:center;"><input type="checkbox" class="lit-row-check" data-file="' + escapeHtml(fn) + '" onchange="litRowCheckChanged(this)"' + checkedAttr + '></td>' +
+      '<td data-zh-cell="' + escapeHtml(fn) + '" style="cursor:pointer;line-height:1.5;white-space:normal;word-break:break-word;" title="' + T('中文译名（点击查看原文PDF）') + '" onclick="viewSummary(\'' + ref + '\', \'pdf\')">' + zhHtml + '</td>' +
+      '<td style="cursor:pointer;line-height:1.5;white-space:normal;word-break:break-word;color:var(--text-light);font-size:11px;" title="' + T('英文原题名（点击查看原文PDF）') + '" onclick="viewSummary(\'' + ref + '\', \'pdf\')">' + escapeHtml(e.title || e.file) + ' ' + metaWarn + '</td>' +
+      '<td>' + projSel + '</td>' +
+      '<td style="color:var(--text-light);font-size:11px;white-space:normal;line-height:1.5;">' + escapeHtml(e.journal || '待定') + (e.year ? '<div style="font-size:10px;">' + escapeHtml(e.year) + '</div>' : '') + '</td>' +
+      '<td style="font-size:10px;white-space:normal;line-height:1.8;">' + status + '</td>' +
+      '<td style="text-align:center;"><button onclick="viewSummary(\'' + ref + '\', \'pdf\')" title="' + T('查看原文PDF') + '" style="font-size:11px;padding:3px 8px;white-space:nowrap;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">查看</button></td></tr>';
   });
-  tbody.innerHTML = html || '<tr><td colspan="4" style="color:var(--text-light);">' + T('无匹配文献') + '</td></tr>';
+  tbody.innerHTML = html || '<tr><td colspan="7" style="color:var(--text-light);padding:14px;">' + (_litAllItems.length ? T('当前目录/筛选条件下无匹配文献') : T('文献为空——可用下方「📂 选择目录」导入 PDF')) + '</td></tr>';
+  if (scroller) scroller.scrollTop = keepTop;
+  var cntEl = document.getElementById('lit-shown-count');
+  if (cntEl) cntEl.textContent = '（显示 ' + items.length + ' / 共 ' + _litAllItems.length + ' 篇）';
+  if (typeof litSyncSelectionUi === 'function') litSyncSelectionUi();
+  if (typeof litSyncCrumbUi === 'function') litSyncCrumbUi();
 }
 
 // 会话绑定：显示当前绑定 + 12h 自动换绑（批J 2026-08-16）
@@ -14656,8 +15453,10 @@ async function viewSummary(ref, tab) {
 }
 
 function litSetTab(active) {
-  ['pdf', 'cmp', 'summary', 'knowledge', 'cite'].forEach(function(t) {
-    var b = document.getElementById('lit-tab-' + t);
+  var ids = {pdf: 'lit-tab-pdf', cmp: 'lit-tab-cmp', summary: 'lit-tab-sum',
+             knowledge: 'lit-tab-know', cite: 'lit-tab-cite'};
+  Object.keys(ids).forEach(function(t) {
+    var b = document.getElementById(ids[t]);
     if (b) b.classList.toggle('active', t === active);
   });
 }
@@ -14734,6 +15533,12 @@ function litAlignBlocks(L, R) {
 var _litBi = null;
 var _litBiHlTimer = null;
 var _litBiSent = null;   // 批Q：当前选中的译文句 [模块, 段, 句]
+var _litCmpPrefer = '';  // ''=原译优先；reader=强制新版连续阅读；bilingual=强制原译
+
+function litSetCompareMode(mode) {
+  _litCmpPrefer = mode || '';
+  litPaperTab('cmp');
+}
 
 function litRenderBilingual(body, bi) {
   _litBi = bi;
@@ -14743,6 +15548,7 @@ function litRenderBilingual(body, bi) {
     '<div class="lit-bi-toolbar">' +
     '<span>' + T('📄 左侧=原版 PDF · 右侧=逐句译文 · ') + '<b>' + T('点译文任意一句') + '</b>' + T('即框出对应原文（虚线框=对齐存疑）· 点原文页回定位译文') + '</span>' +
     '<span style="margin-left:auto;display:flex;gap:6px;">' +
+    '<button onclick="litSetCompareMode(\'reader\')" title="' + T('切换到新版连续阅读排版（原译文不变）') + '" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">' + T('⇄ 连续对照（新版）') + '</button>' +
     '<button onclick="litDownloadText(\'' + litJsStr(stem) + '.zh.md\', \'zh\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + t('download_trans') + '</button>' +
     '<button onclick="litForceTranslate(\'' + ref + '\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🔄 重新翻译') + '</button>' +
     '<button onclick="litPaperTab(\'zh\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('仅看译文') + '</button>' +
@@ -15111,10 +15917,38 @@ async function litPaperTab(tab) {
     body.style.overflowY = 'hidden';
     body.style.padding = '0';
     body.innerHTML = '<div id="lit-compare-view" style="height:100%;min-height:420px;"></div>';
+    // 默认是原 PDF + 图文翻译 PDF（原图/表格/公式保留）。
+    // 「原译阅读」才进入独立纯译文阅读器；「连续阅读」进入新版连续文本模式。
+    if (window._litCmpPrefer === 'legacy' && window.litRenderOriginalCompare) {
+      try {
+        var zhResp = await fetch('/api/papers?path=' + encodeURIComponent('translations/' + stem + '.zh.md'));
+        if (zhResp.ok && zhResp.status !== 404) {
+          var zhMd = await zhResp.text();
+          if (zhMd && zhMd.trim().length > 100) {
+            var pageCount = 0;
+            try {
+              var lay = await (await fetch('/api/lit/layout?path=' + encodeURIComponent(d.file || ''))).json();
+              pageCount = (lay.pages || []).length;
+            } catch (e2) { /* 页数缺失时右栏译文仍可阅读 */ }
+            litRenderOriginalCompare(document.getElementById('lit-compare-view'), d.file || '', zhMd,
+                                   { pageCount: pageCount });
+            return;
+          }
+        }
+      } catch (e0) { /* 原译不存在时走新任务 */ }
+    }
     if (window.LitCompare) {
-      // 未翻译时先创建/等待对照任务；成功后才打开双 PDF
-      LitCompare.prepare(document.getElementById('lit-compare-view'), d.file || '');
+      LitCompare.prepare(document.getElementById('lit-compare-view'), d.file || '', {
+        mode: window._litCmpPrefer === 'reader' ? 'reader' : 'split'
+      });
     } else {
+      try {
+        var bi0 = await (await fetch('/api/literature/bilingual?file_or_title=' + encodeURIComponent(d.file || ''))).json();
+        if (bi0 && bi0.ok && bi0.has_zh) {
+          litRenderBilingual(body, bi0);
+          return;
+        }
+      } catch (e1) { /* 无旧译文 */ }
       body.innerHTML = '<span style="color:var(--danger);">对照组件未加载</span>';
     }
     return;
@@ -15138,7 +15972,7 @@ async function litPaperTab(tab) {
     '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;">' +
     (d.summary_done ? '<button onclick="litForceSummarize(\'' + ref + '\')" title="' + T('重新提炼（force）') + '" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🔄 重新提炼') + '</button>' : '') +
     (d.knowledge_done ? '<button onclick="litForceKnowledge(\'' + ref + '\')" title="' + T('重新提取知识（force）') + '" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🔄 重新提取知识') + '</button>' : '') +
-    '<button onclick="litPaperTab(\'knowledge\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🧠 生物学/生信知识') + '</button>' +
+    '<button onclick="litPaperTab(\'knowledge\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🧠 知识库') + '</button>' +
     '<button onclick="litPaperTab(\'cite\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('📎 引用') + '</button>' +
     '<button onclick="litAskAgent()" title="' + T('把解读请求发给文献库绑定的 Agent 会话') + '" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--primary);color:#fff;border:none;cursor:pointer;">' + T('💬 让 Agent 解读') + '</button>' +
     '</div>';
@@ -15396,18 +16230,20 @@ function litRenderKnowledge(body, d) {
   var k = d.knowledge || {};
   var bio = k.biology || {}, bi = k.bioinfo || {};
   var ref = litJsStr(d.file || '');
-  var html = '<div style="font-weight:600;margin-bottom:6px;">🧠 结构化知识提取（生物学知识 + 生信知识）' +
+  var html = '<div style="font-weight:600;margin-bottom:6px;">🧠 知识库（本文相关条目）' +
     (d.knowledge_done ? ' <span style="color:var(--success);font-size:11px;">' + T('✅ 已提取并入库') + '</span>' : ' <span style="color:#e67e22;font-size:11px;">' + T('⏳ 未提取') + '</span>') + '</div>';
+  html += '<div style="font-size:11px;color:var(--text-light);line-height:1.6;padding:7px 9px;margin-bottom:8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">' +
+    '九项摘要 = 给人看的论文概览；知识库 = 给 AI 后续分析检索的证据条目。此处的「提取入知识库」与交互框让 AI 入库走同一 skill（kb-evidence-extraction）与同一 kb_extract_from_paper 流程，使用全局默认模型。</div>';
+  html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:9px;">' +
+    '<button onclick="extractKnowledge(\'' + ref + '\')" title="' + T('全局默认模型；与交互框同一 kb-evidence-extraction / kb_extract_from_paper 流程') + '" style="font-size:12px;padding:4px 12px;border-radius:6px;background:var(--primary);color:#fff;border:none;cursor:pointer;">' + T('🧠 提取入知识库') + '</button>' +
+    (d.knowledge_done ? '<button onclick="litForceKnowledge(\'' + ref + '\')" title="' + T('使用全局默认模型强制重新提取') + '" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🔄 重新提取入知识库') + '</button>' : '') +
+    '<button onclick="loadKnowledgeAfterExtract()" style="font-size:11px;padding:3px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('📂 查看知识库目录') + '</button></div>';
   if (!d.knowledge_done) {
-    html += '<div style="color:var(--text-light);">还没有提取本文的知识。' +
-      '<button onclick="extractKnowledge(\'' + ref + '\')" style="margin:8px 0;font-size:12px;padding:4px 12px;border-radius:6px;background:var(--primary);color:#fff;border:none;cursor:pointer;">' + T('🧠 立即提取（结论/基因marker/类器官/化学/测序方法/包/参数）') + '</button>' +
-      '<div style="font-size:11px;">' + T('提取后写入知识库五级目录（物种/组织/方向/类别/assay），做分析时 AI 可直接检索复用；同时生成人读版 papers/knowledge/') + '<文件名>.md。</div></div>';
+    html += '<div style="color:var(--text-light);font-size:11px;">还没有提取本文的证据条目。点击上方「提取入知识库」后，会生成带 DOI / 原文 quote / L0-L3 证据等级的知识条目，写入知识库五级目录；人读版同时保存到 papers/knowledge/。</div>';
     body.innerHTML = html;
     return;
   }
   html += '<div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;">' +
-    '<button onclick="litForceKnowledge(\'' + ref + '\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('🔄 重新提取') + '</button>' +
-    '<button onclick="loadKnowledgeAfterExtract()" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('📂 查看知识库') + '</button>' +
     '<button onclick="litPaperTab(\'summary\')" style="font-size:11px;padding:2px 10px;border-radius:4px;background:var(--border);color:var(--text);border:none;cursor:pointer;">' + T('💡 九项摘要') + '</button></div>';
   // 生物学知识
   html += '<div class="lit-kb-sec"><h4>' + T('🧬 生物学知识') + '</h4>';
@@ -15904,6 +16740,7 @@ function toggleKbMatrix() {
   el.style.display = show ? '' : 'none';
   document.getElementById('kb-graph').style.display = 'none';
   var sci = document.getElementById('kb-science'); if (sci) sci.style.display = 'none';
+  if (show && typeof litSetPanelWide === 'function') litSetPanelWide(false);
   document.getElementById('kb-list').style.display = show ? 'none' : '';
   document.getElementById('kb-path').style.display = show ? 'none' : '';
   document.getElementById('kb-preview').style.display = 'none';
@@ -15958,6 +16795,8 @@ function setKbModeButtons(browse) {
 }
 
 function switchKbView(mode) {
+  if (mode === 'science') { enterLiteratureView(); return; }
+  if (typeof litSetPanelWide === 'function') litSetPanelWide(false);
   var browse = mode === 'browse';
   _kbMode = browse ? 'browse' : 'graph';
   var mEl = document.getElementById('kb-matrix'); if (mEl) mEl.style.display = 'none';
@@ -17357,7 +18196,8 @@ function openSkillFile(path, rel) {
 // 痛点：用户只看到「用了技能」，不知道「为什么用它」；想指定技能只能碰运气把触发词写进句子。
 // 这里只做两件事：把命中理由画成 chip（触发词 + 匹配规则）；给输入框加 / 补全。
 // 权威解析始终在后端 _parse_skill_invocations / /api/skills/resolve，前端只负责展示。
-var _sk3 = { hits: [], invoke: null, slash: [], sel: 0, open: false, catalog: null };
+var _SK3_VISIBLE_HITS = 3;
+var _sk3 = { hits: [], invoke: null, slash: [], sel: 0, open: false, catalog: null, expanded: false };
 
 function _sk3Esc(s) { return (typeof escapeHtml === 'function') ? escapeHtml(String(s == null ? '' : s)) : String(s == null ? '' : s); }
 function _sk3JsArg(s) { return String(s == null ? '' : s).replace(/\\/g, '/').replace(/'/g, "\\'").replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
@@ -17376,13 +18216,22 @@ function _sk3RenderHits() {
   var html = '', i;
   if (_sk3.hits.length) {
     html += '<span class="sk3-hit none" title="' + _sk3Esc(t('sk3_hit_title')) + '">' + _sk3Esc(t('sk3_hit_title')) + '</span>';
-    for (i = 0; i < _sk3.hits.length; i++) {
+    var shownHits = _sk3.expanded ? _sk3.hits : _sk3.hits.slice(0, _SK3_VISIBLE_HITS);
+    for (i = 0; i < shownHits.length; i++) {
       var h = _sk3.hits[i] || {};
       var why = tf('sk3_hit_why', h.keyword || '', _sk3RuleName(h.rule));
       html += '<span class="sk3-hit" title="' + _sk3Esc(why) + '">' +
               '<span class="nm">' + _sk3Esc(h.name || '') + '</span>' +
               '<span class="kw">' + _sk3Esc(h.keyword || '') + '</span>' +
               '<span class="rule">' + _sk3Esc(_sk3RuleName(h.rule)) + '</span></span>';
+    }
+    if (_sk3.hits.length > _SK3_VISIBLE_HITS) {
+      var hiddenN = _sk3.hits.length - _SK3_VISIBLE_HITS;
+      var moreText = _sk3.expanded ? t('sk3_collapse') : tf('sk3_more', hiddenN);
+      var moreTip = _sk3.expanded ? t('sk3_collapse') : tf('sk3_expand', _sk3.hits.length);
+      html += '<span class="sk3-hit more" role="button" tabindex="0" title="' + _sk3Esc(moreTip) + '"' +
+              ' onclick="_sk3ToggleHits()" onkeydown="if(event.key===\'Enter\'||event.key===\' \'){event.preventDefault();_sk3ToggleHits();}">' +
+              '<span class="nm">' + _sk3Esc(moreText) + '</span></span>';
     }
   }
   var inv = _sk3.invoke;
@@ -17420,7 +18269,9 @@ function _sk3RenderHits() {
   box.innerHTML = html;
 }
 
-function onSkillHit(list) { _sk3.hits = (list && list.length) ? list : []; _sk3RenderHits(); }
+function _sk3ToggleHits() { _sk3.expanded = !_sk3.expanded; _sk3RenderHits(); }
+
+function onSkillHit(list) { _sk3.hits = (list && list.length) ? list : []; _sk3.expanded = false; _sk3RenderHits(); }
 
 function onSkillInvoke(msg) {
   if (!msg) { _sk3.invoke = null; _sk3RenderHits(); return; }
@@ -17443,7 +18294,7 @@ async function _sk3Suggest(tok) {
   } catch (e) {}
 }
 
-function _sk3Clear() { _sk3.hits = []; _sk3.invoke = null; _sk3RenderHits(); }
+function _sk3Clear() { _sk3.hits = []; _sk3.invoke = null; _sk3.expanded = false; _sk3RenderHits(); }
 
 async function _sk3LoadCatalog() {
   if (_sk3.catalog) return _sk3.catalog;
@@ -18669,8 +19520,8 @@ function _rvImageError(img) {
   var wrap = img.closest('.rv-imgwrap') || img.parentNode;
   if (!wrap) return;
   var download = d.download_url || ('/api/file/download?path=' + encodeURIComponent(_rvState.path));
-  var title = UI_LANG === 'en' ? 'The image could not be rendered' : '图片预览加载失败';
-  var detail = UI_LANG === 'en' ? 'The file is still available. Open the original or download it directly.' : '文件仍然存在，可直接打开原文件或下载。';
+  var title = t('rv_img_load_failed');
+  var detail = t('rv_img_load_failed_desc');
   wrap.innerHTML = '<div class="rv-card"><div style="font-size:34px;margin-bottom:8px;">🖼️</div>' +
     '<div style="font-size:14px;font-weight:600;margin-bottom:6px;">' + _rve(title) + '</div>' +
     '<div style="font-size:12px;color:var(--text-light);margin-bottom:12px;">' + _rve(detail) + '</div>' +
@@ -20579,18 +21430,20 @@ document.getElementById('input').addEventListener('input', function() {
 });
 
 // 恢复配色
-// 2026-10-21：localStorage 会被浏览器清/换地址就丢，补一条后端兜底
-(async function restoreUiPrefs() {
+// 2026-10-21：localStorage 会被浏览器清/换地址就丢，补一条后端兜底。
+// 本机值优先：setBackground/setTheme 先同步写 localStorage，再异步写服务端；
+// 若刷新时反过来让服务端旧值覆盖本地，刚选的背景就会被撤回。
+async function restoreUiPrefs() {
   var theme = null, bg = null;
   try { theme = localStorage.getItem('memomics-theme'); bg = localStorage.getItem('memomics-bg'); } catch(e) {}
-  // 2026-10-21：以服务端为准（localStorage 会被清/残留旧值，服务端不会丢）
   try {
     var r = await fetch('/api/ui/prefs'); var d = await r.json();
-    if (d && d.ok) { if (d.theme) theme = d.theme; if (d.bg) bg = d.bg; }
+    if (d && d.ok) { if (!theme && d.theme) theme = d.theme; if (!bg && d.bg) bg = d.bg; }
   } catch(e) {}
   try { if (theme) setTheme(theme); } catch(e) {}
   try { if (bg) setBackground(bg); } catch(e) {}
-})();
+}
+restoreUiPrefs();
 renderThemeButtons();
 renderBackgroundOptions();
 initBgArtBox();
@@ -20647,11 +21500,9 @@ connect();
 
 // === 首次启动配置检测 ===
 async function ensureFreshUI() {
-  // 2026-10-11：更新/重装后，浏览器里留的旧界面状态（主题/背景/片头/集群命令历史/上次会话）
-  // 会让"全新安装"看起来像"还带着旧缓存"。这里按后端构建指纹清一次。
-  // 2026-10-24 修订（用户反馈「整页闪一下」）：**不再 location.reload()**。
-  // 以前换版本会整页刷新一次 —— 刷新时页面重载、欢迎界面跟着冒出来，用户看到"闪一下"。
-  // 现在就地完成：清缓存键 → 主题/背景重置为默认 → 记下新指纹。视觉上无闪烁。
+  // 构建指纹只用于识别前端是否更新，不是“恢复出厂设置”的授权。
+  // 主题、背景、片头、上次会话等都是用户偏好；更新/刷新只能记录新指纹，
+  // 绝不能删除偏好或调用 setBackground('none') 把服务端备份也覆盖掉。
   try {
     var r = await fetch('/api/version');
     var d = await r.json();
@@ -20660,16 +21511,7 @@ async function ensureFreshUI() {
     var seen = '';
     try { seen = localStorage.getItem('memomics_ui_build') || ''; } catch(e) {}
     if (seen === build) return;
-    var wipe = ['memomics-theme', 'memomics-bg', 'memomics-intro', 'memomics-intro-lastday',
-                'memomics_cluster_hist', 'memomics_last_session', 'memomics_last_provider',
-                'memomics_lit_box', 'memomics-task-scope', 'memomics.resultsSort',
-                'memomics.resultsUnreadOnly', 'memomics_ui_lang', 'dgsize'];
-    for (var i = 0; i < wipe.length; i++) { try { localStorage.removeItem(wipe[i]); } catch(e) {} }
     try { localStorage.setItem('memomics_ui_build', build); } catch(e) {}
-    // 就地重应用（替代原来的整页刷新）
-    try { if (typeof setTheme === 'function') setTheme('light'); } catch(e) {}
-    try { if (typeof setBackground === 'function') setBackground('none'); } catch(e) {}
-    try { if (typeof syncBgArtBox === 'function') syncBgArtBox(); } catch(e) {}
   } catch(e) { /* 忽略 */ }
 }
 
@@ -23483,6 +24325,87 @@ async function litImportSelected() {
 var _updateCheckCache = null;
 var _updateApplying = false;
 var _updatePollTimer = null;
+var _updateNoticeTag = '';
+
+function _updateReleaseCardHtml(remote) {
+  remote = remote || {};
+  var notes = Array.isArray(remote.notes_summary) ? remote.notes_summary : [];
+  var html = '<section id="update-release-card" class="update-release-card">' +
+    '<div class="urc-head"><span>🔄 ' + T('新版本') + '</span><span class="urc-tag">' + escapeHtml(remote.tag || '?') + '</span></div>' +
+    (remote.tag_date ? '<div style="color:var(--text-light);margin-top:2px;">' + T('发布日期：') + escapeHtml(remote.tag_date) + '</div>' : '') +
+    '<div style="margin-top:8px;font-weight:650;">' + T('简要更新内容') + '</div>';
+  if (notes.length) {
+    html += '<ul>' + notes.slice(0, 6).map(function(item) {
+      return '<li>' + escapeHtml(item) + '</li>';
+    }).join('') + '</ul>';
+  } else {
+    html += '<div style="margin-top:5px;color:var(--text-light);">' + T('该版本已发布，简要说明暂未获取；请打开 Release 查看完整更新内容。') + '</div>';
+  }
+  html += '<div style="margin-top:8px;"><a href="' + escapeHtml(remote.tag_url || '') + '" target="_blank" rel="noopener" style="color:var(--primary);">' + T('查看 Release 详情 ↗') + '</a></div></section>';
+  return html;
+}
+
+function _updateSettingsHtml(config) {
+  config = config || {};
+  var enabled = config.enabled !== false && config.autoupdate !== 'false';
+  var interval = Number(config.interval_minutes) || 360;
+  var choices = [30, 60, 180, 360, 720, 1440];
+  var labels = { 30: '每 30 分钟', 60: '每小时', 180: '每 3 小时', 360: '每 6 小时（默认）', 720: '每 12 小时', 1440: '每天' };
+  var options = choices.map(function(value) {
+    return '<option value="' + value + '"' + (value === interval ? ' selected' : '') + '>' + T(labels[value]) + '</option>';
+  }).join('');
+  return '<section class="update-settings">' +
+    '<div class="update-settings-row"><label style="display:flex;align-items:center;gap:6px;cursor:pointer;">' +
+    '<input id="update-auto-enabled" type="checkbox" onchange="saveUpdateConfig()"' + (enabled ? ' checked' : '') + '> ' + T('自动检查更新') + '</label>' +
+    '<select id="update-interval-select" onchange="saveUpdateConfig()" aria-label="检查频率" style="padding:4px 8px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--text);font-size:12px;">' + options + '</select></div>' +
+    '<div style="color:var(--text-light);font-size:11px;">' + T('自动检查只提醒新版本，不会自动安装；所有打开的 MemOmics 页面都会收到提醒。') + '</div></section>';
+}
+
+function _removeUpdateNotice() {
+  var el = document.getElementById('update-available-notice');
+  if (el) el.remove();
+}
+
+function dismissUpdateNotice() {
+  try { if (_updateNoticeTag) localStorage.setItem('memomics_update_dismissed_tag', _updateNoticeTag); } catch (e) {}
+  _removeUpdateNotice();
+}
+
+function showUpdateAvailableNotice(result, tag) {
+  tag = String(tag || ((result || {}).remote || {}).tag || '');
+  if (!tag) return;
+  _updateNoticeTag = tag;
+  try { if (localStorage.getItem('memomics_update_dismissed_tag') === tag) return; } catch (e) {}
+  _removeUpdateNotice();
+  var remote = (result || {}).remote || {};
+  var notes = Array.isArray(remote.notes_summary) ? remote.notes_summary.slice(0, 2) : [];
+  var el = document.createElement('div');
+  el.id = 'update-available-notice';
+  el.className = 'update-notice-card';
+  el.innerHTML = '<div style="font-size:14px;font-weight:750;">🔄 ' + T('发现新版本') + ' <span style="color:var(--primary);">' + escapeHtml(tag) + '</span></div>' +
+    (notes.length ? '<ul style="margin:7px 0;padding-left:18px;">' + notes.map(function(x) { return '<li>' + escapeHtml(x) + '</li>'; }).join('') + '</ul>' : '<div style="margin-top:6px;color:var(--text-light);">' + T('有新版本可用，点击查看简要更新内容。') + '</div>') +
+    '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">' +
+    '<button onclick="dismissUpdateNotice()" style="padding:5px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);cursor:pointer;">' + T('稍后') + '</button>' +
+    '<button onclick="_removeUpdateNotice();showUpdateDialog()" style="padding:5px 12px;border:0;border-radius:6px;background:var(--primary);color:#fff;cursor:pointer;">' + T('查看更新') + '</button></div>';
+  document.body.appendChild(el);
+}
+
+function applyAutoUpdateState(ad) {
+  ad = ad || {};
+  var cfg = ad.config || {};
+  if (cfg.enabled === false) { _removeUpdateNotice(); return; }
+  if (ad.result) _updateCheckCache = ad.result;
+  if (ad.done && ad.status === 'update_available') {
+    updateStatusDot('🔄 有更新', 'var(--warning)');
+    var result = ad.result || { status: 'update_available', remote: { tag: ad.tag || '', notes_summary: [] } };
+    showUpdateAvailableNotice(result, ad.tag || '');
+  } else if (ad.done && ad.status === 'local_ahead') {
+    updateStatusDot(T('开发版'), 'var(--primary)');
+  } else if (ad.done && ad.status === 'up_to_date') {
+    _removeUpdateNotice();
+    updateStatusDot('已是最新', 'var(--success)');
+  }
+}
 
 function closeUpdateDialog() {
   document.getElementById('update-modal').style.display = 'none';
@@ -23503,6 +24426,7 @@ function showUpdateDialog() {
   var btn = document.getElementById('update-confirm-btn');
   var cancelBtn = document.getElementById('update-cancel-btn');
   modal.style.display = 'flex';
+  _removeUpdateNotice();
   body.innerHTML = '🔍 正在检查更新…';
   btn.style.display = 'none';
   cancelBtn.style.display = 'inline-block';
@@ -23531,9 +24455,7 @@ async function checkForUpdate(showAll) {
       html += remote.tag ? '<div style="color:var(--text-light);margin-top:4px;">' + T('GitHub 最新：') + '<code>' + escapeHtml(remote.tag) + '</code>' + (remote.tag_date ? '（' + escapeHtml(remote.tag_date) + '）' : '') + '</div>' : '';
       updateStatusDot('已是最新', 'var(--success)');
     } else if (status === 'update_available') {
-      html += '<div style="color:var(--warning);font-weight:600;">' + T('🔄 发现新版本') + '</div>';
-      html += '<div style="margin-top:4px;">' + T('GitHub 最新：') + '<code>' + escapeHtml(remote.tag || '?') + '</code>' + (remote.tag_date ? '（' + escapeHtml(remote.tag_date) + '）' : '') + '</div>';
-      html += '<div style="margin-top:6px;"><a href="' + escapeHtml(remote.tag_url || '') + '" target="_blank" rel="noopener" style="color:var(--primary);">' + T('查看 Release 详情 ↗') + '</a></div>';
+      html += _updateReleaseCardHtml(remote);
       if (d.source === 'cdn' && d.remote_note) {
         html += '<div style="margin-top:6px;color:var(--text-light);">ℹ️ ' + escapeHtml(d.remote_note) + '</div>';
       }
@@ -23565,19 +24487,11 @@ async function checkForUpdate(showAll) {
       html += '<div style="margin-top:8px;color:var(--text-light);">' + T('检查地址：') + '<a href="https://github.com/GGbond-bo/MemOmics-Agent/releases/latest" target="_blank" rel="noopener" style="color:var(--primary);">github.com/GGbond-bo/MemOmics-Agent ↗</a>' + T('（可直接手动下载安装包覆盖更新）') + '</div>';
       updateStatusDot('检查失败', 'var(--danger)');
     }
-    // 2026-08-23 迁移 MiMo-Code：autoupdate 策略设置
+    // 自动巡检开关与频率（只提醒，不自动安装）。
     try {
       var ac = await fetch('/api/update/autocheck', { cache: 'no-store' });
       var ad = await ac.json();
-      var curMode = (ad.config || {}).autoupdate || 'notify';
-      var modeLabels = { notify: '仅通知（默认）', false: '关闭检查', true: '自动检查' };
-      html += '<div style="margin-top:10px;padding-top:8px;border-top:1px solid var(--border);">' +
-        '<div style="margin-bottom:4px;color:var(--text-light);">' + T('自动检查策略：') + '</div>' +
-        '<select id="update-autoupdate-select" onchange="saveUpdateConfig(this.value)" style="padding:4px 8px;border:1px solid var(--border);border-radius:5px;background:var(--bg);color:var(--text);font-size:12px;">' +
-        '<option value="notify"' + (curMode === 'notify' ? ' selected' : '') + '>' + T('仅通知（更新由我决定）') + '</option>' +
-        '<option value="true"' + (curMode === 'true' ? ' selected' : '') + '>' + T('自动检查') + '</option>' +
-        '<option value="false"' + (curMode === 'false' ? ' selected' : '') + '>' + T('关闭检查') + '</option>' +
-        '</select></div>';
+      html += _updateSettingsHtml(ad.config || {});
     } catch(e) {}
     body.innerHTML = html;
   } catch (e) {
@@ -23769,19 +24683,30 @@ async function cancelUpdate() {
   try {
     await fetch('/api/update/cancel', { method: 'POST' });
   } catch (e) {}
+  // 尚未开始安装时，“取消”同时表示稍后再提醒这个版本；新版本仍会重新提醒。
+  if (!_updateApplying && _updateCheckCache && _updateCheckCache.status === 'update_available') {
+    var remote = _updateCheckCache.remote || {};
+    try { if (remote.tag) localStorage.setItem('memomics_update_dismissed_tag', remote.tag); } catch (e) {}
+  }
   closeUpdateDialog();
 }
 
 async function saveUpdateConfig(mode) {
   try {
+    var enabledEl = document.getElementById('update-auto-enabled');
+    var intervalEl = document.getElementById('update-interval-select');
+    var autoMode = mode || (enabledEl && !enabledEl.checked ? 'false' : 'notify');
+    var interval = intervalEl ? Number(intervalEl.value) : 360;
     var r = await fetch('/api/update/config', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ autoupdate: mode })
+      body: JSON.stringify({ autoupdate: autoMode, interval_minutes: interval })
     });
     var d = await r.json();
-    if (!d.ok) {
+    if (!r.ok || !d.ok) {
       alert('保存失败: ' + (d.error || '未知错误'));
+    } else {
+      showToast(autoMode === 'false' ? '已关闭自动检查' : '更新检查设置已保存');
     }
   } catch (e) {
     alert('保存失败: ' + String(e.message || e));
@@ -23820,7 +24745,7 @@ async function saveUpdateConfig(mode) {
       <button class="lit-tab" id="lit-tab-pdf" onclick="litPaperTab('pdf')">📄 原文PDF</button>
       <button class="lit-tab" id="lit-tab-cmp" onclick="litPaperTab('cmp')">⇄ 对照</button>
       <button class="lit-tab" id="lit-tab-sum" onclick="litPaperTab('summary')">💡 9项摘要</button>
-      <button class="lit-tab" id="lit-tab-know" onclick="litPaperTab('knowledge')">🧠 知识</button>
+      <button class="lit-tab" id="lit-tab-know" onclick="litPaperTab('knowledge')">🧠 知识库</button>
       <button class="lit-tab" id="lit-tab-cite" onclick="litPaperTab('cite')">📎 引用</button>
     </div>
     <div id="lit-summary-body"></div>
@@ -25790,6 +26715,9 @@ maybePlayIntro();
 <script src="/assets/vendor/pdfjs/pdf.min.js"></script>
 <script src="/assets/lit_viewer.js?v=20261115-0315"></script>
 <script type="module" src="/assets/lit_embedpdf.js?v=20261114-0240"></script>
-<script src="/assets/lit_compare.js?v=20261115-0405"></script>
+<script src="/assets/lit_original_compare.js?v=20261227-1"></script>
+<script src="/assets/lit_compare.js?v=20261226-reader5"></script>
+<script src="/assets/lit_dedup.js?v=20261225-1"></script>
+<script src="/assets/lit_library_plus.js?v=20261226-4"></script>
 </body>
 </html>

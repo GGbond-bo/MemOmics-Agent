@@ -75,7 +75,7 @@ _KEYS = {
     "persist": (
         "messages todos todos_revision _todos_blob goal changes _changes_pending "
         "_changes_skipped _pinned_expected pinned_skills _skills_used reasoning_log "
-        "progress_log _ask_form_answers _pending_questions _pipeline_todos plan_path "
+        "progress_log progress_style _ask_form_answers _pending_questions _pipeline_todos plan_path "
         "output_root analysis_dir preview domain intent intent_conf intent_meta lang "
         "lang_locked model_locked triggered message_count _msg_count _first_msg "
         "_last_msg _messages_loaded _late_steer"

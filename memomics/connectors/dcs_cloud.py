@@ -419,7 +419,8 @@ def _run_cli(args: list, *, cfg: dict | None = None, timeout: int | None = None,
             "ok": False, "exit_code": None, "data": None, "error": {"type": "cli_missing"},
             "message": "没找到 dcs 命令行工具",
             "hint": ("在「☁️ DCS 云」面板点「🔧 一键安装 / 修复」（官方 CDN 下载 + SHA256 校验，"
-                     "绑定 PAT 时也会自动装），或在 config.yaml 的 dcs_cloud.cli_path 里写 dcs.exe 全路径"),
+                     "绑定 PAT 时也会自动装；脚本 scripts/install_dcs_cli.ps1），"
+                     "或在 config.yaml 的 dcs_cloud.cli_path 里写 dcs.exe 全路径"),
             "cmd": [],
         }
     argv = [cli] + [str(a) for a in args]

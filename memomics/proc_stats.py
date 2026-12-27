@@ -24,7 +24,8 @@ except Exception:
 def sample_process(pid) -> dict | None:
     """采样单个进程。
 
-    返回 {'pid', 'alive', 'cpu_seconds', 'rss_bytes', 'io_read', 'io_write', 'at'}。
+    返回 CPU/RSS/字节与操作计数/进程状态。操作计数对 buffered I/O 很重要：
+    字节数短暂不变时，read_count/write_count 仍可能证明读写正在进行。
     进程不存在/无权限/psutil 不可用 → None 或 alive=False（调用方按"无证据"处理）。
     """
     try:
@@ -51,6 +52,9 @@ def sample_process(pid) -> dict | None:
             "rss_bytes": int(getattr(mi, "rss", 0) or 0),
             "io_read": int(_io.read_bytes) if _io else 0,
             "io_write": int(_io.write_bytes) if _io else 0,
+            "io_ops": (int(getattr(_io, "read_count", 0) or 0)
+                       + int(getattr(_io, "write_count", 0) or 0)) if _io else 0,
+            "status": str(p.status() or ""),
             "at": time.time(),
         }
     except Exception:
@@ -58,5 +62,22 @@ def sample_process(pid) -> dict | None:
 
 
 def sample_processes(pids) -> list:
-    """批量采样：过滤 None / 死进程，只留存活样本。"""
-    return [s for s in (sample_process(p) for p in (pids or [])) if s and s.get("alive")]
+    """批量采样进程树：worker 可能调用 gzip/压缩器/脚本子进程执行真正 I/O。"""
+    expanded = []
+    seen = set()
+    for raw_pid in (pids or []):
+        try:
+            pid = int(raw_pid)
+        except (TypeError, ValueError):
+            continue
+        candidates = [pid]
+        if _PSUTIL_OK:
+            try:
+                candidates.extend(child.pid for child in psutil.Process(pid).children(recursive=True))
+            except Exception:
+                pass
+        for candidate in candidates:
+            if candidate not in seen:
+                seen.add(candidate)
+                expanded.append(candidate)
+    return [s for s in (sample_process(p) for p in expanded) if s and s.get("alive")]

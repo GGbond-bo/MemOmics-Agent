@@ -100,14 +100,26 @@ if (-not $Yes) {
 $skipDirs = @('memomics_home', 'results', 'uploads', 'log', '.venv', 'python', 'miniconda', 'miniconda_env',
               'runtime', 'node_modules', '.git', '.backups', '__pycache__', 'sessions', 'memories')
 $skipFiles = @('.env', '.install_path')
+$skipRootFiles = @('environment.json', '启动.bat', 'start.bat', 'start.sh', 'start_linux.sh', 'start_macos.sh')
 $args = @($pkg, $install, '/E', '/NFL', '/NDL', '/NJH', '/NJS', '/NP', '/R:1', '/W:1')
 foreach ($d in $skipDirs) { $args += @('/XD', (Join-Path $pkg $d)) }
 foreach ($f in $skipFiles) { $args += @('/XF', $f) }
+foreach ($f in $skipRootFiles) { $args += @('/XF', (Join-Path $pkg $f)) }
 & robocopy @args | Out-Null
 $rc = $LASTEXITCODE
 if ($rc -ge 8) { Write-Host "[X] 覆盖失败（robocopy 退出码 $rc）" -ForegroundColor Red; exit 1 }
 
-# 3) 技能库：只新增本机尚不存在的技能目录；已有技能（内置/用户自装/用户改过）整目录保持原样。
+# 3) 根目录用户配置/启动器：已有则原样保留；只有缺失时才从包内补模板。
+#    environment.json 保存用户声明的集群/工具路径；启动器可能被用户改过端口。
+foreach ($f in $skipRootFiles) {
+    $srcRootFile = Join-Path $pkg $f
+    $dstRootFile = Join-Path $install $f
+    if ((Test-Path -LiteralPath $srcRootFile) -and -not (Test-Path -LiteralPath $dstRootFile)) {
+        Copy-Item -LiteralPath $srcRootFile -Destination $dstRootFile -Force
+    }
+}
+
+# 4) 技能库：只新增本机尚不存在的技能目录；已有技能（内置/用户自装/用户改过）整目录保持原样。
 #    2026-12-20 用户口径：更新不能覆盖用户自己的东西，包括同名 SKILL.md / skill.json / scripts。
 #    已有技能不做字段合并或覆盖；新增技能随包安装，重启后自动进入索引。
 $srcSkills = Join-Path $pkg 'memomics_home\skills'

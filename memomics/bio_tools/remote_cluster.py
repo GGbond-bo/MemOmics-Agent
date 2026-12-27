@@ -657,6 +657,12 @@ def _node_table(cfg: dict) -> dict:
         host = str(cfg.get("host") or "").strip()
         if host:
             node = dict(cfg)
+            # 单节点退化路径也必须和命名节点一样带上共享跳板；
+            # 否则有 host+proxy_jump 的配置会静默退回直连。
+            extra = _as_list(node.get("extra_ssh_options"))
+            jump = str(cfg.get("proxy_jump") or "").strip()
+            if jump and not any("proxyjump" in str(x).lower() or str(x) == "-J" for x in extra):
+                node["extra_ssh_options"] = extra + ["-o", "ProxyJump=%s" % jump]
             node["_name"] = host
             node["_note"] = "（单节点配置，未命名）"
             node["_role"] = ""
@@ -5573,9 +5579,23 @@ def install_pubkey(cfg: dict, node_name: str, password: str | None = None, *,
     if "'" in pub_line:
         return _err("公钥内容含单引号，拒绝拼进 shell（异常文件）：%s" % pub_path, node=name)
 
-    # 跳板解析：proxy_jump 形如 [user@]host[:port]，缺省 user/port 继承共享配置
-    raw_entry = (cfg.get("nodes") or {}).get(name) or {}
-    jump_spec = str(raw_entry.get("proxy_jump") or "").strip()
+    # 跳板解析与 _node_table 保持同一套兼容口径：命名节点优先，其次
+    # 共享/单节点 proxy_jump；V4/V5 catalog 则用独立网关路由，不拼裸 ProxyJump。
+    # _select_node 返回的有效节点含 proxy_jump；不再只看 raw nodes 条目。
+    jump_spec = str(node_cfg.get("proxy_jump") or cfg.get("proxy_jump") or "").strip()
+    if catalog_v4_ssh_route_required(node_cfg.get("catalog_v4_ssh_route")):
+        gateway = node_cfg.get("gateway") or {}
+        if isinstance(gateway, dict) and gateway.get("host"):
+            jump_spec = "%s@%s:%s" % (
+                str(gateway.get("user") or cfg.get("user") or user),
+                str(gateway["host"]), int(gateway.get("port") or 22),
+            )
+    elif catalog_v5_password_profile(node_cfg) and node_cfg.get("catalog_v5_gateway_host"):
+        jump_spec = "%s@%s:%s" % (
+            str(node_cfg.get("catalog_v5_gateway_user") or cfg.get("user") or user),
+            str(node_cfg["catalog_v5_gateway_host"]),
+            int(node_cfg.get("catalog_v5_gateway_port") or 22),
+        )
     jump_client = None
     client = None
     via = ""
@@ -6100,6 +6120,8 @@ def remote_cluster_handler(args=None, **kwargs) -> str:
         )
     if err:
         return err
+    logger.info("remote_cluster node selected: action=%s requested=%s resolved=%s",
+                action, requested or "<default>", node_name)
     # Cluster touch evidence is written only after final target resolution;
     # chat_session_id is attribution only and never constrains the selected
     # profile.
@@ -6209,6 +6231,8 @@ SCHEMA = {
             "node": {
                 "type": "string",
                 "description": ("用哪个远端节点（该集群 nodes 里配置的名字，如 node1/node2）。"
+                                "用户明确指定节点时优先服从，default_node 只在未指定时生效；"
+                                "不得把已点名的节点替换成默认节点。"
                                 "只配了一个节点时可省略；配了多个又没给这个参数，工具会拒绝执行"
                                 "并列出候选——这时必须先问用户要用哪个节点。"
                                 "也可以用 action='nodes' 先看各节点负载再决定。"

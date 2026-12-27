@@ -27,6 +27,7 @@ metadata:
 - 底层是**同一套 OpenSSH**（ssh/scp，共用 known_hosts/密钥/ProxyJump）；差别在服务对象——MobaXterm 给人
   （交互终端、密码登录、X11、手动 SFTP），remote_cluster 给 Agent（结构化 JSON、调度器感知、产物自动回传、门禁）。
 - 因此**没有可手敲的终端**：排障只能靠 `status`/`logs` 回执；要现场改命令就切回 MobaXterm/Shell。
+- **Agent 的单一通道纪律（2026-12-24 强化）**：连接测试与排障也只走 `remote_cluster(action="check"/"nodes")`；禁止在 `terminal/execute_*/自写脚本` 手写 `ssh -vv`、`ProxyJump/-J` 或 `scp/sftp/rsync` 绕过、对照专用通道。回执的 `output/error/hint` 就是 Agent 排障依据；用户可自行在 MobaXterm 做交互诊断，但 Agent 不另开手写连接。
 - 三个必须主动交代的固有边界：① `BatchMode=yes` → **只支持密钥登录**；② **无断线续跑队列**，长作业必须 `submit`；
   ③ 多节点没指定 → `needs_node` 硬拦（设计如此，不是故障）。
 - 实现落点：`memomics/bio_tools/remote_cluster.py`（继承 memomics `SSHEnvironment`，只跳过 `~/.memomics` 同步）。
@@ -70,39 +71,6 @@ metadata:
   （`/dev/tcp` 探测 `TCP536_FAIL`）+ `/etc/hosts` 缺 `login-host` 条目（node1 有）；
   **`HOSTALIASES` 免 root 补解析实测无效**。→ 无 root/网络开通修不了；
   因此 `scheduler=none` + **setsid 是被迫的正确路径，不是降级**，且正好满足"htop 可见"的诉求。
-
-## 🔴 铁规 11.5：`pull` 落盘方向 + 后台投递写法（2026-11-18 一轮连踩四次）
-
-**A. `pull` 的 `local_path` 必须是"已经存在的目录"**
-不存在时 scp 会把远端文件**直接写成那个名字的文件**（无扩展名），两次 pull 互相覆盖 → 只剩最后一份，
-随后 `read_file` 报 `File not found`。
-→ 先建目录（`os.makedirs(..., exist_ok=True)`）再 pull；平台会拦删除，建新目录名比起改名更省事。
-
-**B. 通配符只命中一个，目录会多套一层**
-`remote_path = ".../figures/*.png"` 实测返回 `count=1`（只拿到一个文件）。
-要整批就**传目录**，但会在 `local_path` 下**再套一层同名目录**（`.../figures/figures/*.png`）。
-→ 拉完先 `search_files(target="files")` 确认真实层级再引用路径，不要凭回执里的 `local_paths` 猜。
-
-**C. 后台投递：`&` 必须包进子 shell**
-```bash
-# ❌ & 作用于整条 && 链：cd/export 也被后台化，后续 ls/tail 在原 cwd 执行 → 日志"空"、列错目录
-cd $DIR && export PATH=... && nohup Rscript x.R > x.log 2>&1 &
-
-# ✅ 只后台化 Rscript
-cd $DIR && export PATH=... && (nohup Rscript x.R > x.log 2>&1 &) && sleep 3 && tail -5 x.log
-```
-误判后果：看到"启动成功但没有日志"就以为作业没起来，实际在正常跑（浪费一轮轮询甚至重投）。
-
-**D. 接续前人作业：先读旧脚本拿路径，不要猜**
-实测坑：monocle2 的 `cds_ordered.rds` 在 `jupyter_zb/.../MuSC_monocle2/`，
-而 `Trajectory_monocle3/` 下放的是另一套 cds；Seurat 源对象又在 `Muscle_96_38/Umap/`。
-猜错 → `cannot open compressed file ... probable reason 'No such file or directory'`，白等一轮。
-→ 固定动作：`grep -n -E 'readRDS|saveRDS|OUT <-|SRC <-' 旧脚本.R` 抄输入/输出路径，再写新脚本。
-
-**E. 重型对象的中间产物先落盘**
-多根枚举/多次 `order_cells` 这类脚本，**在第一步算完就 `saveRDS`**，
-后面汇总/出图写成独立小脚本读该 RDS。本例主干跑 2.5 min 后崩在自写的汇总函数上，
-因为对象已存盘，第二版只花 1 min 接上；否则要把读 694 MB + 聚类 + 建图全部重跑。
 
 ## 🔴 铁规 12：集群体检（只读巡检）—— 固定四步 + 两处「账本不可信」
 
@@ -353,13 +321,13 @@ rail_review(phase="pre", module_id=..., method_name=..., skill_name=...,
 - 回执：`SSH connection failed: Connection timed out during banner exchange / Connection to UNKNOWN port 65535 timed out`。
   工具 `hint` 会写「九成是跳板上没我们的公钥」—— **这次是误判**。
 - 判定：`action="nodes"` 显示 **node1 / node3 / node4 三台全部 `reachable:false`**，
-  且直连跳板 `10.0.0.1:22` 也 `Connection timed out`
+  且专用通道回执一致指向 `Connection timed out` / banner 阶段失败
   ⇒ **网络/跳板可达性问题**（本地网络、VPN、跳板宕机）。
   ⚠️ 公钥缺失是**立即拒绝**（`Permission denied`），**不是超时** —— 别把两类错误混为一谈。
 - 动作：① 先重试一次（铁规 12 的瞬断纪律）；② 仍全断就**如实报「跳板链路不通」**，
   ⛔ 不要改配置、不要重装公钥、不要宣告"集群坏了"；③ 把**不依赖集群的活**先做完
   （本地产物清单、已有结果汇总、交叉验证），需要 `ls`/`pull` 的项列成「待恢复后执行」；
-  ④ 用户问起时直接给「三台全 false + 直连跳板超时」两条实测证据，别说"可能网络不好"这种猜测。
+  ④ 用户问起时直接给「三台全 false + 专用通道回执均为超时」两条实测证据，别说"可能网络不好"这种猜测。
 
 #### ⛔ 铁规 4.2.1：集群全断时 `action="locate"` 会返回 **`verdict:"missing"` 的假阴性**（2026-11-02 实测）
 
@@ -369,7 +337,7 @@ rail_review(phase="pre", module_id=..., method_name=..., skill_name=...,
   表面看就是"远端没有这个文件"。
 - 🔴 后果：照 `advice` 回话 → 会告诉用户「你的文件不存在」，纯属误判。**必须先读 `remote_errors`**：
   只要它不是空的，`missing` 一律作废，只能报「集群不可达，无法核实路径」。
-- 正确措辞：「集群三台节点全部 banner 超时 + 直连跳板 TCP 超时 → 现在无法核实在不在；
+- 正确措辞：「集群三台节点经 remote_cluster 检查全部 banner 超时 → 现在无法核实在不在；
   返回的 `missing` 是链路不通造成的假阴性，**不代表文件不存在**」。
 
 #### ⛔ 铁规 4.2.2：链路断的这一轮，把**不依赖集群的活全部做完**（脚本先写好待命）
@@ -381,9 +349,9 @@ rail_review(phase="pre", module_id=..., method_name=..., skill_name=...,
 2. **提前算出「预计会跳过哪些组合」**：从同项目上一批数据的实测样本量反推（本实例：MuSC 30 次只出 15 个 csv，
    缺口全来自小亚群样本不足），先把预期告诉用户，别等跑完再解释；
 3. **区分「阻断」与「待办」**：脚本/参数清单/命令 = 已就绪；探测、投递、`pull` = 待链路恢复；
-4. **用 `ask_user` 给三条出路**（现在重试一次 / 你先修网络 / 给我手动跑的命令），不要只在正文里问一句；
+4. **用 `ask_user` 给三条出路**（现在用专用通道重试一次 / 你先修网络 / 你在 MobaXterm 手动跑），不要只在正文里问一句；
 5. ⛔ 这一轮**不要**反复重发 `nodes`/`check`/`locate` 探测（会被判循环失控）。一次 `nodes`
-   + 一次直连跳板（`ssh -o BatchMode=yes -o ConnectTimeout=12 user@<跳板> "hostname"`）就够定性，之后停手。
+   + 一次目标节点 `check` 就够定性，之后停手；不要再通过 terminal 直连跳板或另跑 `ssh -vv`。
 
 ## 🔴 铁规 5：登录节点只跑轻量命令
 
@@ -990,4 +958,3 @@ if (requireNamespace("Seurat", quietly = TRUE)) {
 | human | example_tissue | aging+exercise | 2026-11-02 | large_cache list | - | - |  |
 | human | example_tissue | aging+exercise | 2026-11-02 | remote_cluster_nodes_check | - | - |  |
 | human | example_tissue | exercise | 2026-11-05 | probe_seurat_envs.sh | - | - |  |
-| human | example_tissue | aging | 2026-11-18 | remote_cluster_probe.ss | - | - |  |

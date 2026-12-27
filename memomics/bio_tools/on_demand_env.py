@@ -22,6 +22,7 @@ import os
 import re
 import subprocess
 import sys
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -30,6 +31,7 @@ from typing import Any, Callable, Iterable
 LEDGER_VERSION = 1
 LEDGER_FILENAME = "env_on_demand.json"
 MAX_HISTORY = 300
+_LEDGER_THREAD_LOCK = threading.Lock()
 _DIST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.\-]*$")
 
 # import 名 → pip 发行包名（默认同名；只列不一致/常见的别名）
@@ -219,39 +221,73 @@ def _atomic_write_json(path: Path, data: dict[str, Any]) -> None:
 
 @contextlib.contextmanager
 def _ledger_lock(path: Path, timeout: float = 20.0):
-    """跨进程互斥（O_EXCL 锁文件）；同一环境内多动作并发写台账不丢更新。"""
+    """线程互斥 + 跨进程锁；Windows 用持久文件字节锁，避开删除重建竞态。"""
     lock_path = path.with_name(f".{path.name}.lock")
     lock_path.parent.mkdir(parents=True, exist_ok=True)
+    if not _LEDGER_THREAD_LOCK.acquire(timeout=timeout):
+        raise TimeoutError(f"环境台账线程锁等待超时（{timeout}s）：{lock_path}")
     deadline = time.time() + timeout
     fd: int | None = None
-    while True:
-        try:
-            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()}@{time.time()}".encode("ascii"))
-            break
-        except FileExistsError:
-            try:
-                age = time.time() - lock_path.stat().st_mtime
-                if age > 120:  # 崩溃残留锁
-                    lock_path.unlink(missing_ok=True)
-                    continue
-            except OSError:
-                pass
-            if time.time() >= deadline:
-                raise TimeoutError(f"环境台账锁等待超时（{timeout}s）：{lock_path}")
-            time.sleep(0.05)
+    fh = None
+    win_locked = False
     try:
+        if os.name == "nt":
+            import msvcrt
+            fh = open(lock_path, "a+b")
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"\0")
+                fh.flush()
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    win_locked = True
+                    break
+                except OSError:
+                    if time.time() >= deadline:
+                        raise TimeoutError(f"环境台账锁等待超时（{timeout}s）：{lock_path}")
+                    time.sleep(0.05)
+        else:
+            while True:
+                try:
+                    fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    os.write(fd, f"{os.getpid()}@{time.time()}".encode("ascii"))
+                    break
+                except FileExistsError:
+                    try:
+                        age = time.time() - lock_path.stat().st_mtime
+                        if age > 120:
+                            lock_path.unlink(missing_ok=True)
+                            continue
+                    except OSError:
+                        pass
+                    if time.time() >= deadline:
+                        raise TimeoutError(f"环境台账锁等待超时（{timeout}s）：{lock_path}")
+                    time.sleep(0.05)
         yield
     finally:
+        if win_locked and fh is not None:
+            try:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
         if fd is not None:
             try:
                 os.close(fd)
             except OSError:
                 pass
-        try:
-            lock_path.unlink(missing_ok=True)
-        except OSError:
-            pass
+            try:
+                lock_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+        _LEDGER_THREAD_LOCK.release()
 
 
 def update_ledger(mutator: Callable[[dict[str, Any]], None], path: Path | str | None = None) -> dict[str, Any]:

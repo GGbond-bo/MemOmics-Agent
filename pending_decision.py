@@ -13,6 +13,7 @@ import contextlib
 import json
 import os
 import re
+import threading
 import time
 import unicodedata
 import uuid
@@ -21,6 +22,7 @@ from typing import Any
 
 LEDGER_VERSION = 1
 MAX_DECISIONS_PER_SESSION = 30
+_STORE_THREAD_LOCK = threading.Lock()
 
 _ITEM_PREFIX = r"^\s*(?:(?:[-*+]\s+)|(?:#{1,6}\s+)|(?:>\s*))?"
 _NUM_ITEM_RE = re.compile(
@@ -106,35 +108,69 @@ def _atomic_write(path: Path, data: dict[str, Any]) -> None:
 def _lock(path: Path, timeout: float = 15.0):
     lock = path.with_name(f".{path.name}.lock")
     lock.parent.mkdir(parents=True, exist_ok=True)
+    if not _STORE_THREAD_LOCK.acquire(timeout=timeout):
+        raise TimeoutError(f"pending_decisions thread lock timeout: {lock}")
     deadline = time.time() + timeout
     fd = None
-    while True:
-        try:
-            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-            os.write(fd, f"{os.getpid()}@{time.time()}".encode("ascii"))
-            break
-        except FileExistsError:
-            try:
-                if time.time() - lock.stat().st_mtime > 120:
-                    lock.unlink(missing_ok=True)
-                    continue
-            except OSError:
-                pass
-            if time.time() >= deadline:
-                raise TimeoutError(f"pending_decisions lock timeout: {lock}")
-            time.sleep(0.05)
+    fh = None
+    win_locked = False
     try:
+        if os.name == "nt":
+            import msvcrt
+            fh = open(lock, "a+b")
+            fh.seek(0, os.SEEK_END)
+            if fh.tell() == 0:
+                fh.write(b"\0")
+                fh.flush()
+            while True:
+                try:
+                    fh.seek(0)
+                    msvcrt.locking(fh.fileno(), msvcrt.LK_NBLCK, 1)
+                    win_locked = True
+                    break
+                except OSError:
+                    if time.time() >= deadline:
+                        raise TimeoutError(f"pending_decisions lock timeout: {lock}")
+                    time.sleep(0.05)
+        else:
+            while True:
+                try:
+                    fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    os.write(fd, f"{os.getpid()}@{time.time()}".encode("ascii"))
+                    break
+                except FileExistsError:
+                    try:
+                        if time.time() - lock.stat().st_mtime > 120:
+                            lock.unlink(missing_ok=True)
+                            continue
+                    except OSError:
+                        pass
+                    if time.time() >= deadline:
+                        raise TimeoutError(f"pending_decisions lock timeout: {lock}")
+                    time.sleep(0.05)
         yield
     finally:
-        try:
-            if fd is not None:
+        if win_locked and fh is not None:
+            try:
+                fh.seek(0)
+                msvcrt.locking(fh.fileno(), msvcrt.LK_UNLCK, 1)
+            except OSError:
+                pass
+        if fh is not None:
+            try:
+                fh.close()
+            except OSError:
+                pass
+        if fd is not None:
+            try:
                 os.close(fd)
-        except OSError:
-            pass
-        try:
-            lock.unlink(missing_ok=True)
-        except OSError:
-            pass
+            except OSError:
+                pass
+            try:
+                lock.unlink(missing_ok=True)
+            except OSError:
+                pass
+        _STORE_THREAD_LOCK.release()
 
 
 def _update(mutator, path: Path | str | None = None) -> dict[str, Any]:
