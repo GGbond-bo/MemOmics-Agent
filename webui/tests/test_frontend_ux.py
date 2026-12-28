@@ -13,8 +13,8 @@ HTML = open(HTML_PATH, encoding="utf-8").read()
 
 
 def _script_blocks():
-    """提取所有 <script> 块文本"""
-    return re.findall(r"<script[^>]*>(.*?)</script>", HTML, re.S)
+    """只统计内联脚本，带 src 的脚本另行检查。"""
+    return re.findall(r"<script(?![^>]*\bsrc\s*=)[^>]*>(.*?)</script>", HTML, re.S | re.I)
 
 
 def _strip_strings_and_comments(s):
@@ -264,17 +264,19 @@ class TestScriptIntegrity:
     """多角度：内联 script 块结构、关键函数不缺失、无残留旧函数"""
 
     def test_inline_script_blocks(self):
-        """内联 script 结构（2026-09-28 现状）：i18n 字典块 + 主应用块 + 片头动画块，共 3 块。
-
-        原来整页只有 1 个 script 块，P5 界面双语把 i18n 拆成了独立块（14KB），
-        主块 470KB；2026-09-28 加入片头动画（开场动画）时又追加了第 3 块，
-        它自成一体（片源/时机/画面选择 + 播放器），刻意不并进主块以便整块摘除。
-        这里守的是「只有这几块、没有重复注入/残留的空块」，
-        块数变了必须同步改这个用例（别再让"既有失败"挂着）。
-        """
+        """界面语言、主应用、片头、项目会话和 V5 目录各一个内联块。"""
         blocks = _script_blocks()
-        assert len(blocks) == 3, "内联 script 块数变了：%d" % len(blocks)
+        assert len(blocks) == 5, "内联 script 块数变了：%d" % len(blocks)
         assert not any(not b.strip() for b in blocks), "存在空 script 块"
+        assert any("项目级会话 + 远端目录/控制台目标" in b for b in blocks)
+        assert any("MemOmics V5: server / node / user / matched-connection UI" in b for b in blocks)
+        assets = re.findall(r'<script[^>]+src="/assets/([^"?]+)', HTML)
+        expected = ["chat_anchors.js", "chat_annotations.js", "workspace.js",
+                    "draft_review.js", "answer_evidence.js", "vendor/d3/d3.min.js", "figure_studio.js"]
+        assert [a for a in assets if a in expected] == expected
+        for name in expected + ["workspace.css", "project_notes.css", "draft_review.css", "answer_evidence.css", "figure_studio.css"]:
+            assert '/assets/' + name in HTML
+            assert os.path.isfile(os.path.join(os.path.dirname(HTML_PATH), "assets", name))
         assert any("var I18N = {" in b for b in blocks), "i18n 块丢了"
         assert any("let currentSid = null;" in b for b in blocks), "主应用块丢了"
         # 片头块：自带片源清单与这两个入口，任一丢失都说明被误删/截断

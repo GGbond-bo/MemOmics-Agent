@@ -91,7 +91,7 @@ def test_notebook_entry_lives_in_top_bar_next_to_tasks():
     assert 'id="nav-bar"' not in html  # 防呆：不要出现和已有 id 冲突的名字
     i_chip = html.index('id="nav-notebook"')
     i_tasks = html.index('id="nav-tasks"')
-    i_header_end = html.index('</div>\n    <div class="chat-messages"', i_tasks)
+    i_header_end = html.index('<div class="chat-history-shell">', i_tasks)
     assert i_tasks < i_chip < i_header_end, "「📓 总端」应在顶部横栏里、且排在「后台任务」后面"
     assert 'onclick="openNotebook()"' in html[i_chip - 200:i_chip + 400]
     for token in ('class="nb-dot" id="nb-dot"', 'id="nb-session-mini"', 'id="nb-badge"',
@@ -183,8 +183,8 @@ def test_notebook_dom_is_well_formed():
     """新插的胶囊/面板/放大层不能把 index.html 的标签结构搞坏（整页白屏级别的风险）。"""
     html = _html()
     i_head = html.index('<div class="chat-header">')
-    seg_chip = html[i_head:html.index('<div class="chat-messages"', i_head)]
-    seg_panel = html[html.index('<!-- === 📓 Notebook 总端（2026-10-09）'):html.index('<!-- === 添加节点向导')]
+    seg_chip = html[i_head:html.index('<div class="chat-history-shell">', i_head)]
+    seg_panel = html[html.index('<!-- === 📓 Notebook 总端（2026-10-09）'):html.index('<!-- === P8(置顶 skill)')]
     for name, seg in (("顶部胶囊", seg_chip), ("面板", seg_panel)):
         c = _DomChecker()
         c.feed(seg)

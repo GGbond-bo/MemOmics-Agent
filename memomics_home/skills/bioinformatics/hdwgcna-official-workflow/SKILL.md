@@ -13,11 +13,13 @@ metadata:
     language: R
     category: scRNA
 prerequisites:
-  r_packages: ["hdWGCNA", "Seurat", "WGCNA", "future"]
+  r_packages: ["hdWGCNA", "Seurat", "WGCNA", "future", "mclust", "proxy"]
   python_packages: []
 ---
 
 # hdWGCNA 官方 workflow（Windows 实操版）
+
+MemOmics Agent 只可通过受检入口调用已发布包的公开函数。先核对版本、参数和导出清单，记录实际调用与证据。以下示例和脚本供独立人工环境复核。禁止通过终端、后台任务、动态加载或临时脚本绕过检查。缺包、接口不匹配或入口不支持时，停止该步并列出未完成项，不得自行实现算法。
 
 端到端跑通 hdWGCNA 官方教程（Morabito et al. 2023 Cell Rep Methods）并出 7 类官方标准图。
 已在示例组织 MF（20000 cells / 6524 metacells / 10176 genes）实测通过（2026-08-01，hdWGCNA 0.4.12，R 4.4.2）。
@@ -39,15 +41,7 @@ prerequisites:
 ### 1. `library(hdWGCNA)` 失败：enrichR .onAttach 联网
 - 症状：`package or namespace load failed for 'enrichR': Timeout was reached [maayanlab.cloud]`
 - 根因：enrichR 是 hdWGCNA 的 Imports；其 .onAttach 先 nslookup 判定有网 → listEnrichrSites() 联网超时
-- 修复：**用 loadNamespace 替代 library**（不触发依赖包 .onAttach），函数用前缀取
-```r
-suppressPackageStartupMessages({ library(Seurat); library(WGCNA) })
-loadNamespace("hdWGCNA")
-h <- asNamespace("hdWGCNA")
-GETFN <- function(f) get(f, envir = h)
-HModuleEigengenes <- GETFN("ModuleEigengenes")
-# 后续所有 hdWGCNA 调用用 H 前缀
-```
+- 用公开导出的 `hdWGCNA::ModuleEigengenes` 等函数，避免动态查找内部函数。如命名空间仍无法加载，报告依赖错误并停止。
 
 ### 2. ModuleTraitCorrelation 的 traits 参数是 meta.data 列名，不是 data.frame
 - 症状：`Some of the provided traits were not found in the Seurat obj: c(0,0,...)`
@@ -92,17 +86,13 @@ obj@misc$MF_wgcna$wgcna_net$TOMFiles <- "E:/.../TOM_official/MF_wgcna_TOM.rda"
 - 根因：hdWGCNA 仓库默认分支为 **dev**（api.github.com/repos/smorabit/hdWGCNA → default_branch=dev）
 - 修复：`https://raw.githubusercontent.com/smorabit/hdWGCNA/dev/R/SoftPowers.R`、`.../dev/vignettes/basic_tutorial.Rmd`（vignettes 清单可用 `api.github.com/repos/smorabit/hdWGCNA/contents/vignettes` 列）
 - 抓取兜底路径（smorabit.github.io / UCLA 站点 curl 常 SSL reset exit 35）：GitHub API → raw.githubusercontent → cdn.jsdelivr.net → web.archive.org（python urllib 带 ssl 宽松 ctx 也行）
-- 核实参数默认值以**已装包为准**：`Rscript -e 'loadNamespace("hdWGCNA"); print(args(asNamespace("hdWGCNA")$SetDatExpr))'`——函数签名即文档，比查网页权威
+- 核实参数默认值以已装发布包的公开函数签名和同版本文档为准，例如 `hdWGCNA::SetDatExpr`。
 
 ### 9. 🔴🔴 execute_r 持久内核 = **R 4.5.3，不是 R 4.4.2**（2026-09-24 MF_120 会话实证，纠正本文档旧记载）
 - 症状：`execute_r(code="library(WGCNA)")` → `there is no package called 'WGCNA'`；紧接着整个 R 进程 `exit code 3221225794 (0xC0000142 STATUS_DLL_INIT_FAILED)`，**没有任何 R 层报错**
 - 实证：内核打印 `R version 4.5.3` + `.libPaths()` = `E:/R-libs/R-4.5.3 | C:/Program Files/R/R-4.5.3/library` —— **两个库都没有 hdWGCNA/WGCNA**
 - ⚠️ 同一个会话里 `env_check.check_env(language="R")` 会返回 "installed / from_cache"，`rail_review(pre)` 却报 "Missing packages" → 因为 rail_review 调 check_env 时**不传 language**（默认 both），R 专用包走 R-查不到分支被误报；同时缓存里存在同名 R 条目造成"假可用"假象
-- ✅ 正确做法：hdWGCNA 流程**一律用 terminal + R 4.4.2 全路径**，不要用 execute_r
-```r
-# 正确路径必须含 x64（少了 x64 会报"系统找不到指定的路径"）
-# C:/Users/<用户>/AppData/Local/R/R-4.4.2/bin/x64/Rscript.exe
-```
+- 在受检入口确认实际 R 版本和可见的包版本。若当前环境不可用，报告原因并停止，不切换到未审查的解释器。
 - R 4.4.2 库：`E:/R-libs/R-4.4.2` + `C:/Users/<用户>/R/R-4.4.2-library` + `AppData/Local/R/R-4.4.2/library`
 - 版本实测：hdWGCNA 0.4.12 / WGCNA 1.74 / Seurat 5.5.0 / future 1.70.0 / enrichR 3.4
 
@@ -110,11 +100,10 @@ obj@misc$MF_wgcna$wgcna_net$TOMFiles <- "E:/.../TOM_official/MF_wgcna_TOM.rda"
 - 症状：`obj@misc[[wgcna_name]][["metacell_obj"]]` 返回 NULL → `ncol()`/`table()` 得到空 → **整批组合被误判为"metacell 构建失败"**（实际已成功）
 - 实证 `names(obj@misc$MF_wgcna)` = `wgcna_genes, wgcna_metacell_obj, wgcna_params`
 ```r
-m <- o@misc[[wgcna_name]][["wgcna_metacell_obj"]]   # ✅
+m <- hdWGCNA::GetMetacellObject(o, wgcna_name = wgcna_name)
 # metacell 的 meta.data 列: orig.ident, nCount_RNA, nFeature_RNA, cells_merged, <group.by 同名列>
 #   原始细胞列表列名 = cells_merged（逗号分隔）
 ```
-- 也可用 `GetMetacellObject(obj, wgcna_name=)`
 
 ### 11. 🔴 `MetacellsByGroups` 后**必须**先 NormalizeMetacells + ScaleMetacells，否则 SetDatExpr 报错
 - 症状：`SetDatExpr` → `在为函数"t"选择方法时计算参数"x"时出错：subscript out of bounds`，伴随警告 `Layer 'data' is empty`
@@ -136,10 +125,9 @@ o <- ScaleMetacells(o, wgcna_name=WN)
 | type（16–23 细胞/组） | 55 mc | **37 mc** | FAIL（组内构不出 ≥2 mc） |
 | annotation_L3（7–18 细胞/群） | 50 mc | 24 mc（2/10 群无 mc） | 未测 |
 
-### 13. ConstructNetwork 在 ~1 万基因上远超 10 分钟 → 必须后台
+### 13. ConstructNetwork 在约 1 万基因上可能超过 10 分钟
 - 实测：11,116 基因 × 37 metacell，前台 600s 超时（exit 124）
-- ✅ `terminal(..., background=True, notify_on_complete=True)` + 日志重定向后再 tail
-- 同时：**Windows/MSYS 下不要用 `grep|grep|grep|head` 多级管道**包裹 Rscript —— 会触发 `bash: fork: Resource temporarily unavailable (errno 11)` + `0xC0000142`。改为 shell 侧只做 1 次重定向 + 1 次 tail，过滤逻辑放进 R 脚本内部
+- 仅使用受检入口支持的任务和日志功能。超时后核实完成状态，缺失的结果不得当作成功。
 
 ### 14. 🔴 `GetModuleTraitCorrelation` 返回**类型不一致**：all_cells 组的 pval/fdr 是 data.frame，亚群组是 matrix
 - 症状（三种报错同一根因，极易误判成数据结构坏了）：
@@ -196,7 +184,7 @@ fix_tom_paths <- function(o, WN, correct) {     # correct = 磁盘上真实 TOM 
 | 次序 | 变体 | 判读标准（2026-09-24 在 11116 基因 / 37 metacell 实测校准） |
 |------|------|---------|
 | 0 | **reproduce 对照**：同 datExpr 重跑 | ARI 应 ≈1。**实测常得 0.9515 / Jaccard 0.9657 / 56-57 模块 Jaccard≥0.5** —— 这已足够证明复现管线与 hdWGCNA 等价，[1]-[4] 的比较成立。⚠️ **别把"没到 1.0"判成失败**：`ConstructNetwork` 有固有随机性，用 [4] seed 对照区分"实现差异"vs"随机性" |
-| 1 | **permuted 零模型**：**逐基因**在样本间打乱（`t(apply(datExpr, 2, sample))`） | 🔴 **判据不是"模块数变少"——它不会变少**。实测打乱后**仍产出 37 个非 grey 模块**，但 **grey 从 4651 掉到 524**。⇒ 在 300:1 基因:样本比下 WGCNA 会把基因硬塞进大量模块，**"模块数多"不构成信号证据**；能定论的只有 [2][3][4] 的一致性 |
+| 1 | **permuted 零模型**：**逐基因**在样本间打乱（`apply(datExpr, 2, sample)`） | 同时核对 grey 占比、模块数量和其他对照。旧记录中的 37 个非 grey 模块及 grey 从 4651 到 524 的变化需要复核，不能据此设通用阈值。 |
 | 2 | **split-half**：metacell 奇/偶各半独立建网 | 两半模块的 ARI/Jaccard = 直接可重复性。实测 0.15–0.21 → **不可重复**。🔴 **必须按行（`nrow` + `datExpr[idx, , drop=FALSE]`）分半**，见下方"两个静默 bug" |
 | 3 | 参数变体：k=3/type、k=3/k=5 annotation_L3、**原细胞直接建网**（不经 metacell） | 与 primary 的 ARI/Jaccard。实测 0.017–0.083，Jaccard≥0.5 的模块 **0/57** ⇒ 参数敏感/过分割 |
 | 4 | **seed 对照**：同 datExpr 仅改 `randomSeed` | 区分"与 hdWGCNA 实现差异" vs "建网固有随机性" |
@@ -217,13 +205,15 @@ stopifnot(ncol(datExpr) == length(primary_lab), nrow(datExpr) < ncol(datExpr))
 ```
 
 **bug-2 · permuted 注释与实现不符**：注释写「逐基因打乱」，实现是 `t(apply(datExpr, 1, sample))`（**按行=样本**打乱）。
-两者都破坏共表达，但只有 **per-gene 版**（`t(apply(datExpr, 2, sample))`，保持每个基因的表达分布）才是标准零模型。
+请按列调用 `apply(datExpr, 2, sample)`，保持每个基因的表达分布。结果已经是样本 × 基因。旧版额外转置，非方矩阵会因维度不符而跳过该变体。复用既往结果前核对日志和 CSV 中的 `permuted` 行，缺失或方向未核实时重跑该对照。
 
 **附带**：打日志时把 `nrow()`（=samples）写成 `"genes"` 标签也会误导排查（v1 打出过 `99 genes x 99 mc`，矩阵其实是对的）。
 **行=样本、列=基因，日志标签必须与之一致。**
 
-- 判定用 `ari()` 手写实现 + best-match Jaccard（避免依赖 mclust）
-- 复跑脚本：`scripts/module_stability_ari.R`（**已于 2026-09-24 修掉上述两 bug + 加朝向断言 + 补 seed 变体**，可直接改基因集/参数复用）
+- 在正式运行的 R 环境检查 [mclust](https://cran.r-project.org/package=mclust) 和 [proxy](https://cran.r-project.org/package=proxy)。缺包时停止并报告，禁止自行实现替代算法。日志记录函数名和包版本。
+- 在共有且两侧标签均有效的基因上调用 `mclust::adjustedRandIndex()`，包含 grey。少于两个基因或包返回未定义值时记为 NA（不可评价）。例如 mclust 6.1.3 在两侧全是单基因模块时返回 NaN，不能据此宣称完全一致。
+- 用 `proxy::simil(method = "Jaccard")` 比较基因归属布尔矩阵。对每个 primary 非 grey 模块取变体非 grey 模块的最佳匹配，可重复匹配同一个模块。报告均值、中位数和达到 0.5 的数量与比例，分母为 primary 非 grey 模块数。任一侧没有非 grey 模块时以上四项均记为 NA。两侧都有可比较模块且交集为空时相似度为 0。
+- 独立人工复核示例 `scripts/module_stability_ari.R` 使用 `WGCNA::blockwiseModules` 建网，通过 `hdWGCNA::GetDatExpr`、`hdWGCNA::GetMetacellObject` 和 `hdWGCNA::GetModules` 读取结果。参见[上游导出清单](https://github.com/smorabit/hdWGCNA/blob/dev/NAMESPACE)。当前环境仍须确认各接口可用。
 
 ## 关键教训：基因子集 ≠ 网络平坦
 - ⚠️ 用 top3000 高变基因子集跑 WGCNA 会得到假平坦网络（R²=0.72@power1、单一 turquoise 模块）→ 误判"数据不适合 WGCNA"
@@ -231,13 +221,13 @@ stopifnot(ncol(datExpr) == length(primary_lab), nrow(datExpr) < ncol(datExpr))
 - 教训：WGCNA 必须用完整基因集（或至少 >5000 基因），子集实验只用于参数预探
 
 ## 环境备注（本机）
-- R 4.4.2 在 `C:/Users/<用户>/AppData/Local/R/R-4.4.2/`，可执行文件必须写全 **`bin/x64/Rscript.exe`**（⚠️ 2026-09-24 修正：本文档原写"execute_r 和 PATH 的 Rscript 用这个"已过时 —— execute_r 内核实际跑 **R 4.5.3**，见坑 #9；Program Files 下只有 4.5.3/4.6.1，其中 R 4.5.3 的 Matrix.dll 已损坏——`loadNamespace` 任何依赖 Matrix 的包都会报 LoadLibrary failure，遇此直接用 `C:/Users/<用户>/AppData/Local/R/R-4.4.2/bin/Rscript.exe` 跑参数核实/诊断脚本）
+- 下列内容是历史环境记录。执行前按第 9 节重新核对当前环境。
 - hdWGCNA 0.4.12 + WGCNA 1.74 + enrichR 3.4（.onAttach 联网不可达）已装进 AppData 库
 - 网络：GitHub raw/codeload 有时可达，github.com 页面 curl 常 reset——R 包安装优先 pak 或已缓存
 
 ## 验证
 - 🔴 **出图验收纪律：文件大小不是空白图的判据**。本次实测：2.4KB 树状图 = 真空白；**12KB 的 ModuleFeaturePlot 也是空白**（99.8% 为单一背景色，只渲染出 1 个词）；而 46KB/463KB 才是正常图。凡 `< 8KB` 一律先判 SUSPECT-BLANK；图集交付前**必须**用 `vision_describe(image_path=...)` 抽查关键图（看"主色占比 + 检出元素数 + OCR 文本"），空/黑底图一律删掉重做，不许交付
-- ad-hoc 验证模式：Temp 目录写 memomics-verify-*.R，独立重算关键统计量（如 blue~Aging cor），结果持久化到 log/verify_*_status.txt 后清理临时脚本
+- 复核关键统计量时使用受检入口和同版本公开函数，保留输入范围、调用参数和结果日志。
 - 独立重算示例：cor(GetMEs(obj)[,"blue"], aging_vector) 与 CSV 中 all_cells.blue Aging 值对比，误差 <0.02 通过
 
 
@@ -255,7 +245,7 @@ stopifnot(ncol(datExpr) == length(primary_lab), nrow(datExpr) < ncol(datExpr))
 ## References
 - 官方 tutorial: https://smorabit.github.io/hdWGCNA/articles/basic_tutorial.html
 - hdWGCNA GitHub: https://github.com/smorabit/hdWGCNA
-- `scripts/module_stability_ari.R` — 可直接复用的模块稳定性评估脚本（ARI + best-match Jaccard；reproduce 对照 / permuted 严格零模型 / **split-half 按行分半** / 参数变体 / seed 对照，含 `stopifnot` 朝向断言，结果增量落盘 CSV）。**2026-09-24 已修掉 v1 自带的两个静默 bug**（ncol 分半、permuted 打乱方向）
+- `scripts/module_stability_ari.R` 供独立人工复核 ARI、最佳匹配 Jaccard、重跑、逐基因置换、按行分半、参数和随机种子对照。
 
 ## Proven Scripts
 

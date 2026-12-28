@@ -11,6 +11,12 @@ _ha = _os.path.join(_os.path.dirname(_os.path.dirname(_os.path.dirname(
 if _os.path.isdir(_os.path.join(_ha, "tools")) and _ha not in _sys.path:
     _sys.path.insert(0, _ha)
 
+# Install before individual tools register. The core Agent dispatches raw
+# arguments here even when a WebUI preview is redacted or a callback fails.
+from tools.registry import registry as _registry
+from memomics.published_policy import install as _install_package_policy
+_install_package_policy(_registry)
+
 from . import data_scanner
 from . import kb_search
 from . import save_knowledge

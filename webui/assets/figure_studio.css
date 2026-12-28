@@ -1,0 +1,56 @@
+#figure-studio {
+  --fs-line:var(--border,#dce4ec); --fs-muted:var(--text-light,#596f84); --fs-blue:var(--primary,#125ebe);
+  --fs-panel:var(--panel,#fff); --fs-bg:var(--bg,#f3f6fa);
+  font:14px/1.5 system-ui,sans-serif; color:var(--text,#1f334b); background:var(--fs-panel); margin:auto;
+  padding:0; border:1px solid var(--fs-line); border-radius:17px; width:min(1100px,96vw); max-width:none;
+  max-height:94dvh; overflow:auto; overscroll-behavior:contain; box-shadow:0 24px 64px #0d243a30;
+}
+#figure-studio::backdrop { background:#14284178; }
+#figure-studio *, #figure-studio { box-sizing:border-box; }
+#figure-studio header, #figure-studio .fs-row { display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; }
+#figure-studio .fs-row .fs-row { gap:5px; }
+#figure-studio #fs-demo { border-left:3px solid #d79a38; padding-left:9px; }
+#figure-studio header { padding:16px 23px; border-bottom:1px solid var(--fs-line); }
+#figure-studio h2 { font:650 19px/1.4 system-ui,sans-serif; margin:0; }
+#figure-studio header span, #figure-studio small, #fs-size, #fs-inspect { color:var(--fs-muted); font-size:12px; }
+#figure-studio .fs-layout { display:grid; grid-template-columns:minmax(305px,34%) minmax(0,1fr); }
+#figure-studio .fs-tools, #figure-studio .fs-canvas { display:flex; flex-direction:column; padding:20px 23px; gap:13px; min-width:0; }
+#figure-studio .fs-canvas { background:var(--fs-bg); border-left:1px solid var(--fs-line); }
+#figure-studio .fs-cols { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; }
+#figure-studio label { display:grid; min-width:0; gap:4px; font-size:12px; color:var(--fs-muted); }
+#figure-studio button, #figure-studio select, #figure-studio input[type=text], #figure-studio textarea {
+  background:var(--fs-panel); color:inherit; font:13px/1.45 system-ui,sans-serif; padding:7px 9px; border:1px solid var(--fs-line); border-radius:8px;
+}
+#figure-studio button { cursor:pointer; font-weight:550; white-space:nowrap; color:var(--fs-blue); }
+#figure-studio button:hover { border-color:var(--fs-blue); }
+#figure-studio button:disabled { opacity:.46; cursor:default; }
+#figure-studio #fs-close { font-size:22px; line-height:1; color:inherit; border:0; background:var(--fs-bg); }
+#figure-studio #fs-export { background:var(--fs-blue); color:white; padding:9px 18px; }
+#figure-studio :is(select,textarea,input[type=text]) { width:100%; min-width:0; color:var(--text,#1f334b); }
+#figure-studio textarea { font:12px/1.48 Consolas,monospace; resize:vertical; min-height:72px; tab-size:8; }
+#figure-studio #fs-data { height:132px; white-space:pre; overflow:auto; }
+#figure-studio .fs-check { display:flex; align-items:center; gap:7px; padding-bottom:14px; border-bottom:1px solid var(--fs-line); }
+#figure-studio .fs-row .fs-check { padding:15px 0 0; border-bottom:0; }
+#figure-studio input[type=checkbox] { accent-color:var(--fs-blue); }
+#figure-studio details { font-size:13px; margin-top:4px; }
+#figure-studio summary { color:var(--fs-blue); cursor:pointer; }
+#figure-studio details small { display:block; margin-block:6px; }
+#figure-studio :focus-visible { outline:2px solid var(--fs-blue); outline-offset:2px; }
+#fs-preview { background:white; min-height:320px; flex:1; display:grid; place-items:center; padding:16px; border:1px solid var(--fs-line);
+  border-radius:10px; color:#64768b; text-align:center; font-size:14px; }
+#fs-preview svg { display:block; width:100%; height:auto; max-height:54dvh; }
+#fs-preview svg line { pointer-events:none; }
+#fs-preview svg circle { cursor:crosshair; }
+#fs-preview svg circle:is(:focus,:hover) { stroke:#132638; stroke-width:1; outline:none; }
+#fs-inspect, #fs-status { overflow-wrap:anywhere; }
+#fs-status { font-size:13px; padding:11px 13px; background:var(--fs-panel); border:1px solid var(--fs-line); border-radius:9px; }
+#fs-status:empty { display:none; }
+#fs-status.fs-error { border-left:3px solid #d5723c; }
+@media (max-width:780px) {
+  #figure-studio .fs-layout { display:block; }
+  #figure-studio .fs-tools, #figure-studio .fs-canvas { padding:14px; gap:10px; }
+  #figure-studio .fs-canvas { border-left:0; border-top:1px solid var(--fs-line); }
+  #figure-studio header { position:sticky; top:0; z-index:1; padding:10px 14px; background:var(--fs-panel); }
+  #fs-preview { padding:5px; min-height:165px; }
+  #figure-studio .fs-row { flex-wrap:wrap; }
+}

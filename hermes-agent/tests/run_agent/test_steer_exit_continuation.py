@@ -33,6 +33,8 @@ def agent(tmp_path, monkeypatch):
         patch("run_agent.get_tool_definitions", return_value=[]),
         patch("run_agent.check_toolset_requirements", return_value={}),
         patch("run_agent.OpenAI"),
+        # A scripted provider must not probe endpoints for context length.
+        patch("agent.context_compressor.get_model_context_length", return_value=65536),
     ):
         instance = AIAgent(
             session_id="steer-exit-test",

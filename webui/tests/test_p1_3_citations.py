@@ -88,6 +88,78 @@ def test_find_files_exact_then_fuzzy(tmp_path):
     assert server._cite_find_files("win.ini", [kb]) == []       # 短片断不做模糊匹配
 
 
+def test_citation_extension_and_approximate_match_order(tmp_path):
+    session, kb = tmp_path / "current", tmp_path / "kb"
+    session.mkdir()
+    kb.mkdir()
+    roots = [str(session), str(kb)]
+    script = session / "table.py"
+    script.write_text("synthetic script", encoding="utf-8")
+    assert server._cite_find_files("table.csv", roots) == []
+    assert server._cite_find_files("table", roots) == [(str(script), False)]
+    for n in range(10):
+        (session / f"old{n}_table.csv").write_text("old", encoding="utf-8")
+    (session / "table.csv.py").write_text("wrong extension", encoding="utf-8")
+    partial = server._cite_find_files("table.csv", roots)
+    assert partial and all(p.endswith(".csv") and not exact for p, exact in partial)
+    assert server._cite_find_files("table", roots, limit=1) == [(str(script), False)]
+    nested = kb / "sub" / "table.csv"
+    nested.parent.mkdir()
+    nested.write_text("real table", encoding="utf-8")
+    assert server._cite_find_files("table.csv", roots, limit=1) == [(str(nested), True)]
+    local = session / "sub" / "table.csv"
+    local.parent.mkdir()
+    local.write_text("local table", encoding="utf-8")
+    assert server._cite_find_files("table.csv", roots, limit=1) == [(str(local), True)]
+
+
+@pytest.mark.parametrize("external", [False, True])
+def test_citations_only_use_current_session_and_shared_sources(tmp_path, monkeypatch, external):
+    install = tmp_path / "app"
+    data = tmp_path / "shared" if external else install
+    public = data if external else data / "data"
+    results = data / "results"
+    home = install / "memomics_home"
+    kb = install / "memomics" / "knowledge_base"
+    work = data / "work"
+    for key, path in (("MEMOMICS_DIR", install), ("DATA_DIR", data), ("KB_DIR", kb),
+                      ("RESULTS_DIR", results), ("MEMOMICS_HOME_DIR", home), ("WORK_DIR", work)):
+        monkeypatch.setattr(server, key, str(path))
+    sid = "memomics-12345678"
+    current = results / "renamed_12345678"
+    other = results / "memomics-87654321"
+    session = {"id": sid, "results_dir": str(current)}
+    for path in (install / "internal.txt", home / "private-data.txt", work / "scratch.csv",
+                 current / "tables/shared.csv", current / "config.yaml", current / "claims/index.json",
+                 current / "provider_keys.json", current / ".env", current / "logs/run.txt",
+                 other / "shared.csv", other / "only-other.csv", kb / "entry.yaml",
+                 public / "raw.csv", public / "shared.csv", public / "model_config.json"):
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text("synthetic", encoding="utf-8")
+    roots = server._cite_safe_roots(session)
+    assert roots == [str(current), str(kb), str(public)]
+    assert server._cite_find_files("shared.csv", roots)[0][0] == str(current / "tables/shared.csv")
+    for value, path in (("knowledge_base/entry.yaml", kb / "entry.yaml"),
+                        ("data/raw.csv", public / "raw.csv"),
+                        ("tables/shared.csv", current / "tables/shared.csv"),
+                        ("data/results/renamed_12345678/tables/shared.csv", current / "tables/shared.csv")):
+        assert server._cite_find_files(value, roots) == [(str(path), True)]
+    for name in ("internal.txt", "private-data.txt", "scratch.csv", "config.yaml", "index.json",
+                 "provider_keys.json", "logs/run.txt", "run.txt", "model_config.json", ".env",
+                 "only-other.csv", "results/memomics-87654321/shared.csv",
+                 r"data\results\memomics-87654321\shared.csv", "CON .csv", "raw.csv:stream",
+                 r"..\raw.csv", "raw.csv.", "raw.csv~1", "MEMOMI~1/config.yaml"):
+        assert server._cite_find_files(name, roots) == [], name
+    for session_arg in (None, {"id": sid, "results_dir": str(other)}):
+        restricted = server._cite_safe_roots(session_arg)
+        assert restricted == [str(kb), str(public)]
+        assert not server._cite_find_files("only-other.csv", restricted)
+        assert not server._cite_find_files("tables/shared.csv", restricted)
+    for forbidden in (home, other, results, install, tmp_path):
+        monkeypatch.setattr(server, "KB_DIR", str(forbidden))
+        assert str(forbidden) not in server._cite_safe_roots(session)
+
+
 def test_excerpt_hits_line_and_marks_truncation(tmp_path):
     p = os.path.join(str(tmp_path), "big.txt")
     with open(p, "w", encoding="utf-8") as f:
@@ -258,7 +330,12 @@ def test_frontend_citations_wired():
     # 三条数据通道：解析接口 / 助手消息 / 流式输出
     assert "'/api/citations/resolve'" in html
     assert "_citeWrapHtml(renderMarkdown(text))" in html, "助手消息没接引用渲染"
-    assert "_citeWrapHtml(renderMarkdown(fullText))" in html, "流式输出没接引用渲染"
+    stream = html.split("function _doStreamRender()", 1)[1].split("\nfunction ", 1)[0]
+    incremental = html.split("function renderBubbleIncremental(", 1)[1].split("\nfunction ", 1)[0]
+    segment = html.split("function renderSegmentHtml(", 1)[1].split("\nfunction ", 1)[0]
+    assert "renderBubbleIncremental(currentBubble, _text)" in stream
+    assert "node.innerHTML = renderSegmentHtml(segs[j])" in incremental
+    assert "_citeWrapHtml(renderTextSegment(_stripMachinePreamble(seg.raw)))" in segment, "流式输出没接引用渲染"
     # 深度思考面板的锚点也可点
     assert "onclick=\"openCitation(this)\"" in html
     assert "data-cite=" in html

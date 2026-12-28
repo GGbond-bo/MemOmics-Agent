@@ -29,10 +29,11 @@ function grab(name) {
   throw new Error('括号不配对 ' + name);
 }
 
-const code = grab('_procBlockHtml');
+const code = [grab('_procStageData'), grab('_procBlockHtml')].join(NL);
 
 const factory = new Function('env', [
   'var escapeHtml = env.escapeHtml, renderMarkdown = env.renderMarkdown;',
+  'function _citeWrapHtml(html) { return html; } // Fixtures have no citation markers.',
   'var tf = env.tf, t = env.t;',
   'function T(s) { return s; }   // 真实页面里 T() 走通用翻译层；测试里取身份函数（断言中文口径）',
   code,
@@ -40,8 +41,8 @@ const factory = new Function('env', [
 ].join(NL));
 
 const I18N_STUB = {
-  proc_block: '📋 关键过程 · {0} 个阶段{1}（点击展开/收起）',
-  proc_elapsed: '用时'
+  proc_block: '📋 阶段小结（关键过程）· {0} 个阶段{1}（点击展开/收起）',
+  proc_elapsed: '用时', proc_stage_count: '{0} 个阶段', proc_failed: '失败', proc_blocked: '阻塞', proc_next: '下一步'
 };
 function _esc(s) {
   return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -63,12 +64,13 @@ console.log('== A. 结构：外框不变 + 阶段小结 + 编号 ==');
 {
   const html = e.block(['先核实云上文件是否存在', '读入表达矩阵并做 QC'], { stats: { steps: 2, elapsed: '1:05' } });
   check('外层还是 details.proc-block（默认折叠的入口不变）', html.indexOf('<details class="proc-block"') === 0);
-  check('摘要行 = 阶段数 · 用时', html.indexOf('📋 关键过程 · 2 个阶段 · 用时 1:05（点击展开/收起）') > 0, html.slice(0, 170));
+  check('摘要行 = 阶段数 · 用时', html.indexOf('📋 阶段小结（关键过程）· 2 个阶段 · 用时 1:05（点击展开/收起）') > 0, html.slice(0, 170));
   check('每阶段一段（proc-stage + 编号 + 正文）', (html.match(/proc-stage/g) || []).length === 2
-    && (html.match(/proc-no/g) || []).length === 2 && html.indexOf('①') > 0 && html.indexOf('②') > 0);
+    && (html.match(/proc-no/g) || []).length === 2 && html.includes('class="proc-no">01<') && html.includes('class="proc-no">02<'));
   check('阶段正文走 markdown 渲染', html.indexOf('<md>先核实云上文件是否存在</md>') > 0
     && html.indexOf('<md>读入表达矩阵并做 QC</md>') > 0);
-  check('顺序保持（第 1 段在前）', html.indexOf('先核实') < html.indexOf('读入表达矩阵'));
+  check('摘要预览最近阶段', html.includes('class="proc-summary-latest">读入表达矩阵并做 QC<'));
+  check('正文顺序保持（第 1 段在前）', html.indexOf('<md>先核实') < html.indexOf('<md>读入表达矩阵'));
 }
 
 console.log('== B. 全是文字：没有文件/工具/参数结果清单 ==');
@@ -84,14 +86,14 @@ console.log('== B. 全是文字：没有文件/工具/参数结果清单 ==');
 
 console.log('== C. 折叠行为（默认口径保持） ==');
 {
-  check('短过程（≤2 段且 ≤200 字）默认展开',
+  check('运行中短过程（≤2 段且 ≤200 字）默认展开',
     e.block(['短', '也短'], { stats: { steps: 2, elapsed: '' } }).indexOf('<details class="proc-block" open>') === 0);
   check('3 段 → 默认折叠',
     e.block(['一', '二', '三'], { stats: { steps: 3, elapsed: '' } }).indexOf('<details class="proc-block">') === 0);
   check('长过程（>200 字）默认折叠',
     e.block(['x'.repeat(300), 'y'], { stats: { steps: 2, elapsed: '' } }).indexOf('<details class="proc-block">') === 0);
   check('没有用时时不带「用时」', e.block(['一', '二'], { stats: { steps: 2, elapsed: '' } })
-    .indexOf('📋 关键过程 · 2 个阶段（点击展开/收起）') > 0);
+    .indexOf('📋 阶段小结（关键过程）· 2 个阶段（点击展开/收起）') > 0);
 }
 
 console.log('== D. 边界：阶段很多 / 转义 ==');
@@ -99,15 +101,29 @@ console.log('== D. 边界：阶段很多 / 转义 ==');
   const segs = [];
   for (let i = 0; i < 25; i++) segs.push('阶段' + (i + 1));
   const html = e.block(segs, { stats: { steps: 25, elapsed: '' } });
-  check('超过 20 段后编号降级为 (21)', html.indexOf('(21)') > 0 && html.indexOf('阶段21') > 0);
+  check('超过 20 段仍连续编号', html.includes('class="proc-no">21<') && html.indexOf('阶段21') > 0);
   check('25 段都有对应编号位', (html.match(/proc-no/g) || []).length === 25);
   const esc = e.block(['<script>alert(1)</script> 方法：Wilcoxon'], { stats: { steps: 1, elapsed: '' } });
   check('正文 HTML 转义', esc.indexOf('<script>') < 0 && esc.indexOf('&lt;script&gt;') > 0);
 }
 
+console.log('== E. 结构化事件与自然语言小结 ==');
+{
+  const html = e.block([
+    {title: '读取 <表格>', text: '文件缺失', status: 'blocked', next: '检查 <目录>'},
+    '**质控（失败）**：列名不同\n下一步：核对列名'
+  ]);
+  check('未指定统计时用实际阶段数', html.includes('class="proc-summary-count">2 个阶段<'));
+  check('结构化小结保留阻塞状态、转义标题和下一步', html.includes('data-status="blocked"')
+    && html.includes('class="proc-status-badge">阻塞<') && html.includes('读取 &lt;表格&gt;') && html.includes('检查 &lt;目录&gt;'));
+  check('自然语言小结拆分失败状态、正文和下一步', html.includes('data-status="failed"')
+    && html.includes('class="proc-status-badge">失败<') && html.includes('<md>列名不同</md>') && html.includes('下一步</span>核对列名'));
+}
+
 console.log('== J. 收尾折叠（complete 路径）：阶段小结必须进折叠层 ==');
 {
-  const foldCode = [grab('_procBlockHtml'), grab('_splitProcessConclusion')].join(NL);
+  const foldCode = [code, grab('_procEventSegs'), grab('_orderedProcSegs'), grab('_conclusionParts'),
+    grab('_renderConclusionRichText'), grab('_splitProcessConclusion')].join(NL);
   const foldFactory = new Function('env', [
     'var currentBubble = { innerHTML: "SENTINEL" }, currentAssistantEl = {};',
     'var fullSegs = [], fullText = "";',
@@ -117,7 +133,8 @@ console.log('== J. 收尾折叠（complete 路径）：阶段小结必须进折�
     'function _citeWrapHtml(s) { return s; }',
     'function initMermaid() {}',
     foldCode,
-    'return { run: _splitProcessConclusion, set: function (fs, ft) { fullSegs = fs; fullText = ft; },',
+    'return { run: _splitProcessConclusion, set: function (fs, ft, events, seq) { fullSegs = fs; fullText = ft;',
+    '  currentBubble._procEvents = events || []; currentBubble._procTextSeq = seq || []; },',
     '  html: function () { return currentBubble.innerHTML; }, reset: function () { currentBubble.innerHTML = "SENTINEL"; } };'
   ].join(NL))(ENV);
   const s1 = '① ' + '甲'.repeat(140), s2 = '② ' + '乙'.repeat(140), concl = '结论段。';
@@ -139,6 +156,15 @@ console.log('== J. 收尾折叠（complete 路径）：阶段小结必须进折�
   foldFactory.set([s1, s2], '完全不同的整稿');
   foldFactory.run();
   check('两级都对不上 → 保持原样（不冒险丢内容）', foldFactory.html() === 'SENTINEL');
+  foldFactory.set(['先检查', concl], '先检查' + concl, [{text: '再核对', _seq: 2}], [1, 3]);
+  foldFactory.run();
+  const mixed = foldFactory.html();
+  check('完成后短过程也收起', mixed.startsWith('<details class="proc-block">') && mixed.includes('class="proc-summary-count">2 个阶段<'));
+  const body = mixed.slice(mixed.indexOf('class="proc-body"'));
+  check('正文和事件按发生顺序合并，结论仅在折叠块后出现一次', body.includes('<md>先检查</md>')
+    && body.indexOf('<md>先检查</md>') < body.indexOf('<md>再核对</md>')
+    && body.indexOf('<md>再核对</md>') < body.indexOf('</details>')
+    && body.indexOf(concl) > body.indexOf('</details>') && body.indexOf(concl) === body.lastIndexOf(concl));
 }
 
 console.log(NL + '----');

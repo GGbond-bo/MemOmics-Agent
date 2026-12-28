@@ -17,6 +17,7 @@ from typing import Any
 
 from utils import safe_json_loads
 from agent.redact import redact_sensitive_text
+from agent.tool_guardrails import analysis_execution_failed
 from agent.tool_result_classification import file_mutation_result_landed
 
 # ANSI escape codes for coloring tool failure indicators
@@ -1279,6 +1280,10 @@ def _detect_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str]
 
     data = safe_json_loads(result)
 
+    analysis_failed = analysis_execution_failed(tool_name, data, result)
+    if analysis_failed is False:
+        return False, ""
+
     # Terminal: non-zero exit code is the canonical failure signal.
     if tool_name == "terminal":
         if isinstance(data, dict):
@@ -1301,6 +1306,8 @@ def _detect_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str]
         err = data.get("error") or data.get("message")
         if err and (data.get("success") is False or "error" in data):
             return True, f" [{_trim_error(str(err))}]"
+    if analysis_failed:
+        return True, " [error]"
 
     # Generic heuristic for non-terminal tools
     # Multimodal tool results (dicts with _multimodal=True) are not strings —

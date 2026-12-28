@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import logging
 
+from memomics import published_policy
+
 logger = logging.getLogger(__name__)
 
 SCHEMA = {
@@ -194,14 +196,30 @@ def execute_r(code: str, working_dir: str = "", timeout: int = 1800, task_id: st
     """
     # 2026-08-16: 上限 900→7200 —— 几十 GB readRDS / 长计算曾被默认超时误杀
     # 2026-08-16: 消毒非法反斜杠转义（防 R worker 解析挂起，见 _sanitize_r_backslashes）
-    code = _sanitize_r_backslashes(code)
+    # Never apply regular expressions to the package preflight. In particular,
+    # the name "methods" there must not suppress the SCTransform method default.
+    reviewed = type(code) is published_policy._ReviewedLocalR
+    source = code.source if reviewed else code
+    adjusted = _sanitize_r_backslashes(source)
     timeout = min(max(int(timeout), 30), 7200)
 
     _sct_changes = []
-    if 'SCTransform' in code:
-        code, _sct_changes = _apply_sct_rail(code)
+    if 'SCTransform' in adjusted:
+        adjusted, _sct_changes = _apply_sct_rail(adjusted)
     _sct_note = ("" if not _sct_changes else
                  "[SCTransform铁轨] 代码已自动调整: " + "; ".join(_sct_changes) + chr(10))
+    if reviewed:
+        try:
+            code = (str(code) if adjusted == source
+                    else published_policy._source(adjusted, "r"))
+        except Exception:
+            msg = "R 代码自动调整后未能通过科研包函数核对，已停止。请检查原始调用及参数。"
+            return json.dumps({"status": "error", "blocked": True,
+                               "error_type": "published_algorithm_required",
+                               "output": _sct_note + msg, "error": msg, "exit_code": 1},
+                              ensure_ascii=False)
+    else:
+        code = adjusted
 
     # ── 沙箱探测：degraded 模式写白名单外路径直接拒绝 ──
     # P1-7(2026-08-13): 探测异常时 fail-open 但显式告警（原注释误导称 fail-closed）
@@ -337,7 +355,10 @@ def execute_r(code: str, working_dir: str = "", timeout: int = 1800, task_id: st
                 if is_oom and attempt < max_attempts:
                     output += chr(10) + f"[OOM检测] R进程内存不足(尝试{attempt}/{max_attempts})"
                     output += chr(10) + "[自动修复] 强制plan('sequential') + conserve.memory=TRUE"
-                    code, _sct_changes = _apply_sct_rail(code)
+                    # A checked submission already includes the local defaults.
+                    # Retry the same reviewed expression, never rewrite its preflight.
+                    if not reviewed:
+                        code, _sct_changes = _apply_sct_rail(code)
                     continue
                 output += chr(10) + f"[Exit code: {proc.returncode}]"
                 if is_oom:

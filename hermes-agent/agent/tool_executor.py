@@ -22,6 +22,7 @@ import threading
 import time
 from typing import Any, Optional
 
+from agent import priority_steer
 from agent.display import (
     KawaiiSpinner,
     build_tool_preview as _build_tool_preview,
@@ -334,6 +335,22 @@ def _run_agent_tool_execution_middleware(
     return result, observed_args
 
 
+def _defer_for_user(agent, calls, messages):
+    """Keep one paired result per declined call, with no claimed side effects."""
+    queue = priority_steer.current(agent)
+    if not queue or not queue.pending() or agent._interrupt_requested:
+        return False
+    for call in calls:
+        messages.append(make_tool_result_message(
+            call.function.name,
+            "[Not executed: a new user message arrived. Address it first, then replan remaining work.]",
+            call.id,
+            effect_disposition="none",
+        ))
+    _flush_session_db_after_tool_progress(agent, messages, stage="deferred for user")
+    return True
+
+
 def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effective_task_id: str, api_call_count: int = 0, *, finalize: bool = True) -> None:
     """Execute multiple tool calls concurrently using a thread pool.
 
@@ -350,6 +367,9 @@ def execute_tool_calls_concurrent(agent, assistant_message, messages: list, effe
     # Resolve the context-scaled tool-output budget once per turn (cheap, but
     # avoids rebuilding it per result inside the loop below).
     _tool_budget = _budget_for_agent(agent)
+
+    if _defer_for_user(agent, tool_calls, messages):
+        return
 
     # ── Pre-flight: interrupt check ──────────────────────────────────
     if agent._interrupt_requested:
@@ -1049,6 +1069,8 @@ def execute_tool_calls_sequential(agent, assistant_message, messages: list, effe
     # Resolve the context-scaled tool-output budget once per turn.
     _tool_budget = _budget_for_agent(agent)
     for i, tool_call in enumerate(assistant_message.tool_calls, 1):
+        if _defer_for_user(agent, assistant_message.tool_calls[i-1:], messages):
+            break
         # SAFETY: check interrupt BEFORE starting each tool.
         # If the user sent "stop" during a previous tool's execution,
         # do NOT start any more tools -- skip them all immediately.

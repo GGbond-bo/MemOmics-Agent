@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping
 
@@ -186,6 +187,40 @@ def canonical_tool_args(args: Mapping[str, Any]) -> str:
     )
 
 
+_ANALYSIS_TOOLS = ("execute_r", "execute_python")
+_PYTHON_TIMEOUT = re.compile(
+    r"(?:\[kernel: [^\]\r\n]{1,200}\]\r?\n)?"
+    r"Error: Python execution timed out after [0-9]+s\. "
+    r"(?:Kernel killed; next call starts fresh|Process killed)\."
+)
+
+
+def analysis_execution_failed(tool_name: str, data: Any, result: str | None) -> bool | None:
+    """Prefer the execution envelope over error-like strings in its output.
+
+    None means there is no authoritative outcome. Python can return plain
+    stdout, so keep the caller's fallback for unstructured results.
+    """
+    if tool_name not in _ANALYSIS_TOOLS:
+        return None
+    if not isinstance(data, dict):
+        # Only accept the executor's complete timeout notice, never an
+        # arbitrary mention of a timeout in a Python output or log.
+        if tool_name == "execute_python" and isinstance(result, str) and _PYTHON_TIMEOUT.fullmatch(result):
+            return True
+        return None
+    status = data.get("status")
+    if (
+        status in ("error", "timeout", "blocked", "failed")
+        or data.get("blocked") is True
+        or data.get("success") is False
+    ):
+        return True
+    if status in ("success", "ok") or data.get("success") is True:
+        return False
+    return None
+
+
 def classify_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str]:
     """Safety-fallback classifier used only when callers don't pass ``failed``.
 
@@ -199,6 +234,11 @@ def classify_tool_failure(tool_name: str, result: str | None) -> tuple[bool, str
         return False, ""
     if file_mutation_result_landed(tool_name, result):
         return False, ""
+
+    if tool_name in _ANALYSIS_TOOLS:
+        outcome = analysis_execution_failed(tool_name, safe_json_loads(result), result)
+        if outcome is not None:
+            return outcome, " [error]" if outcome else ""
 
     if tool_name == "terminal":
         data = safe_json_loads(result)
@@ -294,6 +334,11 @@ class ToolCallGuardrailController:
         signature = ToolCallSignature.from_call(tool_name, args)
         if failed is None:
             failed, _ = classify_tool_failure(tool_name, result)
+        elif tool_name in _ANALYSIS_TOOLS:
+            # Some callers supply a heuristic flag computed from a preview.
+            outcome = analysis_execution_failed(tool_name, safe_json_loads(result), result)
+            if outcome is not None:
+                failed = outcome
 
         if failed:
             exact_count = self._exact_failure_counts.get(signature, 0) + 1
@@ -326,6 +371,7 @@ class ToolCallGuardrailController:
                         f"{tool_name} has failed {exact_count} times with identical arguments. "
                         "This looks like a loop; inspect the error and change strategy "
                         "instead of retrying it unchanged."
+                        + _analysis_recovery_hint(tool_name, args, result)
                     ),
                     tool_name=tool_name,
                     count=exact_count,
@@ -336,7 +382,12 @@ class ToolCallGuardrailController:
                 return ToolGuardrailDecision(
                     action="warn",
                     code="same_tool_failure_warning",
-                    message=_tool_failure_recovery_hint(tool_name, same_count),
+                    message=(
+                        f"{tool_name} has failed {same_count} times this turn."
+                        + _analysis_recovery_hint(tool_name, args, result)
+                        if tool_name in _ANALYSIS_TOOLS
+                        else _tool_failure_recovery_hint(tool_name, same_count)
+                    ),
                     tool_name=tool_name,
                     count=same_count,
                     signature=signature,
@@ -401,6 +452,45 @@ def append_toolguard_guidance(result: str, decision: ToolGuardrailDecision) -> s
         f"{decision.code}; count={decision.count}; {decision.message}]"
     )
     return (result or "") + suffix
+
+
+def _analysis_recovery_hint(tool_name: str, args: Mapping[str, Any], result: str | None) -> str:
+    """Only emit fixed guidance. Neither code nor kernel output belongs in metadata."""
+    if tool_name not in _ANALYSIS_TOOLS:
+        return ""
+    data = safe_json_loads(result)
+    if not isinstance(data, dict):
+        data = {}
+    error = data.get("error") or data.get("message") or result or ""
+    detail = error[:2048].lower() if isinstance(error, str) else ""
+    # In subprocess mode the error field may contain only the final
+    # "Execution halted" line, with the underlying exception in stderr.
+    if (
+        tool_name == "execute_r"
+        and data.get("status") == "error"
+        and (data.get("mode") == "subprocess" or detail.strip() == "execution halted")
+        and isinstance(data.get("output"), str)
+    ):
+        detail += "\n" + data["output"][-2048:].rpartition("[STDERR]")[-1].lower()
+    if data.get("blocked") is True or data.get("error_type") == "published_algorithm_required":
+        return " 核对被拦的包和函数，改用已登记的公开 API。无法核实时说明阻塞原因，勿手算或绕过审查。"
+    if data.get("status") == "timeout" or "timed out" in detail:
+        return " 先核对内核状态和已有产物，避免重复写入。缩小到只读检查后再决定是否重试。"
+    if "verify installed release" in detail or "version mismatch" in detail:
+        return " 核对实际运行环境的包来源、版本和公开函数。区分版本格式与真实不兼容，勿跳过检查。"
+    code = args.get("code")
+    if (
+        tool_name == "execute_r"
+        and isinstance(code, str)
+        and "aggregate(" in code
+        and 'argument "x" is missing' in detail
+    ):
+        return " 先检查 aggregate 的首个参数，显式传入 x=待汇总向量、by=分组列表和 FUN=已登记函数。"
+    empty_input = ("no rows to aggregate", "no non-missing observations", "0 (non-na) cases",
+                   "empty group", "no objects to concatenate")
+    if any(token in detail for token in empty_input):
+        return " 先按步骤核对过滤前后行数、分组标签和缺失数。遇到空组停止建模，不要把缺失补成零。"
+    return " 先核对函数签名、实际输入列和分组人数。只重试已修正的步骤，无法定位时说明阻塞原因。"
 
 
 def _tool_failure_recovery_hint(tool_name: str, count: int) -> str:
