@@ -32,6 +32,7 @@ from agent.conversation_compression import conversation_history_after_compressio
 from agent.display import KawaiiSpinner
 from agent.error_classifier import FailoverReason, classify_api_error
 from agent.iteration_budget import IterationBudget
+from agent import priority_steer
 from agent.turn_context import (
     build_turn_context,
     compose_user_api_content,
@@ -829,6 +830,8 @@ def run_conversation(
                 else:
                     existing = getattr(agent, "_pending_steer", None)
                     agent._pending_steer = (existing + "\n" + _pre_api_steer) if existing else _pre_api_steer
+
+        priority_steer.inject_before_request(agent, messages)
 
         # Prepare messages for API call
         # If we have an ephemeral system prompt, prepend it to the messages
@@ -5700,6 +5703,12 @@ def run_conversation(
                         _exit_steer = agent._drain_pending_steer() or ""
                 except Exception:
                     _exit_steer = ""
+                _priority = priority_steer.current(agent)
+                _user_steer = ""
+                if _priority and api_call_count < agent.max_iterations and agent.iteration_budget.remaining > 0:
+                    _user_steer = _priority.take(exiting=not _exit_steer)
+                    if _user_steer:
+                        _exit_steer = "\n".join(filter(None, (_exit_steer, _user_steer)))
                 if _exit_steer:
                     from agent.prompt_builder import format_steer_marker as _fmt_exit_steer
                     messages.append(final_msg)
@@ -5707,6 +5716,8 @@ def run_conversation(
                         "role": "user",
                         "content": _fmt_exit_steer(_exit_steer).strip(),
                         "_steer_continuation": True,
+                        # WebUI already stored each raw question before acknowledging it.
+                        **({_ra()._DB_PERSISTED_MARKER: True} if _user_steer else {}),
                     })
                     agent._session_messages = messages
                     agent._emit_status("💬 收到运行中的插话，本轮继续处理…")

@@ -80,6 +80,7 @@ hermes_home/memory_store.db
 hermes_home/hermes_home/
 test_search.db
 state.db
+chat_annotations.db*
 Rplots.pdf
 nul
 
@@ -210,3 +211,10 @@ memomics_home/references.json
 memomics_home/references.bib
 memomics_home/references.ris
 memomics_home/papers/
+
+!hermes-agent/tests/run_agent/test_priority_steer.py
+!webui/tests/test_note_options.py
+!webui/tests/test_study_review.py
+!hermes-agent/tests/agent/test_model_metadata.py
+!hermes-agent/tests/agent/test_analysis_tool_guardrails.py
+!webui/tests/test_summary_check.py

@@ -2106,6 +2106,28 @@ def _resolve_nous_context_length(
     return None, ""
 
 
+def _registry_context_length(provider: str, model: str) -> Optional[int]:
+    """Consult models.dev without re-entering endpoint discovery."""
+    if not provider:
+        return None
+    from agent.models_dev import lookup_models_dev_context
+
+    ctx = lookup_models_dev_context(provider, model)
+    if type(ctx) is not int or ctx <= 0:
+        return None
+    if _model_name_suggests_minimax_m3(model):
+        # The M3 entry can lag behind the validated context window.
+        catalog = DEFAULT_CONTEXT_LENGTHS.get("minimax-m3")
+        if catalog and ctx < catalog:
+            logger.info(
+                "Rejecting models.dev context=%s for %r "
+                "(MiniMax-M3 underreport); using hardcoded default %s",
+                ctx, model, f"{catalog:,}",
+            )
+            return catalog
+    return ctx
+
+
 def get_model_context_length(
     model: str,
     base_url: str = "",
@@ -2396,48 +2418,14 @@ def get_model_context_length(
                     if not _skip_persistent_context_cache(base_url, provider):
                         _maybe_cache_local_context_length(model, base_url, local_ctx)
                     return local_ctx
-            logger.info(
-                "Could not detect context length for model %r at %s — "
-                "defaulting to %s tokens (probe-down). Set model.context_length "
-                "in config.yaml to override.",
-                model, base_url, f"{DEFAULT_FALLBACK_CONTEXT:,}",
-            )
-            # 3b. Before falling back to the hard 256K default, consult the
-            # hardcoded catalog as a last resort.  A proxied/custom Anthropic
-            # gateway (e.g. corporate proxy) fails the Ollama/local probes
-            # above, but the model name may still match an entry in
-            # DEFAULT_CONTEXT_LENGTHS (e.g. "claude-opus-4-8" → 1M).
-            # Without this, the early return here short-circuits the catalog
-            # lookup at step 8 and silently caps context at 256K.
-            #
-            # 2026-10-25: 先给 models.dev 一次机会 —— 旧写法只用硬编码目录，
-            # 会把「网关别名」按家族兜底砸小（实测 DCS Cloud 的 deepseek-flash
-            # 被砸成 128K，而 models.dev 对同一 slug 是 1M）。这里复用
-            # get_model_context_length 的完整链路（含 MiniMax-M3 的防低估保护），
-            # 只在拿到 >0 的值时采用；查不到仍走下面的目录/兜底。
-            _ctx_prov = str(provider or "").strip()
-            if not _ctx_prov or _ctx_prov in {"openrouter", "custom", "openai"}:
-                try:
-                    _ctx_prov = _infer_provider_from_url(base_url or "") or _ctx_prov
-                except Exception:
-                    pass
-            if _ctx_prov:
-                try:
-                    _known_ctx = get_model_context_length(
-                        model,
-                        base_url=base_url or "",
-                        provider=_ctx_prov,
-                    )
-                    if isinstance(_known_ctx, int) and _known_ctx > 0:
-                        logger.info(
-                            "Using models.dev/provider-aware context %s for model %r "
-                            "(custom endpoint, provider=%r)",
-                            f"{_known_ctx:,}", model, _ctx_prov,
-                        )
-                        return _known_ctx
-                except Exception:
-                    logger.debug("provider-aware context lookup failed for %r", model,
-                                 exc_info=True)
+            # 3b. Unknown host: provider inference has already missed. Look up
+            # the configured provider directly, without probing this URL again.
+            try:
+                ctx = _registry_context_length((provider or "").strip(), model)
+                if ctx is not None:
+                    return ctx
+            except Exception:
+                logger.debug("Provider registry lookup failed for %r", model, exc_info=True)
             model_lower = model.lower()
             for default_model, length in sorted(
                 DEFAULT_CONTEXT_LENGTHS.items(),
@@ -2571,22 +2559,9 @@ def get_model_context_length(
             ):
                 return or_ctx
 
-    if effective_provider:
-        from agent.models_dev import lookup_models_dev_context
-        ctx = lookup_models_dev_context(effective_provider, model)
-        if ctx:
-            # MiniMax M3: models.dev reports 512K but actual context is 1M.
-            # Prefer hardcoded catalog over stale probe value.
-            if _model_name_suggests_minimax_m3(model):
-                catalog = DEFAULT_CONTEXT_LENGTHS.get("minimax-m3")
-                if catalog and ctx < catalog:
-                    logger.info(
-                        "Rejecting models.dev context=%s for %r "
-                        "(MiniMax-M3 underreport); using hardcoded default %s",
-                        ctx, model, f"{catalog:,}",
-                    )
-                    ctx = catalog
-            return ctx
+    ctx = _registry_context_length(effective_provider, model)
+    if ctx is not None:
+        return ctx
 
     # 6. OpenRouter live API metadata — provider-unaware fallback.
     # Only consulted when the provider is unknown (no effective_provider),
