@@ -1,0 +1,26 @@
+/* Keep the explorer inside the existing responsive chat notes panel. */
+#chat-notes .note-scope {
+  display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:4px;
+  border-radius:11px; background:var(--bg); padding:4px; margin-bottom:12px;
+}
+#chat-notes .note-scope button { background:transparent; border-color:transparent; color:var(--ws-muted); }
+#chat-notes .note-scope button:is(:hover,[aria-pressed="true"]) {
+  background:var(--panel); color:var(--primary); border-color:var(--border); font-weight:600;
+}
+#chat-notes .note-source {
+  width:100%; min-width:0; margin-bottom:8px; padding:9px 10px; font:inherit;
+  color:var(--text); background:var(--panel); border:1px solid var(--border); border-radius:10px;
+}
+#chat-notes .note-source:focus-visible { outline:2px solid var(--primary); outline-offset:2px; }
+#chat-notes .note-project-title { margin-bottom:8px; }
+#chat-notes .note-project-title strong { font-size:14px; color:var(--text); min-width:0; }
+#chat-notes .note-project-title button { flex:none; }
+#chat-notes .note-filters { margin-bottom:5px; }
+#chat-notes .note-summary { margin-bottom:10px; flex-wrap:wrap; }
+#chat-notes .note-summary button:disabled { opacity:.6; cursor:default; text-decoration:none; }
+#chat-notes .note-origin {
+  display:block; font-size:12px; color:var(--ws-muted); margin-top:10px;
+  overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
+}
+#chat-notes .note-origin + strong { margin-top:4px; }
+#chat-notes .note-rows { grid-template-columns:minmax(0,1fr); }

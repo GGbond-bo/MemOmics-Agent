@@ -16,8 +16,11 @@ assert.match(html, /class="chat-history-shell"[\s\S]*?<nav id="turn-nav"[\s\S]*?
 assert.doesNotMatch(html, /id="outline-list"|id="outline-count"/, 'the old right-side outline DOM is removed');
 assert.match(html, /@media \(max-width:760px\) \{ #turn-nav \{ display:none; \}/, 'narrow layouts hide the rail instead of covering message text');
 assert.match(html, /#turn-nav \{[^}]*align-items:center[^}]*justify-content:center/, 'a short rail stays vertically centered beside the message viewport');
-assert.match(html, /#turn-nav-list \{[^}]*max-height:100%[^}]*overflow-y:auto/, 'a long rail naturally overflows within its own scrollable list');
-assert.match(html, /#turn-nav-list \{[^}]*min-height:0[^}]*flex-shrink:0/, 'an oversized rail starts from a reachable top edge instead of negative centering');
+assert.match(html, /#turn-nav-rail \{[^}]*max-height:min\(168px,100%\)/, 'rail height is bounded by the chat viewport and the recent-question limit');
+assert.match(html, /#turn-nav-list \{[^}]*max-height:142px[^}]*overflow-y:auto/, 'the rail can still scroll in a very short viewport');
+assert.match(html, /#turn-nav-popover-list \{[^}]*min-height:0[^}]*overflow:auto/, 'the complete question record scrolls independently');
+assert.match(html, /\.chat-messages \{[^}]*min-height:0[^}]*max-height:100%[^}]*overflow-y:auto/, 'long histories stay in the message viewport');
+assert.match(html, /#turn-nav-list \{[^}]*flex:0 1 auto[^}]*min-height:0/, 'the list can shrink inside the rail without clipping the first question');
 assert.match(html, /\.turn-nav-tick \{[^}]*font-size:0/, 'visual ticks do not permanently display outline numbers');
 assert.match(html, /\.turn-nav-tick:hover, \.turn-nav-tick:focus-visible, \.turn-nav-tick\.active \{[^}]*width:22px/, 'hover, keyboard focus, and active ticks lengthen like short Codex-style marks');
 assert.match(html, /\.turn-nav-tick:focus-visible::after/, 'keyboard focus expands the same summary available on hover');
@@ -197,15 +200,28 @@ more.onclick();
 assert.deepEqual(loadCalls, ['chat-b'], 'load-earlier marker requests all messages only for the visible sid');
 assert.equal(rail.querySelectorAll('.turn-nav-tick').length, 2, 'pagination marker never invents ticks for unrendered messages');
 
-// A long history stays a list of compact marks rather than turning into a
-// permanently numbered sidebar.  CSS owns its local scrolling/centering; the
-// DOM remains one accessible tick per question.
+// Only the most recent questions get permanent marks. Older turns can still
+// be reached via the full question record, with the original identifiers.
 for (let turn = 11; turn <= 72; turn++) {
   const row = message('user', turn, `历史问题 ${turn}`);
   messages.appendChild(row); context._registerTurnEl(row, turn, 'user');
 }
 flushTimers();
-assert.equal(rail.querySelectorAll('.turn-nav-tick').length, 64, 'many questions retain compact one-per-question navigation marks');
+ticks = rail.querySelectorAll('.turn-nav-tick');
+assert.deepEqual(ticks.map(t => Number(t.getAttribute('data-turn'))), [63,64,65,66,67,68,69,70,71,72]);
+assert.equal(context._turnPopoverLocalTurns().length, 64);
+assert.equal(context._turnPopoverLocalTurns()[0].turn, 9);
+assert.ok(context.jumpToTurn(9), 'an older popover target still resolves');
+assert.ok(ticks.every(t => !t.classList.contains('active')), 'an early turn never highlights a different question');
+ticks[0].onclick();
+assert.equal(context._activeTurn, 63);
+assert.equal(context._turnSeq, 72);
+const next = message('user', 80, '跳号');
+messages.appendChild(next); context._registerTurnEl(next, 80, 'user'); flushTimers();
+ticks = rail.querySelectorAll('.turn-nav-tick');
+assert.deepEqual(ticks.map(t => Number(t.getAttribute('data-turn'))), [64,65,66,67,68,69,70,71,72,80]);
+assert.equal(context._turnPopoverLocalTurns().length, 65);
+assert.equal(context._turnSeq, 80);
 assert.equal(rail.querySelectorAll('.turn-nav-tick').at(-1).textContent, '', 'large rail entries continue to suppress permanent visual numbers');
 
 console.log('conversation_rail_ui.test.js: PASS');

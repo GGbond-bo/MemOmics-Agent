@@ -94,7 +94,9 @@ class TestSnapshotTriggers:
 
     def test_stream_events_trigger_run_timer(self):
         head = HTML[HTML.index("function handleMessage(msg) {"):]
-        head = head[:head.index("\n", 200)]
+        # The protocol-error and acknowledgement guards run before the timer.
+        head = head[:head.index("\n", head.index("_viewRunStart()"))]
+        assert "if (_viewIsStreamEvent(msg.type)) _viewRunStart();" in head
         assert "_viewIsStreamEvent(msg.type)" in head
         assert "_viewRunStart()" in head
         # 别在这里写死 msg.type === 'reasoning'，会干扰"思考行只在一处处理"的静态检查
@@ -219,24 +221,38 @@ class TestRestorePath:
 class TestHistoryFallback:
     """服务器有新消息时，宁可重新渲染，也不能把新消息吞掉。"""
 
+    history = HTML[HTML.index("fetch('/api/sessions/' + encodeURIComponent(sid) + '/messages?limit=100')"):]
+    history = history[:history.index("var liveBubble = null")]
+    guard = HTML[HTML.index("function _viewServerNotNewer("):HTML.index("function switchSession(sid)")]
+
     def test_freshness_guard_in_history_path(self):
-        i = HTML.index("fetch('/api/sessions/' + sid + '/messages?limit=100')")
-        seg = HTML[i:i + 6000]
-        assert "cached.fromPersist" in seg
-        assert "_srvCount <= cached.msgCount" in seg
+        assert "if (_seq !== _switchSeq) return;" in self.history
+        assert "if (cached.hasSnapshot && (cached.msgCount || 0) > 0)" in self.history
+        assert "if (_viewServerNotNewer(cached, d))" in self.history
+        assert "if (n <= cached.msgCount) return true;" in self.guard
 
     def test_drop_when_server_has_more(self):
-        i = HTML.index("fetch('/api/sessions/' + sid + '/messages?limit=100')")
-        seg = HTML[i:i + 6000]
-        j = seg.index("_srvCount <= cached.msgCount")
-        assert "_dropViewSnapshot(sid)" in seg[j:]
+        check = self.history.index("_viewServerNotNewer(cached, d)")
+        drop = self.history.index("_dropViewSnapshot(sid)")
+        assert check < self.history.index("return;", check) < drop
+        assert self.guard.rstrip().endswith("return false;\n}")
 
     def test_containment_fallback(self):
         # 条数只差一点点（统计口径差异）时，再看最后一条消息是否已经在画面里，是就别冲掉画面
-        i = HTML.index("fetch('/api/sessions/' + sid + '/messages?limit=100')")
-        seg = HTML[i:i + 6000]
-        assert "_srvCount <= cached.msgCount + 3" in seg
-        assert "_viewText.indexOf(_tail) >= 0" in seg
+        assert "n <= cached.msgCount + 3" in self.guard
+        assert "viewText.indexOf(tail) >= 0" in self.guard
+        # Run the actual guard so an apparently matching snippet cannot hide
+        # a false positive when the latest answer is missing from the view.
+        subprocess.run(["node", "-e", self.guard + """
+            const assert = require('node:assert/strict');
+            const text = 'one complete analysis result';
+            const c = {hasSnapshot:true, msgCount:2, messageHtml:'<b>'+text+'</b>'};
+            const response = (n, content) => ({messages:Array.from({length:n}, () => ({content}))});
+            assert.equal(_viewServerNotNewer(c, response(2, text)), true);
+            assert.equal(_viewServerNotNewer(c, response(3, text)), true);
+            assert.equal(_viewServerNotNewer(c, response(3, 'a newer result')), false);
+            assert.equal(_viewServerNotNewer(c, response(6, text)), false);
+        """], check=True)
 
     def test_hint_when_trimmed(self):
         assert "_insertMoreMsgsHint(sid" in HTML

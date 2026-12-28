@@ -171,7 +171,7 @@ const documentStub = {
 const code = [
   grabVar('_VIEW_DB'),          // 这一行里还带 _VIEW_DB_VER / _VIEW_STORE
   grabVar('_VIEW_KEEP'), grabVar('_VIEW_TTL_MS'), grabVar('_VIEW_HOT_KEY'), grabVar('_VIEW_HOT_MAX'),
-  grabVar('_VIEW_STREAM_TYPES'),
+  grabVar('_VIEW_SCHEMA_VERSION'), grabVar('_VIEW_STREAM_TYPES'),
   grabVar('_viewDbPromise'),    // 这一行里还带 _viewWriteTimer / _viewRunTimer / _viewLastLen
   grab('_afterViewReady'), grab('_viewDbOpen'), grab('_viewDbPut'), grab('_viewDbGet'), grab('_viewDbAll'),
   grab('_viewDbDelete'), grab('_viewEvict'), grab('_viewIsStreamEvent'), grab('_viewSafeItems'),
@@ -186,13 +186,14 @@ const code = [
 const factory = new Function('env', [
   'var document = env.document, localStorage = env.localStorage, indexedDB = env.indexedDB;',
   'var window = env.window, setTimeout = env.setTimeout, clearTimeout = env.clearTimeout, console = env.console;',
-  'var currentSid = null, fullText = "", reasoningText = "", progressItems = [];',
+  'var currentSid = null, fullText = "", fullSegs = [], _segBreak = false, reasoningText = "", progressItems = [];',
   'var agentRunning = false, _currentRunningSid = null, currentAssistantEl = null, currentBubble = null;',
   'var progressTimelineEl = null, _sessionProgressCache = {}, _switchSeq = 0;',
   'var _viewWriteTimer = null, _viewRunTimer = null;',
   'var initMermaid = env.initMermaid, finalizeProgressTimeline = env.finalizeProgressTimeline;',
   code,
   'return {',
+  '  schema: _VIEW_SCHEMA_VERSION,',
   '  api: { afterViewReady: _afterViewReady, safeItems: _viewSafeItems, shrink: _viewShrink, record: _viewRecord,',
   '         persistHot: _persistViewHot, persistSoon: _persistViewSoon, persist: _persistViewSnapshot,',
   '         hotRead: _viewHotRead, load: _loadViewSnapshot, apply: _viewApplyToCache, restorePersist: _restorePersistedView,',
@@ -235,7 +236,7 @@ async function main() {
     check('普通项保留', safe.length === 1 && safe[0].step === 'ok', JSON.stringify(safe.map(i => i.step)));
     check('环形引用的项被丢掉', safe.every(i => i.step !== 'a'));
     check('超大项被丢掉', safe.every(i => i.step !== 'big'));
-    const rec = { v: 1, sid: 's1', ts: 1, html: '<div>画面</div>', items: [circular], reasoningText: 'x' };
+    const rec = { v: S.schema, sid: 's1', ts: 1, html: '<div>画面</div>', items: [circular], reasoningText: 'x' };
     const shrunk = S.api.shrink(rec);
     check('_viewShrink 能给出可序列化的降级版', !!shrunk && JSON.stringify(shrunk).length > 0);
     check('降级只丢 items，画面 HTML 保留', shrunk.html === rec.html && shrunk.items.length === 0, JSON.stringify(shrunk.items));
@@ -272,8 +273,12 @@ async function main() {
     check('滚动位置也存了', back.scrollTop === 33, back.scrollTop);
     localStorageStub.setItem(key, '{坏 JSON');
     check('坏 JSON 不会抛异常', S.api.hotRead('sess-B') === null);
-    const expired = JSON.parse(localStorageStub.getItem('memomics_view_hot_sess-A') || 'null');
-    localStorageStub.setItem('memomics_view_hot_sess-C', JSON.stringify({ v: 1, sid: 'sess-C', ts: Date.now() - 8 * 24 * 3600 * 1000, html: '<div>x</div>' }));
+    const stale = { v: S.schema - 1, sid: 'sess-old', ts: Date.now(), html: '<div>old</div>' };
+    localStorageStub.setItem('memomics_view_hot_sess-old', JSON.stringify(stale));
+    indexedDBStub._store.set(stale.sid, stale);
+    check('旧版快照不能覆盖新版历史', await S.api.load(stale.sid) === null);
+    check('两层旧版快照均清除', !localStorageStub.getItem('memomics_view_hot_sess-old') && !indexedDBStub._store.has(stale.sid));
+    localStorageStub.setItem('memomics_view_hot_sess-C', JSON.stringify({ v: S.schema, sid: 'sess-C', ts: Date.now() - 8 * 24 * 3600 * 1000, html: '<div>x</div>' }));
     check('过期（7 天）的热备被丢掉', S.api.hotRead('sess-C') === null && !localStorageStub.getItem('memomics_view_hot_sess-C'));
     // 超大画面：热备写不下 → 转走 IDB
     const huge = '<div>' + 'x'.repeat(3100000) + '</div>';
@@ -350,7 +355,7 @@ async function main() {
     check('同一份不会重复恢复', again === false);
     // 反过来：IDB 旧、热备新 → 用热备（只动热备，DOM 保持 B 画面不动）
     localStorageStub.setItem('memomics_view_hot_sess-G',
-      JSON.stringify({ v: 1, sid: 'sess-G', ts: Date.now(), html: '<div class="message">C 画面</div>', msgCount: 1, items: [] }));
+      JSON.stringify({ v: S.schema, sid: 'sess-G', ts: Date.now(), html: '<div class="message">C 画面</div>', msgCount: 1, items: [] }));
     const r2 = await S.api.load('sess-G');
     check('热备比 IDB 新 → 用热备', r2 && r2.html === '<div class="message">C 画面</div>', r2 && r2.html);
     // 已经恢复过更新的画面 → 旧的不能再盖回来
@@ -370,8 +375,10 @@ async function main() {
   console.log('== G. 清理与收尾 ==');
   {
     S.setSid('sess-J');
-    localStorageStub.setItem('memomics_view_hot_sess-J', JSON.stringify({ v: 1, sid: 'sess-J', ts: Date.now(), html: '<div>x</div>' }));
-    await S.api.persist({ v: 1, sid: 'sess-J', ts: Date.now(), html: '<div>x</div>', items: [] });
+    const rec = { v: S.schema, sid: 'sess-J', ts: Date.now(), html: '<div>x</div>', items: [] };
+    localStorageStub.setItem('memomics_view_hot_sess-J', JSON.stringify(rec));
+    indexedDBStub._store.set(rec.sid, rec);
+    check('删除前 IDB 中存在快照', (await S.api.dbGet(rec.sid)).html === rec.html);
     await S.api.drop('sess-J');
     check('删除会话时热备一起清掉', localStorageStub.getItem('memomics_view_hot_sess-J') === null);
     check('删除会话时 IDB 一起清掉', (await S.api.dbGet('sess-J')) === null);

@@ -9113,18 +9113,42 @@ def _fmt_tool_result(tool_name, result):
 _EXECUTION_POLICY = """
 ## 执行策略（用户优先 · 决策由你判断）
 
+### 科研计算必须使用已发布包的公开函数
+任何统计、校正、效应量、功效、评分、降维、聚类、拟合和定量制图的核心计算都必须直接调用已发布算法包的公开 API。
+此规则也适用于示例代码、技能脚本、无匹配技能时的自主分析、重试、自动续跑和子任务。禁止根据论文公式自行实现、
+手算兜底、把导入包当成使用算法的证据、编造阈值或用其他工具绕过检查。只可自行编排输入检查、数据整理、布局和导出。
+先核对官方文档、适用条件和版本，列出分析单位、函数、关键参数及出处。Python 显式导入，R 优先使用 包名::函数名。
+本机用 execute_python 或 execute_r 提交完整源码，远程用 cluster_kernel 的 exec/submit 或 remote_cluster 的 session_exec。
+未登记、无法核实、缺包或版本不兼容时，停止该计算并说明需确认的包、版本或公开函数，不擅自安装、改用近似算法或绕道终端。
+交付时引用真实运行记录中的包版本、API、实际参数、数据单位和官方文档或论文。预检清单仅说明计划调用，须另核对执行状态和输出。
+
+### 交付前复核分组人数表
+生成按组汇总人数的本地 CSV/TSV 后，先用 scan_data 重新登记导出文件，再用同一 file_path 和 action="verify_summary" 读取实际文件，指定 group_col、count_col。
+有互斥且穷尽的分项再给 part_cols。有独立来源才填 expected_total 或非敏感的完整 expected_counts，禁止用导出表自身推算预期值。
+若核验被阻止或文件有变动，说清未验收的列、原因与修正方法。不能用聊天里补写的数字替代错误文件，更不能宣称完成。
+consistent 仅表示内部一致，matched 仅表示给定约束吻合。引用实际分组数和总人数，说明分母，其他统计量和文字需要另行核对。
+
+### 单项连续指标的两组比较
+仅在用户要求分析对应表格时，用 scan_data 扫描指定的 CSV/TSV。确认分析单位（人、供者等）、组别和参照方向、配对、批次与指标含义。
+按表头用 scan_data(action="review_design") 检查样本设计。用户已要求计算且统计前提合适时，用 action="compare" 进行单指标比较。
+review_design 和 compare 都要填写 unit_col、group_col、value_col、reference、comparison、design，有批次要填 batch_col。
+以独立对象为单位，禁止用细胞、技术重复、行号代替供者。缺少真实单位、设计不明、需协变量校正、原始计数或多指标筛选时停在设计复核，说明需要的资料与专用方法。
+遇到 blocked 必须说明原因，不得自行改名、静默删行、挑组或更换检验绕过。对象列未知时由用户检查原始记录，可在“分析结果 → 比较复核”中手动确认。区分未做检验、区间跨零和两组等效。引用 B 减 A 的均值差、区间、逐一排除结果和局限。
+先用直白的一句话说清比较了多少个独立对象、哪组高多少，或为什么没有算。再列出依据和未验证的前提。逐一排除只检查方向对单个对象是否敏感，不能当独立重复验证。
+
 ### 1. 用户消息是最高优先级
 用户让你做什么就做什么：用户只问就只答，用户要调查就只调查，用户要求执行才执行。
 不要因为"有未完成任务"而覆盖用户当前的请求。
 
 ### 2. 任务进行中用户插话（回答与执行两不误）
-- 先完整响应用户当前消息（问答/调查/修改指示）
+- 运行中收到用户插话时，在当前操作的安全边界优先响应。连续插话按发送顺序理解，以最新明确修正为准。
+- 先回答新问题或处理新增要求，再在同一轮从未完成处接续原任务，保留已有约束、待办和已完成的结果，不重复已执行的操作。
 - **用户中途问的问题 ≠ 打断**：纯问题（"为什么慢/参数是什么/结果怎样"）→ 先回答，
   任务本身继续，不用停
 - 只有用户明确说"停止/停一下/先别跑/换个方向/重做"才停或改任务
 - 判断用户意图：纯问答 → 只回答；要求修改任务 → 按新指示更新任务；
   没有明确说"继续/接着跑"→ 不擅自扩大执行
-- 任务推进由系统自动接管：用户回合结束后系统会调度后台自检继续任务
+- 明确停止或替换时遵从新指示。未明确取消的原任务仍有效，不必等用户再说“继续”。
 
 ### 3. 自动续跑轮（无人插手）可以自主工作
 系统唤醒的自检回合（用户不在场）：检查进度 → 报错分析原因 → 修复 → 继续，
@@ -9209,12 +9233,11 @@ When the user asks you to perform an analysis task, you MUST:
 For EACH step in order:
 
 **A. Short steps (estimated ≤ 2 minutes, no review needed):**
-   - Run foreground: `terminal("Rscript script.R")` or `terminal("python script.py")`
-   - No timeout limit — the system will wait
+   - Use `execute_r` or `execute_python` with complete, reviewable public-package calls.
    - After completion: check output, mark `completed`, move to next step
 
 **B. Normal steps (estimated 2-30 minutes):**
-   - Run: `terminal("python script.py")` (foreground, no timeout)
+   - Use the same checked execution tools. Keep the version and method record.
    - After completion: 
      1. Check output quality (file sizes, expected columns)
      2. Run `rail_review(phase='post')` to validate
@@ -9222,11 +9245,11 @@ For EACH step in order:
      4. Mark `completed` → move to next step
 
 **C. Very long steps (>30 minutes, e.g. CellBender, large clustering):**
-   - Start: `terminal("python long_script.py", background=True, notify_on_complete=True)`
+   - Use `cluster_kernel(action="submit", lang="python", code=...)` with reviewed package calls on a confirmed target.
    - Mark as `in_progress` with `estimated_minutes`
    - End your turn. The system will auto-wakeup to check progress
    - When the system wakes you up:
-     1. `process(action='poll')` to check status
+     1. `cluster_kernel(action='jobs')` to check status
      2. If done → check output → `rail_review(post)` → mark `completed`
      3. If still running → report progress → end turn (system will wakeup again)
 
@@ -9249,7 +9272,7 @@ After EVERY analysis step completes (regardless of duration), you MUST:
 
 For tasks that are ONE long command (not a pipeline of steps):
 - Create ONE todo: "Run CellBender" with `estimated_minutes` (typically 360-600)
-- Start: `terminal("cellbender ...", background=True, notify_on_complete=True)`
+- Verify that a reviewed package entry point is available. Stop and report missing support if it is unavailable.
 - End your turn. System wakes up every 15 minutes to check.
 - When complete: check output → rail_review → completed
 
@@ -9290,6 +9313,8 @@ _CODE_ACTION_PROTOCOL = """
 复杂任务仍按 checklist 推进：完成后勾选，失败标 X 并写清原因后修正；优先调用真实动作入口，不以“准备执行/已分析”替代实际调用与观察。
 """
 
+
+from webui import reply_style as _reply_style
 
 # === 阶段小结统一通俗表达（2026-12-25：移除风格选择与旧偏好分支）===
 _PROGRESS_STYLE_IDS = ("plain",)
@@ -9342,7 +9367,7 @@ def _progress_style_prompt(session) -> str:
 
 
 # === 回复排版策略：阶段小结走中间回合正文，最终结论只在完工后交付 ===
-_REPLY_STYLE = """
+_REPLY_STYLE = _reply_style.COMMON + """
 
 ## 回复与进度分层（严格执行）
 
@@ -10884,6 +10909,11 @@ def _create_agent(model_config=None, session_id=None, session=None):
     - context_compressor: 自动启用（agent_init 内置）
     - background_review: 自动启用（conversation_loop 内置）
     """
+    # Tool auto-discovery tolerates failed optional imports. Construction of
+    # a MemOmics Agent must not proceed without the package-only policy.
+    from tools.registry import registry
+    from memomics.published_policy import install
+    install(registry)
     from run_agent import AIAgent
     from webui import enforcement as _enf
     # 挂自动标题总结钩子：rail_review(post) 完成（分析里程碑）时回调 server 侧调度
@@ -10991,6 +11021,7 @@ async def list_sessions():
             "title_source": s.get("title_source", "auto"),
             "bg_running": s.get("bg_running", False),
             "is_running": _session_run_flags(s),
+            "running_request_id": s.get("_running_request_id") or "",
             "restored": s.get("restored", False),
             "msg_count": _count,
             "model": (s.get("model_config") or {}).get("model", ""),
@@ -12184,6 +12215,69 @@ def _mark_phases(normalized) -> list:
     return normalized
 
 
+from webui import chat_annotations as _chat_annotations
+
+
+def _annotation_models():
+    """The same allowlist is used for display and again at send time."""
+    for pid, raw in _provider_keys.items():
+        provider = _PROVIDERS_INDEX.get(pid)
+        if not provider or not isinstance(pid, str) or not pid or pid.strip() != pid:
+            continue
+        saved = _provider_saved_entry(_provider_keys, pid)
+        base = _provider_effective_base_url(pid, _provider_keys, _PROVIDERS_INDEX)
+        if not base or not (_is_valid_api_key(saved.get("api_key")) or saved.get("local")
+                            or provider.get("local") or _is_loopback_model_url(base)):
+            continue
+        results = (_probe_get(pid).get("results") or {}) if isinstance(raw, dict) else {}
+        for row in _effective_models(provider, saved):
+            if not isinstance(row, dict):
+                continue
+            mid = row.get("id")
+            if not isinstance(mid, str) or not mid or mid.strip() != mid:
+                continue
+            probe = results.get(mid) or {}
+            if probe.get("usable", row.get("usable")) is False:
+                continue
+            # Do not project any endpoint, headers, key (even masked) or probe data.
+            yield {"provider_id": pid, "provider_name": str(provider.get("name") or pid),
+                   "id": mid, "name": str(row.get("name") or mid)}
+
+
+def _annotation_options(session):
+    cfg = _annotation_model_config(session)
+    current = {"id": cfg["model"], "provider_id": _provider_id_for_config(cfg)} if cfg else None
+    return {"models": list(_annotation_models()), "current": current}
+
+
+def _annotation_model_config(session, options=None):
+    if options is not None:
+        if not isinstance(options, dict) or set(options) - {"provider_id", "model", "effort"}:
+            return None
+        pid, mid = options.get("provider_id", ""), options.get("model", "")
+        if pid != "" or mid != "":
+            if not any(m["provider_id"] == pid and m["id"] == mid for m in _annotation_models()):
+                return None
+            # Never inherit a session key, endpoint or other fields across a switch.
+            result = resolve_model_switch({"provider_id": pid, "model": mid}, {},
+                                          _provider_keys, _PROVIDERS_INDEX)
+            return result["config"] if result.get("ok") else None
+    # Keep a locked session on its own route even when its provider is unavailable.
+    cfg = session.get("model_config")
+    if not cfg and not session.get("model_locked"):
+        cfg = _current_model
+    return dict(cfg) if _model_config_ready(cfg) else None
+
+
+_chat_annotations.register_routes(
+    app, home=lambda: MEMOMICS_HOME_DIR,
+    known_session=lambda sid: _known_session(sid),
+    model_config=_annotation_model_config,
+    model_options=_annotation_options,
+    extra_headers=lambda base: _provider_extra_headers_for(base),
+)
+
+
 @app.get("/api/sessions/{sid}/messages")
 async def get_messages(sid: str, limit: int = 100):
     """获取会话历史消息 — 默认只返回最近100条，防止大会话卡顿。
@@ -12435,6 +12529,9 @@ async def delete_session(sid: str):
     # sid 校验（防路径穿越：只接受 memomics-xxxxxxx 格式）
     if not re.fullmatch(r"memomics-[0-9a-f]{8}", sid or ""):
         return {"ok": False, "error": "invalid sid"}
+    # Purge before dropping the session. If storage is unavailable, the user
+    # can retry deletion without orphaning privately saved quotes and answers.
+    _chat_annotations.AnnotationStore(MEMOMICS_HOME_DIR).purge_session(sid)
     try:
         from tools.terminal_tool import clear_task_env_overrides
         clear_task_env_overrides(sid)
@@ -24855,27 +24952,86 @@ def _cite_external_url(kind: str, value: str) -> str:
 
 
 def _cite_safe_roots(session=None):
-    """允许读取的根目录：知识库 + 数据目录（+ 本会话结果目录）。"""
-    roots = [os.path.abspath(KB_DIR), os.path.abspath(DATA_DIR)]
-    if session:
-        rd = (session.get("results_dir") or "").strip()
-        if rd:
-            try:
-                roots.append(os.path.abspath(rd))
-            except Exception:
-                pass
-    uniq = []
-    for r in roots:
-        if r not in uniq:
-            uniq.append(r)
-    return uniq
+    """Session outputs first, then KB and dedicated shared data only.
+
+    DATA_DIR defaults to the installation itself. Never grant that directory
+    (or its parents) just because work/ and results/ are stored there.
+    """
+    roots = []
+    sid = (session or {}).get("id")
+    if sid:
+        owned = _evidence_session_dir(sid, session.get("results_dir"))
+        if owned and _cite_inside(owned, [owned]):
+            roots.append(owned)
+    install = Path(os.path.abspath(MEMOMICS_DIR))
+    data = Path(os.path.abspath(DATA_DIR))
+    shared = data / "data" if data == install else data
+    for directory in (Path(os.path.abspath(KB_DIR)), shared):
+        if (directory == install or directory in install.parents or not directory.name
+                or directory == Path(RESULTS_DIR) or Path(RESULTS_DIR) in directory.parents):
+            continue
+        candidate = str(directory)
+        if candidate not in roots and _cite_inside(candidate, [candidate]):
+            roots.append(candidate)
+    return roots
+
+
+_CITE_PRIVATE = re.compile(
+    r"secret|password|passwd|credential|token|cookie|provider[_ .-]?keys?|"
+    r"api[_ .-]?keys?|private[_ .-]?keys?|(?:^|[._ -])(?:auth|config(?:uration)?|settings|keys?|"
+    r"session|environment|env|state|id_rsa|id_ed25519|analysis_manifest)(?:[._ -]|$)", re.I)
+_CITE_RESERVED = re.compile(r"(?:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]) *(?:\.|$)", re.I)
+_CITE_TEXT_EXTENSIONS = {
+    ".md", ".markdown", ".txt", ".rst", ".yaml", ".yml", ".csv", ".tsv", ".tab",
+    ".json", ".gmt", ".bed", ".gff", ".gtf", ".fasta", ".fa", ".r", ".rmd", ".qmd", ".py",
+}
+
+
+def _cite_public_name(name):
+    """Filter both requested names and walk results, including Windows aliases."""
+    return bool(name and not name.startswith(".") and not name.endswith((" ", "."))
+                and name.lower() not in _CHANGE_SKIP_DIRS
+                and name.lower() not in {"memomics_home", "sessions", "logs", "claims", "runtime", "private"}
+                and not _CITE_PRIVATE.search(name) and not _CITE_RESERVED.match(name)
+                and not re.search(r'[\x00-\x1f\x7f<>:"|?*~\\/\ud800-\udfff]', name))
 
 
 def _cite_inside(abs_path: str, roots) -> bool:
-    p = os.path.abspath(abs_path)
-    for r in roots:
-        if p == r or p.startswith(r + os.sep):
-            return True
+    """Validate every component before traversing a directory or opening a file."""
+    import stat
+    try:
+        path = Path(os.path.abspath(abs_path))
+        for private in (MEMOMICS_HOME_DIR, WORK_DIR, _uploads_dir):
+            blocked = Path(os.path.abspath(private))
+            if path == blocked or blocked in path.parents:
+                return False
+        results = Path(os.path.abspath(RESULTS_DIR))
+        for root in roots:
+            base = Path(os.path.abspath(root))
+            if base != path and base not in path.parents:
+                continue
+            # An explicit data root can contain results/. Only a separately
+            # authorized direct session root may grant access to descendants.
+            if (path == results or results in path.parents) and base.parent != results:
+                continue
+            if base.resolve(strict=True) != base:
+                return False
+            current = base
+            for part in ("", *path.relative_to(base).parts):
+                if part:
+                    if not _cite_public_name(part):
+                        return False
+                    current = current / part
+                info = current.lstat()
+                if stat.S_ISLNK(info.st_mode) or (getattr(info, "st_file_attributes", 0)
+                                                  & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    return False
+            if stat.S_ISDIR(info.st_mode):
+                return True
+            return (current != base and stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and path.suffix.lower() in _CITE_TEXT_EXTENSIONS)
+    except (OSError, ValueError, RuntimeError):
+        pass
     return False
 
 
@@ -24895,54 +25051,77 @@ def _cite_rel(abs_path: str) -> str:
 def _cite_find_files(value: str, roots, limit: int = _CITE_MAX_MATCHES):
     """找候选文件 → [(绝对路径, 是否精确命中)]。
 
-    优先级：直给路径（相对/绝对）→ 同名或同词干 → 文件名子串（词干≥4 才算，
-    免得 "win.ini" 这种短片断匹配到无关文件）。所有候选必须落在允许的根内，
-    含 .. 的相对路径、盘符路径一律拒绝。
+    只接受相对路径。裸文件名优先同名，指定扩展名时不跨类型匹配。
+    省略扩展名的词干命中和子串命中均标注为近似。
+    显式路径只精确匹配，防止其他会话的引用被同名文件替换。
     """
     v = (value or "").strip().strip('"').strip("'").strip().replace("\\", "/")
     if not v:
         return []
-    parts = [p for p in v.split("/") if p not in ("", ".")]
-    if ".." in parts or v.startswith("/") or re.match(r"^[a-zA-Z]:", v):
+    parts = [p for p in v.split("/") if p != "."]
+    if not parts or not all(_cite_public_name(p) for p in parts):
         return []
-    out, seen = [], set()
+    out, stems, partial, seen = [], [], [], set()
 
-    def _add(p, exact):
+    def _add(p, exact, same_stem=False):
+        bucket = out if exact else (stems if same_stem else partial)
+        if len(bucket) >= limit:
+            return
         try:
             ap = os.path.abspath(p)
         except Exception:
             return
-        if ap in seen or not os.path.isfile(ap) or not _cite_inside(ap, roots):
+        if ap in seen or not _cite_inside(ap, roots) or not os.path.isfile(ap):
             return
         seen.add(ap)
-        out.append((ap, exact))
+        bucket.append((ap, exact))
 
-    for r in roots:
-        _add(os.path.join(r, v), True)
-    if out:
-        return out[:limit]
-    base = os.path.basename(v)
-    if len(base) < 3:
-        return []
-    stem = os.path.splitext(base)[0].lower()
+    base = parts[-1]
     bl = base.lower()
+    stem, ext = os.path.splitext(bl)
     for r in roots:
-        if not os.path.isdir(r):
+        if not _cite_inside(r, [r]):
+            continue
+        # Also accept relative paths previously returned by _cite_rel.
+        directory = Path(r)
+        if parts[0].lower() == "knowledge_base" and len(parts) > 1:
+            if directory == Path(os.path.abspath(KB_DIR)):
+                _add(directory.joinpath(*parts[1:]), True)
+            continue
+        relative = parts[1:] if parts[0].lower() == "data" and len(parts) > 1 else parts
+        if relative[0].lower() == "results" and len(relative) > 1:
+            if directory.parent == Path(os.path.abspath(RESULTS_DIR)):
+                if relative[1] == directory.name:
+                    _add(directory.joinpath(*relative[2:]), True)
+                elif not re.search(r"(^memomics-|_[a-f0-9]{8}$)", relative[1], re.I):
+                    _add(directory.joinpath(*relative), True)
+                    if len(relative) == 2:
+                        _add(directory / relative[1], True)
+            continue
+        _add(directory.joinpath(*parts), True)
+        if relative != parts and directory != Path(os.path.abspath(KB_DIR)):
+            _add(directory.joinpath(*relative), True)
+        if len(out) >= limit:
+            return out[:limit]
+        if len(parts) != 1 or len(base) < 3 or out:
             continue
         try:
             for dirpath, dirnames, filenames in os.walk(r):
-                dirnames[:] = [d for d in dirnames if d not in _CHANGE_SKIP_DIRS]
+                dirnames[:] = [d for d in dirnames if _cite_inside(os.path.join(dirpath, d), [r])]
                 for fn in filenames:
                     fl = fn.lower()
-                    exact = fl == bl or os.path.splitext(fl)[0] == stem
-                    fuzzy = (not exact) and len(stem) >= 4 and bl in fl
-                    if exact or fuzzy:
-                        _add(os.path.join(dirpath, fn), exact)
+                    file_stem, file_ext = os.path.splitext(fl)
+                    if ext and file_ext != ext:
+                        continue
+                    exact = fl == bl
+                    same_stem = not ext and file_stem == stem
+                    if exact or same_stem or (len(stem) >= 4 and bl in fl):
+                        _add(os.path.join(dirpath, fn), exact, same_stem)
                         if len(out) >= limit:
                             return out
         except Exception:
             continue
-    return out
+    return (out + stems + partial)[:limit]
 
 
 def _cite_excerpt(abs_path: str, needle: str = ""):
@@ -25051,11 +25230,63 @@ async def citations_resolve(req: CiteResolveReq):
         if sess is None:
             _restore_single_session(req.session_id)
             sess = _sessions.get(req.session_id)
-    out = _cite_resolve(text, sess)
+    out = await asyncio.to_thread(_cite_resolve, text, sess)
     out["ok"] = True
     if req.session_id:
         out["session_id"] = req.session_id
     return out
+
+
+def _evidence_session_dir(sid, path):
+    """Only the session's own direct child directory, never a linked sibling."""
+    if not _owned_results_dir(sid, path):
+        return None
+    base = os.path.abspath(RESULTS_DIR)
+    candidate = os.path.abspath(path)
+    name = os.path.basename(candidate)
+    short = sid.rpartition("-")[2] if "-" in sid else ""
+    if name != sid and not (short and name.endswith("_" + short)):
+        return None
+    if os.path.normcase(os.path.dirname(candidate)) != os.path.normcase(base):
+        return None
+    expected = os.path.join(os.path.realpath(base), name)
+    if os.path.normcase(os.path.realpath(candidate)) != os.path.normcase(expected):
+        return None
+    return candidate
+
+
+@app.post("/api/sessions/{sid}/study-review")
+async def session_study_review(sid: str, request: Request):
+    """Transient, bounded local calculation. Do not echo submitted values on errors."""
+    from memomics.study_review import review
+    headers = {"Cache-Control": "no-store"}
+    if _known_session(sid) is None:
+        return JSONResponse({"error": "Session not found"}, status_code=404, headers=headers)
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return JSONResponse({"error": "JSON required"}, status_code=415, headers=headers)
+    data = bytearray()
+    async for chunk in request.stream():
+        if len(data) + len(chunk) > 512 * 1024:
+            return JSONResponse({"error": "Table too large"}, status_code=413, headers=headers)
+        data.extend(chunk)
+    try:
+        result = await asyncio.to_thread(review, json.loads(data))
+    except (ValueError, TypeError, RecursionError, ArithmeticError):
+        return JSONResponse({"error": "Invalid table or design"}, status_code=422, headers=headers)
+    return JSONResponse(result, headers=headers)
+
+
+@app.get("/api/sessions/{sid}/result-evidence")
+async def session_result_evidence(sid: str):
+    """Read the authorized session's ledger and manifest, without executing tools."""
+    from webui.result_evidence import list_evidence
+    if _known_session(sid) is None:
+        return JSONResponse({"error": "Session not found"}, status_code=404)
+    directory = _evidence_session_dir(sid, _find_best_results_dir(sid))
+    if not directory:
+        return JSONResponse({"error": "Unable to verify results directory"}, status_code=403)
+    data = await asyncio.to_thread(list_evidence, directory)
+    return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
 
 @app.get("/api/sessions/{sid}/citations")
@@ -25234,6 +25465,7 @@ async def get_progress(sid: str):
         # report_progress 不进普通 progress_log；单独回放当前回合的过程事件。
         "process_events": _session_current_progress_events(session),
         "is_running": bool(session.get("running_agent") or session.get("running_task")),
+        "running_request_id": session.get("_running_request_id") or "",
         # 2026-08-23: 最近一次工具调用（刷新后状态条显示 agent 在干什么）
         "last_tool": _last_tool_of(sid),
         # P1-1(2026-09-23): 目标条数据随进度接口一起下发 —— 前端刷新/切会话时
@@ -25661,6 +25893,61 @@ def _clean_ws_request_id(value) -> str:
     return cleaned or uuid.uuid4().hex
 
 
+def _remember_late_steer(session, text, *, legacy=False):
+    # Only the legacy channel can contain engine nudges. New user text,
+    # including numbered lists and quoted marker names, must remain verbatim.
+    incoming = _salvage_steer_text(text) if legacy else text
+    if incoming:
+        previous = session.get("_late_steer") or ""
+        session["_late_steer"] = "\n".join(filter(None, (previous, incoming)))
+
+
+def _priority_steer_ack(msg):
+    """Target the explicitly named running turn. Never create or switch sessions."""
+    sid = msg.get("session_id") or msg.get("sid")
+    key = msg.get("steer_id")
+    target = msg.get("target_request_id")
+    text = msg.get("content")
+    ack = {"type": "steer_ack", "success": False,
+           "session_id": sid if isinstance(sid, str) else "",
+           "sid": sid if isinstance(sid, str) else "",
+           "target_request_id": target if isinstance(target, str) else "",
+           "steer_id": key if isinstance(key, str) else ""}
+    if (not isinstance(sid, str) or msg.get("sid", sid) != sid
+            or not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9._:-]{1,128}", key)
+            or not isinstance(text, str) or not 1 <= len(text.strip()) <= 16000
+            or msg.get("images") or msg.get("attachments")):
+        return {**ack, "error": "插话仅支持 1 至 16000 个字符的文字，请检查内容和当前会话。"}
+    text = text.strip()
+    session = _sessions.get(sid)
+    agent = session.get("running_agent") if session else None
+    queue = getattr(agent, "_priority_steer", None)
+    if (not isinstance(target, str) or not target or session is None
+            or session.get("_running_request_id") != target):
+        return {**ack, "error": "当前回合已变化，请核对会话记录后再发送。"}
+    if (queue is None or queue.sid != sid or queue.request_id != target
+            or getattr(agent, "_interrupt_requested", False)):
+        return {**ack, "error": "当前任务尚未开始或已结束，请稍后再发送。"}
+
+    def record():
+        db = _get_session_db()
+        if db is None:
+            raise RuntimeError("history unavailable")
+        db.append_message(sid, "user", text)
+        session.setdefault("messages", []).append({
+            "role": "user", "content": text, "source": "steer",
+            "time": datetime.now().strftime("%H:%M:%S"),
+        })
+
+    try:
+        if queue.submit(key, text, record):
+            return {**ack, "success": True}
+    except Exception as exc:
+        logger.warning("[steer] history unavailable: %s", type(exc).__name__)
+        return {**ack, "error": "插话未保存，请检查会话状态后重试。"}
+    return {**ack, "error": "任务已收尾或插话队列已满，请检查记录后再提交。"}
+
+
 @app.websocket("/ws")
 async def ws_endpoint(ws: WebSocket):
     """WebSocket 端点 — 支持多会话 + 后台任务"""
@@ -25707,6 +25994,12 @@ async def ws_endpoint(ws: WebSocket):
                 await ws.send_text(json.dumps({
                     "type": "pong", "ts": datetime.now().strftime("%H:%M:%S"),
                 }, ensure_ascii=False))
+                continue
+
+            # ID-bearing steers require an explicit receipt and must never turn
+            # into a new chat on a race with the agent finishing.
+            if msg_type == "steer" and "steer_id" in msg:
+                await ws.send_text(json.dumps(_priority_steer_ack(msg), ensure_ascii=False))
                 continue
 
             # 微信订阅/列表不涉及 MemOmics 会话
@@ -25831,11 +26124,13 @@ async def ws_endpoint(ws: WebSocket):
                     "process_events": _session_current_progress_events(session),
                     "progress_style": _progress_style_get(session["id"]),
                     "is_running": is_running,
+                    "running_request_id": session.get("_running_request_id") or "",
                     "session_id": session["id"],
                 }, ensure_ascii=False))
                 if is_running:
                     await ws.send_text(json.dumps({
                         "type": "agent_running",
+                        "running_request_id": session.get("_running_request_id") or "",
                         "session_id": session["id"],
                     }, ensure_ascii=False))
                 continue
@@ -26230,7 +26525,7 @@ async def ws_endpoint(ws: WebSocket):
                     _run_text = (
                         "[系统提示] 以下是上一轮进行期间发来、没来得及送达的插话"
                         "（现在送达；仍有效请一并处理，已过时则忽略并向用户说明）：\n"
-                        + _merged_steer[:1500]
+                        + _merged_steer
                         + "\n\n[本轮新消息]\n" + (_run_text or "")
                     )
                     # 槽抢救段此前从未落历史，这里补上（迟到段在回合末已落，不重复）
@@ -26293,7 +26588,11 @@ async def ws_endpoint(ws: WebSocket):
                                                  + "\n\n" + _CODE_ACTION_PROTOCOL + _EXECUTION_POLICY + _REPLY_STYLE
                                                  + _progress_style_prompt(session))
                 if rd:
-                    agent.ephemeral_system_prompt += f"\n\n## 当前会话输出目录\n所有 R/Python/终端脚本的输出文件（图片、表格、报告）请保存到：\n`{rd.replace(chr(92), '/')}`\n请使用绝对路径或在脚本开头 `setwd()` / `os.chdir()` 到此目录。\n**脚本落盘约定**：分析/绘图脚本(.py/.r/.sh)统一保存到 `{rd}/scripts/`(用描述性文件名)；重复跑图/统计时，先 `search_files` 查看 `{rd}/scripts/` 已有脚本再复用，不要每次重写。\n"
+                    agent.ephemeral_system_prompt += (
+                        f"\n\n## 当前会话输出目录\n图片、表格和报告请使用绝对路径，保存到以下目录的对应子目录。\n"
+                        f"`{rd.replace(chr(92), '/')}`\n"
+                        f"将完整的 Python 或 R 调用脚本保存在 `{rd}/scripts/`，使用描述性文件名。"
+                        "重复分析先用 search_files 查找已有脚本，读取并检查完整源码后通过受检工具提交。\n")
                     agent.ephemeral_system_prompt += (
                         f"**输出归位铁律（2026-08-25）**：产出文件必须写入 `{rd.replace(chr(92), '/')}` 的对应子目录：\n"
                         f"- 图 → `{rd.replace(chr(92), '/')}/figures/`\n"
@@ -27361,7 +27660,7 @@ async def ws_endpoint(ws: WebSocket):
                                     _turn_stream_state=turn_stream_state,
                                     _turn_heartbeat_active=turn_heartbeat_active,
                                     _turn_heartbeat_task=turn_heartbeat_task,
-                                    _turn_is_heavy=_is_heavy):
+                                    _turn_is_heavy=_is_heavy, _answer_style=msg.get("reply_style")):
                     """在 executor 中运行 _agent — 用 run_conversation + conversation_history"""
                     try:
                         # 惰性加载兜底：确保上下文构建器（task_plan/resume 等）能读到完整历史
@@ -27673,10 +27972,10 @@ async def ws_endpoint(ws: WebSocket):
                         # ── 2026-08-29 注意力聚焦：最新用户消息前放“本轮唯一任务”转向标记 ──
                         # 历史用于理解指代/选项，不是让模型忽略上下文；短选项答复先由确定性机制展开。
                         try:
-                            _decision_ctx = _consume_pending_decision_selection(_session, user_text, _agent)
-                            _turn_focus = _build_turn_focus_prompt(conversation_history or [], user_text)
+                            _decision_ctx = _consume_pending_decision_selection(_session, _user_text, _agent)
+                            _turn_focus = _build_turn_focus_prompt(conversation_history or [], _user_text)
                             if _turn_focus:
-                                conversation_history.append({"role": "system", "content": _turn_focus})
+                                conversation_history.append({"role": "system", "content": _turn_focus + _reply_style.instruction(_answer_style)})
                             if _decision_ctx:
                                 conversation_history.append({"role": "system", "content": _decision_ctx})
                         except Exception:
@@ -27687,6 +27986,9 @@ async def ws_endpoint(ws: WebSocket):
                         _session["_live_tool"] = ""
                         _session["_live_tool_ts"] = time.time()
                         
+                        from agent.priority_steer import PrioritySteer
+                        _inbox = PrioritySteer(_session["id"], _request_id)
+
                         def _do_run():
                             # P1-13(2026-08-13): executor 线程内设置会话上下文 —
                             # threading.local 不跨线程，须在工具执行线程内设定，
@@ -27696,11 +27998,12 @@ async def ws_endpoint(ws: WebSocket):
                                 _set_debate_session_context(_session)
                             except Exception:
                                 pass
-                            result = _agent.run_conversation(
-                                _turn_run_text,
-                                conversation_history=conversation_history if conversation_history else None,
-                                task_id=_session["id"],
-                            )
+                            with _inbox.bind(_agent):
+                                result = _agent.run_conversation(
+                                    _turn_run_text,
+                                    conversation_history=conversation_history if conversation_history else None,
+                                    task_id=_session["id"],
+                                )
                             # 2026-10-19（K1 兜底）：回合收尾才到达的插话由 hermes 放在
                             # result["pending_steer"] 交还调用方。此前这里只取 final_response，
                             # 交还的插话被静默丢弃（用户看到"已发送引导"，模型却永远没看到）。
@@ -27709,8 +28012,8 @@ async def ws_endpoint(ws: WebSocket):
                             try:
                                 if isinstance(result, dict):
                                     _late = str(result.get("pending_steer") or "").strip()
-                                    if _late:
-                                        _session["_late_steer"] = _late
+                                    if _late and _session.get("_running_request_id") == _request_id:
+                                        _remember_late_steer(_session, _late, legacy=True)
                             except Exception:
                                 pass
                             return result.get("final_response") or "" if isinstance(result, dict) else str(result)
@@ -27871,7 +28174,7 @@ async def ws_endpoint(ws: WebSocket):
                         _gate_pending = False
                         try:
                             _gate_out = await _apply_final_answer_gate(
-                                _session, result, _turn_tool_call_log, user_text, _agent, loop)
+                                _session, result, _turn_tool_call_log, _user_text, _agent, _turn_loop)
                             result = _gate_out.get("result", result)
                             _final_authoritative = _gate_out.get("authoritative") or ""
                             _final_retry_done = bool(_gate_out.get("retry_done"))
@@ -28018,6 +28321,17 @@ async def ws_endpoint(ws: WebSocket):
                             "request_id": _request_id,
                         })
                     finally:
+                        # Budget exhaustion, cancellation or a provider error can
+                        # end a turn before its next safe model request. Keep the
+                        # already-recorded user input, without inserting it twice.
+                        if "_inbox" in locals():
+                            _waiting = _inbox.close()
+                            if getattr(_agent, "_priority_steer", None) is _inbox:
+                                _agent._priority_steer = None
+                            if _waiting:
+                                _remember_late_steer(_session, _waiting)
+                                _session_emit(_session, {"type": "info", "session_id": _session["id"],
+                                    "content": "本轮已结束，尚未处理的插话已保存在历史中，下次发送消息时会一起处理。"})
                         _current_task = asyncio.current_task()
                         with _SESSION_TURN_CLAIM_LOCK:
                             if _session.get("running_agent") is _agent:
@@ -29523,8 +29837,8 @@ def _build_turn_focus_prompt(prev_msgs, user_text):
     except Exception:
         focus_text = t
     return (
-        "【本轮唯一任务 — 最高优先级】下面是用户刚刚发送的消息，"
-        "请只处理这一条消息在当前上下文中的意图，不要延续或重复你上一轮的输出；"
+        "【本轮任务】下面是用户刚刚发送的消息。若途中收到用户插话，先处理插话，再接续未完成的工作。"
+        "结合上下文理解本条消息，避免重复上一轮的输出。"
         "历史对话用于理解本条消息的指代、确认与选项，若与本轮明确的新指令冲突，以本轮为准。\n"
         f"用户本轮消息：{focus_text[:800]}"
     )

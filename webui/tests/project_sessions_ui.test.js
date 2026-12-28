@@ -80,7 +80,17 @@ context.fetch = async (url, options = {}) => {
   }
   throw new Error(`unexpected ${method} ${url}`);
 };
-vm.createContext(context); vm.runInContext(feature, context, { filename: 'project-console-feature.js' });
+vm.createContext(context);
+// The current project list also uses the main chat's manual titles and fork badges.
+for (const [start, end] of [
+  ['var _manualSessionTitleIds =', 'const _sessionScopedEventTypes ='],
+  ['function _sessionIsFork(', 'function _syncLineageBadge('],
+]) {
+  const offset = html.indexOf(start);
+  assert.ok(offset >= 0 && html.indexOf(end, offset) > offset);
+  vm.runInContext(html.slice(offset, html.indexOf(end, offset)), context);
+}
+vm.runInContext(feature, context, { filename: 'project-console-feature.js' });
 
 async function submitProject(modal, values = {}) {
   for (const [key, value] of Object.entries(values)) modal._projectControls[key].value = String(value);

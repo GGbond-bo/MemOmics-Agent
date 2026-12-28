@@ -33,8 +33,11 @@ class TestRendererIsPlainText:
         assert "proc-stage" in HTML and "proc-no" in HTML and "proc-say" in HTML
 
     def test_summary_counts_stages(self):
-        assert "'proc_block':'📋 关键过程 · {0} 个阶段{1}（点击展开/收起）'" in HTML
-        assert "tf('proc_block', (stats.steps != null) ? stats.steps : segs.length, dur)" in HTML
+        assert "'proc_block':'📋 阶段小结（关键过程）· {0} 个阶段{1}（点击展开/收起）'" in HTML
+        block = HTML.split("function _procBlockHtml(", 1)[1].split("\nfunction ", 1)[0]
+        assert "var count = (stats.steps != null) ? stats.steps : segs.length" in block
+        assert "tf('proc_block', count, dur)" in block
+        assert "tf('proc_stage_count', count)" in block
 
     def test_no_tool_or_file_rows_left(self):
         for gone in ("proc-act", "proc-step", "proc-acts", "_procItemHtml", "_procPushDetail",
@@ -44,10 +47,13 @@ class TestRendererIsPlainText:
     def test_frontend_no_tool_details(self):
         assert "tool_details" not in HTML
 
-    def test_history_path_still_uses_segments_only(self):
-        assert "function _renderHistoryFlow(msgs) {" in HTML
-        assert "procSegs: procSegs" in HTML
-        assert "_procDetailItems" not in HTML
+    def test_history_separates_stage_summaries_from_conclusions(self):
+        history = HTML.split("function _renderHistoryFlow(", 1)[1].split("\nfunction ", 1)[0]
+        assert "m.phase === 'process') _phProc.push({" in history
+        assert "m.phase === 'conclusion') _phConcl.push(_s)" in history
+        assert "var _foldSegs = _phProc.concat(_phUn)" in history
+        assert "procSegs: procSegs" in history
+        assert "reasoningText" not in history and "_procDetailItems" not in history
 
     def test_thinking_still_not_dumped(self):
         i = HTML.index("function _splitProcessConclusion() {")
@@ -63,13 +69,16 @@ class TestRendererIsPlainText:
 
 class TestServerPromptAndPlumbing:
     def test_prompt_is_stage_summary_style(self):
-        # 用户口径（2026-10-23 三轮）：通用优先 —— 思考过程 + 执行过程做成小阶段总结
-        assert "阶段小结 + 逻辑链" in SERVER_SRC
-        assert "【怎么做】方法与做法" in SERVER_SRC
-        assert "不限学科与任务类型" in SERVER_SRC
-        assert "把**思考过程与执行过程**做成小阶段总结" in SERVER_SRC
-        assert "【应变】" in SERVER_SRC and "原来用什么、为什么换、换成什么" in SERVER_SRC
-        assert "不要罗列文件路径或文件名清单" in SERVER_SRC
+        from webui.reply_style import COMMON, instruction
+        style = SERVER_SRC.split('_REPLY_STYLE = _reply_style.COMMON + """', 1)[1].split('"""', 1)[0]
+        assert "带工具调用的中间回合正文" in style and "自然语言阶段小结" in style
+        assert "最终结论完成后另行交付" in style and "只说一次结论" in style
+        assert "禁止编造" in COMMON and "相关不等于因果" in COMMON
+        assert "保留已完成的结果" in COMMON
+        assert "伪批量分析" in instruction("plain")
+        assert instruction({"unexpected": True}) == instruction("plain")
+        assert len({instruction(k) for k in ("plain","brief","technical")}) == 3
+        assert "_turn_focus + _reply_style.instruction(_answer_style)" in SERVER_SRC
 
     def test_tool_details_pipeline_removed(self):
         assert "tool_details" not in SERVER_SRC
