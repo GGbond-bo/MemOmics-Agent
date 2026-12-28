@@ -15,14 +15,12 @@ SCHEMA = {
     "name": "execute_python",
     "description": (
         "Execute Python code with conda env support and timeout kill. "
-        "Use for scanpy/anndata analysis (scvi-tools/cellrank 未装，需先 pip 安装到 .venv). "
-        "Returns stdout + stderr (truncated to 10000 chars). "
-        "PERSISTENT KERNEL: 同一会话（同一 task_id）内复用同一 Python worker，"
-        "之前定义的变量（如 adata）和 import 的包在后续调用里仍可用。"
-        "同一会话后续步骤直接复用 adata，不要每步重新 read_h5ad / 写中间副本。"
-        "仅当变量丢失（kernel 超时/重启）时才重新加载。"
-        "【运行脚本文件（matplotlib 出图脚本等）也用本工具】exec(open('路径', encoding='utf-8').read())"
-        "——持久内核重跑秒级返回；禁止用 terminal 执行 python xx.py 冷启动。"
+        "每次提交完整受检源码，在本段显式导入所用包。只调用已登记的公开函数，缺包或接口未登记时停止并说明。"
+        "同一会话内可复用已有数据。调用对象方法前，请在本段用已登记的包函数取得对象。"
+        "例如先 import pandas as pd，再用 t = pd.DataFrame(metadata) 核对缺失 ID，"
+        "用 t.groupby('group')['donor'].nunique() 统计每组不同供者数，另查跨组重复和配对关系。"
+        "复用脚本时先读完整源码并核对，再提交源码。禁止动态执行脚本或用其他入口替代检查。"
+        "输出可能截断，请只打印必要的汇总和核验信息。"
     ),
     "parameters": {
         "type": "object",

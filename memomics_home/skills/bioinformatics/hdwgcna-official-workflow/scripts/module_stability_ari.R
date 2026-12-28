@@ -10,7 +10,7 @@
 #         修: nrow(datExpr)（=样本/metacell）+ datExpr[idx, , drop=FALSE]（取行）。
 #   bug-2 permuted 注释写「逐基因打乱」，实现是 apply(datExpr, 1, sample)（逐样本打乱）。
 #         两者都破坏共表达，但只有 per-gene 版保持每个基因的表达分布 = 标准零模型。
-#         修: t(apply(datExpr, 2, sample))。
+#         修: apply(datExpr, 2, sample) 已保持样本 × 基因，不能再转置。
 #   教训: 凡「日志里的数字与它的文本标签对不上」= 维度/索引方向的 bug 指纹，
 #         立刻回查 nrow/ncol 与 [i,] / [,j]。本脚本已加 stopifnot 朝向断言防复发。
 #
@@ -23,16 +23,25 @@
 #   [2] split-half : metacell 奇/偶各半独立建网 -> 直接可重复性（按行分半！）
 #   [3] variants   : k=3/type、k=3|k=5 annotation_L3、单细胞直接建网
 #   [4] seed       : 同 datExpr 仅改 randomSeed -> 区分「实现差异」vs「建网固有随机性」
-# 每变体独立 tryCatch + 结果增量落盘 CSV + 全程 trace 写日志（execute_r 吞 stdout 时唯一可靠证据）
+# 每变体独立 tryCatch + 结果增量落盘 CSV + 全程 trace 写日志
 # ---------------------------------------------------------------------
-# 用法（Windows/R 4.4.2）:
-#   setwd("<session_dir>")   # 或改下方 BASE
+# 独立人工 R 环境示例，先核对已发布版本、输入和下方 BASE 等参数。
+# MemOmics Agent 仅可通过受检入口调用完整的公开包函数，禁止直接加载或运行此脚本。
 #   Rscript --vanilla scripts/module_stability_ari.R
 # 前置: BASE/results/hdwgcna/ 下已有 primary 建网对象（含 misc[[WN]]$datExpr + wgcna_modules）
 # =====================================================================
+required_metrics <- c("mclust", "proxy")
+missing_metrics <- required_metrics[!vapply(required_metrics, requireNamespace, logical(1), quietly = TRUE)]
+if (length(missing_metrics)) {
+  stop("Missing stability packages: ", paste(missing_metrics, collapse = ", "),
+       ". Check the R environment before running. No handwritten fallback.")
+}
 options(error = function() { cat("\n=== TRACEBACK ===\n"); traceback(2, max.lines=3); quit(status=1) })
 suppressPackageStartupMessages({ library(Seurat); library(WGCNA) })
-loadNamespace("hdWGCNA"); .h <- asNamespace("hdWGCNA"); GETFN <- function(f) get(f, envir = .h)
+hd_api <- c("GetModules", "GetDatExpr", "SetupForWGCNA", "MetacellsByGroups",
+            "NormalizeMetacells", "ScaleMetacells", "GetMetacellObject", "SetDatExpr")
+missing_api <- setdiff(hd_api, getNamespaceExports("hdWGCNA"))
+if (length(missing_api)) stop("Missing hdWGCNA exports: ", paste(missing_api, collapse = ", "))
 set.seed(123)
 
 ## ---------------- 改这里 ----------------
@@ -53,29 +62,38 @@ DATDIR <- file.path(BASE, "data"); RESDIR <- file.path(BASE, "results", "hdwgcna
 con <- file(file.path(BASE, "log", "stability_ari.log"), open = "wt")
 TR <- function(...) { cat(..., "\n", file = con, sep = ""); flush(con) }
 TR("=== 模块稳定性评估 | ", format(Sys.time()), " ===")
+TR("[packages] hdWGCNA ", as.character(utils::packageVersion("hdWGCNA")),
+   ", WGCNA::blockwiseModules ", as.character(utils::packageVersion("WGCNA")))
 
-## ---- 判据工具（手写，不依赖 mclust）----
+TR("[methods] mclust::adjustedRandIndex (", as.character(utils::packageVersion("mclust")),
+   "); proxy::simil(method='Jaccard') (", as.character(utils::packageVersion("proxy")), ")")
+
+## ---- ARI 包含 grey；Jaccard 从 primary 的非 grey 模块向变体独立匹配 ----
 ari <- function(x, y) {
-  x <- as.character(x); y <- as.character(y)
-  tab <- table(x, y); n <- sum(tab)
-  if (n < 2) return(NA_real_)
-  a <- rowSums(tab); b <- colSums(tab)
-  s_ij <- sum(choose(tab, 2)); s_a <- sum(choose(a, 2)); s_b <- sum(choose(b, 2))
-  e <- s_a * s_b / choose(n, 2); mx <- (s_a + s_b) / 2
-  if (mx == e) 1 else (s_ij - e) / (mx - e)
+  stopifnot(length(x) == length(y), !anyNA(x), !anyNA(y))
+  if (length(x) < 2L) return(NA_real_)
+  value <- mclust::adjustedRandIndex(as.character(x), as.character(y))
+  if (is.finite(value)) value else NA_real_
 }
 jac_stats <- function(p1, p2, lab1, lab2) {
-  out <- numeric(0)
-  for (m in setdiff(unique(p1), "grey")) {
-    g1 <- lab1[p1 == m]; best <- 0
-    for (m2 in setdiff(unique(p2), "grey")) {
-      g2 <- lab2[p2 == m2]
-      j <- length(intersect(g1, g2)) / length(union(g1, g2))
-      if (j > best) best <- j
-    }
-    out <- c(out, best)
+  stopifnot(length(p1) == length(lab1), length(p2) == length(lab2),
+            !anyNA(p1), !anyNA(p2), !anyNA(lab1), !anyNA(lab2),
+            !anyDuplicated(lab1), !anyDuplicated(lab2))
+  p1 <- as.character(p1); p2 <- as.character(p2)
+  ref <- setdiff(unique(p1), "grey")
+  alt <- setdiff(unique(p2), "grey")
+  if (!length(ref) || !length(alt)) {
+    return(list(mean_jac = NA_real_, median_jac = NA_real_, n_jac_ge50 = NA_integer_,
+                n_modules = length(ref)))
   }
-  list(mean_jac = mean(out), median_jac = median(out),
+  # 两个布尔矩阵共用基因列。grey 基因保留为 FALSE，不从基因全集剔除。
+  genes <- union(lab1, lab2)
+  x <- outer(ref, p1[match(genes, lab1)], "==")
+  y <- outer(alt, p2[match(genes, lab2)], "==")
+  x[is.na(x)] <- FALSE; y[is.na(y)] <- FALSE
+  similarity <- proxy::simil(x, y, method = "Jaccard", by_rows = TRUE)
+  out <- apply(similarity, 1L, max)
+  list(mean_jac = base::mean(out), median_jac = stats::median(out),
        n_jac_ge50 = sum(out >= 0.5), n_modules = length(out))
 }
 
@@ -84,7 +102,7 @@ runBlock <- function(datExpr, tag, seed = 12345) {
   t0 <- Sys.time()
   # 防呆: WGCNA 要求 行=样本 列=基因; 样本数一定远小于基因数（小样本场景）
   stopifnot(nrow(datExpr) < ncol(datExpr))
-  m <- blockwiseModules(datExpr, power = POW, networkType = "signed", TOMType = "signed",
+  m <- WGCNA::blockwiseModules(datExpr, power = POW, networkType = "signed", TOMType = "signed",
                         TOMDenom = "min", minModuleSize = 50, mergeCutHeight = 0.2,
                         deepSplit = 4, pamStage = FALSE, randomSeed = seed,
                         maxBlockSize = 30000, verbose = 0, saveTOMs = FALSE)
@@ -98,10 +116,10 @@ runBlock <- function(datExpr, tag, seed = 12345) {
 
 ## ---- 载入 primary ----（datExpr 朝向必须 样本×基因；WGCNA 要求行=样本）
 o <- readRDS(file.path(DATDIR, PRIMARY))
-mods <- GETFN("GetModules")(o, wgcna_name = WN)
+mods <- hdWGCNA::GetModules(o, wgcna_name = WN)
 primary_lab <- setNames(mods$module, mods$gene_name)
-datExpr <- o@misc[[WN]][["datExpr"]]
-if (is.null(datExpr)) datExpr <- as.matrix(GETFN("GetMetacellExpression")(o, wgcna_name = WN))
+datExpr <- hdWGCNA::GetDatExpr(o, wgcna_name = WN)
+if (is.null(datExpr)) stop("Missing primary datExpr. Verify hdWGCNA::SetDatExpr output.")
 if (nrow(datExpr) > ncol(datExpr)) { datExpr <- t(datExpr); TR("  datExpr 已转置 -> samples x genes") }
 
 # 🔴 显式朝向断言（防 bug-1 那类 nrow/ncol 混用复发）：列数必须等于模块标签数
@@ -125,9 +143,11 @@ add <- function(tag, desc, cols, cmp_genes = NULL) {
     n_modules = length(setdiff(unique(p2), "grey")), grey_n = sum(p2 == "grey"),
     ARI_vs_primary = round(av, 4), mean_jaccard = round(js$mean_jac, 4),
     median_jaccard = round(js$median_jac, 4), n_jac_ge0.5 = js$n_jac_ge50,
-    pct_jac_ge0.5 = round(100 * js$n_jac_ge50 / max(js$n_modules, 1), 1),
+    pct_jac_ge0.5 = if (is.na(js$n_jac_ge50)) NA_real_ else round(100 * js$n_jac_ge50 / js$n_modules, 1),
     stringsAsFactors = FALSE)
   write.csv(do.call(rbind, res), file.path(RESDIR, "stability_ari.csv"), row.names = FALSE)
+  if (is.na(av)) TR("  ARI 不可评价：有效基因数不足或包返回未定义值。")
+  if (is.na(js$n_jac_ge50)) TR("  Jaccard 不可评价：至少一侧没有非 grey 模块。")
   TR(sprintf("  -> ARI=%.4f | mean Jaccard=%.4f | %d/%d 模块 Jaccard>=0.5",
              av, js$mean_jac, js$n_jac_ge50, js$n_modules))
 }
@@ -140,10 +160,14 @@ if (!is.null(c0)) add("reproduce", "同 datExpr 重跑(参数对齐校验)", c0)
 ## ---- [1] permuted 严格零模型（关键判据）----
 TR("\n[1] permuted 零模型（逐基因在样本间打乱，保持基因分布）")
 cP <- tryCatch({
-  dp <- t(apply(datExpr, 2, sample))       # 按【列=基因】打乱 -> genes x samples -> 转回
+  dp <- apply(datExpr, 2, sample)
+  stopifnot(identical(dim(dp), dim(datExpr)))
   dimnames(dp) <- dimnames(datExpr)
-  ok <- isTRUE(all.equal(sort(dp[, 1]), sort(datExpr[, 1])))
-  TR("  打乱后列分布一致性校验: ", ifelse(ok, "PASS（仅破坏共表达，分布不变）", "FAIL"))
+  stopifnot(all(vapply(seq_len(ncol(dp)), function(i) {
+    identical(sort(unname(dp[, i]), na.last = TRUE),
+              sort(unname(datExpr[, i]), na.last = TRUE))
+  }, logical(1))))
+  TR("  打乱后列分布一致性校验: PASS（全部基因）")
   runBlock(dp, "permuted")
 }, error = function(e) { TR("  FAIL: ", conditionMessage(e)); NULL })
 if (!is.null(cP)) add("permuted", "严格零模型: 逐基因在样本间打乱", cP)
@@ -164,18 +188,18 @@ for (half in c("odd", "even")) {
 TR("\n[3] 参数变体")
 obj0 <- readRDS(DATASET); DefaultAssay(obj0) <- "RNA"
 mkdat <- function(gb, k, frac = 0.05) {
-  oo <- GETFN("SetupForWGCNA")(obj0, gene_select = "fraction", fraction = frac, wgcna_name = WN)
-  oo <- GETFN("MetacellsByGroups")(oo, group.by = gb, k = k, max_shared = 2L, min_cells = 5L,
+  oo <- hdWGCNA::SetupForWGCNA(obj0, gene_select = "fraction", fraction = frac, wgcna_name = WN)
+  oo <- hdWGCNA::MetacellsByGroups(oo, group.by = gb, k = k, max_shared = 2L, min_cells = 5L,
                                    reduction = "pca", ident.group = gb, wgcna_name = WN)
-  oo <- GETFN("NormalizeMetacells")(oo, wgcna_name = WN)     # 漏这两步 -> Layer 'data' is empty
-  oo <- GETFN("ScaleMetacells")(oo, wgcna_name = WN)
-  m <- oo@misc[[WN]][["wgcna_metacell_obj"]]                 # 键名实证 = wgcna_metacell_obj
+  oo <- hdWGCNA::NormalizeMetacells(oo, wgcna_name = WN)     # 漏这两步 -> Layer 'data' is empty
+  oo <- hdWGCNA::ScaleMetacells(oo, wgcna_name = WN)
+  m <- hdWGCNA::GetMetacellObject(oo, wgcna_name = WN)
   gcol <- intersect(c(gb, "group", "groups"), colnames(m@meta.data))[1]
-  oo <- GETFN("SetDatExpr")(oo, group_name = sort(unique(as.character(m@meta.data[[gcol]]))),
+  oo <- hdWGCNA::SetDatExpr(oo, group_name = sort(unique(as.character(m@meta.data[[gcol]]))),
                             group.by = gcol, use_metacells = TRUE, assay = "RNA",
                             layer = "data", wgcna_name = WN)
-  de <- oo@misc[[WN]][["datExpr"]]
-  if (is.null(de)) de <- as.matrix(GETFN("GetMetacellExpression")(oo, wgcna_name = WN))
+  de <- hdWGCNA::GetDatExpr(oo, wgcna_name = WN)
+  if (is.null(de)) stop("Missing variant datExpr. Verify hdWGCNA::SetDatExpr output.")
   if (nrow(de) > ncol(de)) de <- t(de)
   list(de = de, n_mc = ncol(m))
 }
@@ -206,26 +230,34 @@ if (RUN_SEED) {
   if (!is.null(cSd)) add("seed999", "同 datExpr 仅改 randomSeed=999", cSd)
 }
 
-## ---- 总表 ----（混合两批结果时按 ARI 降序排列，reproduce 应在最上）
-TR("\n=========== 稳定性总表 ===========")
-tab <- do.call(rbind, res); rownames(tab) <- NULL
-tab <- tab[order(-tab$ARI_vs_primary), ]
-capture.output(print(tab, row.names = FALSE), file = con, append = TRUE)
-write.csv(tab, file.path(RESDIR, "stability_ari.csv"), row.names = FALSE)
+## ---- 总表仅使用本次结果，分别报告复现和扰动变体的覆盖情况 ----
+report_stability <- function(res, variants, run_seed, csv) {
+  planned <- c("permuted", "split_odd", "split_even",
+               vapply(variants, function(v) paste0("k", v$k, "_", v$gb), character(1)),
+               "single_cell", if (run_seed) "seed999")
+  observed <- intersect(planned, names(res))
+  missing <- setdiff(planned, observed)
+  describe <- function(tags) if (length(tags)) paste(tags, collapse = ", ") else "无"
+  TR("\n=========== 本次稳定性对照 ===========")
+  TR("复现对照 reproduce：", if ("reproduce" %in% names(res)) "已记录" else "缺失，无法核对原建网结果。")
+  TR("变体已记录：", describe(observed))
+  TR("变体缺失：", describe(missing))
+  if (!run_seed) TR("seed999 未启用。")
+  if (!length(res)) {
+    TR("本次无任何结果，未写入 CSV。目录中已有的同名文件属于旧结果，不得用于本次判读。")
+    stop("No current stability results. Any existing CSV is stale.")
+  }
 
-## ---- 判读（2026-09-24 实测校准过的阈值，不要只看「模块数」）----
-TR("\n判读:")
-TR("  [0] ARI 必须 >=0.9（否则复现管线不等价, 变体比较无意义）。")
-TR("      ⚠️ 实测同 datExpr 同参数重跑常得 ~0.95 而非 1.0 = ConstructNetwork 固有随机性；")
-TR("         此时别急着判失败 —— 先跑 [4] seed 对照，若换 seed 也掉到同一量级，")
-TR("         说明是随机性而非「你的复现管线写错了」。")
-TR("  [1] 🔴 判据不是「permuted 模块数变少」，而是 grey 占比：")
-TR("      实测(11116 基因/37 metacell)打乱后仍产出 37 个非 grey 模块，但 grey 从 4651 掉到 524；")
-TR("      primary 也只在 grey 里留 4651 —— 说明在 300:1 基因:样本比下，")
-TR("      『模块数多』本身不构成信号证据。真正能定论的是 [2][3][4] 的一致性。")
-TR("  [2] split-half 两半 ARI 低 => 模块不可重复（实测 ARI 0.15-0.21 / Jaccard>=0.5 仅 1/57）。")
-TR("  [3] 变体 ARI 低 => 参数敏感/过分割（实测 k3_type 0.08 / k3_L3 0.04 / single_cell 0.02）。")
-TR("  🔑 合判断：除 [0] 外全部变体 ARI<=0.21 且 Jaccard>=0.5 的模块仅 0-1/57")
-TR("      => 模块划分对参数极度敏感，禁止据此输出性状关联结论（降级为探索性描述）。")
-TR("[稳定性评估完成]")
-close(con)
+  tab <- do.call(rbind, res)
+  tab <- tab[order(-tab$ARI_vs_primary), , drop = FALSE]
+  rownames(tab) <- NULL
+  write.csv(tab, csv, row.names = FALSE)
+  TR(paste(capture.output(print(tab, row.names = FALSE)), collapse = "\n"))
+  TR("ARI 不可评价：", describe(tab$variant[is.na(tab$ARI_vs_primary)]))
+  TR("Jaccard 不可评价：", describe(tab$variant[is.na(tab$mean_jaccard)]))
+  if (length(missing)) TR("请查看缺失变体的失败日志，补齐前仅报告已有对照。")
+  TR("核对各行共享基因数、grey 占比、ARI 和 Jaccard，结合预设分析方案判读。")
+  invisible(tab)
+}
+tryCatch(report_stability(res, VARIANTS, RUN_SEED, file.path(RESDIR, "stability_ari.csv")),
+         finally = close(con))
