@@ -1,5 +1,9 @@
 # MemOmics-Agent
 
+选中已完成消息中的一段文字，点 **划线提问**，就能单独追问、查文献或仅保存批注。主对话支持中途插话和三种回答风格。先看[操作指引](docs/chat-annotations-guide.zh-CN.md)和[插话示例](docs/priority-and-plain-language.zh-CN.md)。在 **分析结果** 里可用合成示例试用离线科研制图和[两组比较复核](docs/study-review.zh-CN.md)。
+
+**升级前请留意执行限制。** Agent 默认启用[已发布算法包检查](docs/published-algorithms.zh-CN.md)。未登记的函数、任意终端命令、脚本片段和部分集群流程可能被拦截。建议先在独立副本验证现有流程。详见[研究工作区更新与验证记录](docs/2026-12-28-verified-research.md)。
+
 > **面向生物信息学的自主科研 Agent**：接入你的 API Key，用自然语言把科学问题变成完整分析流水线——从环境校验、数据读取、质控分析，到出版级图表与结论交付，全程自主执行、自主审查、自我纠错。同时，自主搭建知识库，查阅、提炼、翻译、引用文献，润色、设计文章，科研全方位一体。
 
 [![Platform](https://img.shields.io/badge/平台-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20HPC-blue)](#平台支持)
